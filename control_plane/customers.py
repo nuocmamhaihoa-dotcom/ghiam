@@ -412,6 +412,61 @@ def extract_facebook_uid(value: Any) -> str:
     return cleaned
 
 
+_TIKTOK_HANDLE = re.compile(r"^[\w.]{2,80}$", re.UNICODE)
+_TIKTOK_SKIP = frozenset(
+    {"www", "m", "t", "video", "tag", "music", "discover", "foryou", "following", "live"}
+)
+
+
+def _accept_tiktok_handle(handle: str) -> str:
+    text = collapse(handle).strip(".,/")
+    if not text or len(text) < 2 or len(text) > 80 or text.casefold() in _TIKTOK_SKIP:
+        return ""
+    if _is_vn_phone_value(text) or is_facebook_id_digits(text):
+        return ""
+    if not _TIKTOK_HANDLE.fullmatch(text):
+        return ""
+    return text
+
+
+def extract_tiktok_id(value: Any) -> str:
+    """Lấy một ID TikTok từ ô: @tên, tên thuần, hoặc link tiktok.com. Không lấy SĐT hay UID Facebook."""
+    text = collapse(value)
+    if not text or text.startswith("#"):
+        return ""
+    lowered = text.casefold()
+    if "tiktok.com" in lowered:
+        parsed = urlparse(text if "://" in text else "https://" + text)
+        parts = [part for part in parsed.path.split("/") if part and part not in (".", "..")]
+        chosen = ""
+        for part in parts:
+            if part.startswith("@"):
+                chosen = part[1:]
+                break
+        if not chosen and parts:
+            chosen = parts[0].lstrip("@")
+        return _accept_tiktok_handle(chosen)
+    token = text.lstrip("@").split()[0] if text else ""
+    return _accept_tiktok_handle(token)
+
+
+def tiktok_ids_in_text(value: Any) -> list[str]:
+    """Mọi ID TikTok trong chữ, theo thứ tự. Không lấy số điện thoại Việt Nam."""
+    text = collapse(value)
+    if not text:
+        return []
+    found: list[str] = []
+
+    def add(item: str) -> None:
+        if item and item not in found:
+            found.append(item)
+
+    add(extract_tiktok_id(text))
+    for token in re.split(r"[\s,;|]+", text):
+        add(extract_tiktok_id(token))
+    return found
+
+
 def facebook_uids_in_text(value: Any) -> list[str]:
     """Mọi UID Facebook trong chữ, theo thứ tự. Không lấy số điện thoại Việt Nam."""
     text = collapse(value)
@@ -1507,6 +1562,53 @@ def uid_groups_from_text(text: str, limit: int = MAX_LOOKUP) -> tuple[list[list[
     }
 
 
+def _tiktoks_on_lookup_line(line: str) -> list[str]:
+    """Mọi ID TikTok trên một dòng danh sách. Hai ID trên một dòng là một khách."""
+    stripped = collapse(line)
+    if not stripped or stripped.startswith("#"):
+        return []
+    return tiktok_ids_in_text(stripped)
+
+
+def tiktok_groups_from_text(text: str, limit: int = MAX_LOOKUP) -> tuple[list[list[str]], dict[str, int]]:
+    """Mỗi dòng ô dán là một dòng kết quả ID TikTok, kể cả dòng trống và dòng không phải ID."""
+    groups: list[list[str]] = []
+    seen: set[str] = set()
+    raw = 0
+    invalid = 0
+    duplicate = 0
+    truncated = False
+    kept = 0
+    for line in str(text or "").replace("\ufeff", "").splitlines():
+        if len(groups) >= limit:
+            truncated = True
+            break
+        raw += 1
+        stripped = collapse(line)
+        found = _tiktoks_on_lookup_line(line) if stripped and not stripped.startswith("#") else []
+        if not found:
+            invalid += 1
+            groups.append([LOOKUP_LINE_MARK + stripped])
+            continue
+        group: list[str] = []
+        for tiktok_id in found:
+            key = tiktok_key(tiktok_id) or tiktok_id.casefold()
+            if key in seen:
+                duplicate += 1
+            else:
+                seen.add(key)
+            group.append(tiktok_id)
+            kept += 1
+        groups.append(group)
+    return groups, {
+        "raw": raw,
+        "unique": kept,
+        "invalid": invalid,
+        "duplicate": duplicate,
+        "truncated": int(truncated),
+    }
+
+
 def has_lookup_address(customer: dict[str, Any] | None) -> bool:
     """Có kết quả khi còn địa chỉ hoặc địa chỉ hành chính. Thiếu một cột vẫn là có địa chỉ."""
     if not customer:
@@ -1569,6 +1671,11 @@ def _lookup_batches(
             chunk = phones[start : start + batch]
             if by == "facebookUid":
                 found = db.customers_matching_uids(conn, chunk)
+                conn.commit()
+                yield lookup_by_uid_map(found, chunk)
+                continue
+            if by == "tiktokId":
+                found = db.customers_matching_tiktoks(conn, chunk)
                 conn.commit()
                 yield lookup_by_uid_map(found, chunk)
                 continue
@@ -1825,7 +1932,12 @@ def _grouped_from_batches(
             missing += stats["missing"]
             for query, bucket in _index_lookup_items(items).items():
                 by_phone.setdefault(query, []).extend(bucket)
-        combine = combine_uid_group if by == "facebookUid" else combine_phone_group
+        if by == "facebookUid":
+            combine = combine_uid_group
+        elif by == "tiktokId":
+            combine = combine_tiktok_group
+        else:
+            combine = combine_phone_group
         rows = [combine(group, by_phone) for group in chunk]
         yield rows, {"found": found, "missing": missing, "queried": len(flat)}
 
@@ -1925,6 +2037,89 @@ def combine_uid_group(group: list[str], by_uid: dict[str, list[dict[str, Any]]])
             "updatedAt": str(base.get("updatedAt") or ""),
         },
     }
+
+
+def tiktok_copy_cells(group: list[str], by_tiktok: dict[str, list[dict[str, Any]]]) -> tuple[str, str, str]:
+    """Một dòng ID TikTok ra một dòng: số điện thoại, ID TikTok, địa chỉ. Ô thiếu là dấu chấm."""
+    labels = [item[1:] for item in group if is_lookup_line_mark(item)]
+    real = real_lookup_phones(group)
+    query = "\n".join(real) if real else (labels[0] if labels else "")
+    if not real:
+        return ".", query or ".", "."
+    phones: list[str] = []
+    addresses: list[str] = []
+    for tiktok_id in real:
+        for row in by_tiktok.get(tiktok_id) or []:
+            public = public_customer(row)
+            phone = phones_without_matching_uids(
+                str(public.get("phone") or ""),
+                str(public.get("facebookUid") or ""),
+            )
+            phone = phones_without_matching_uids(phone, tiktok_id)
+            if phone and phone not in phones:
+                phones.append(phone)
+            contact = lookup_contact_text(public)
+            if contact and contact not in addresses:
+                addresses.append(contact)
+    return (
+        "\n".join(phones) if phones else ".",
+        query or ".",
+        "\n".join(addresses) if addresses else ".",
+    )
+
+
+def combine_tiktok_group(group: list[str], by_tiktok: dict[str, list[dict[str, Any]]]) -> dict[str, Any]:
+    """Một dòng ID TikTok ra một dòng kết quả. Không có số hoặc địa chỉ thì ô đó là dấu chấm."""
+    bag: dict[str, list[dict[str, Any]]] = {}
+    first: dict[str, Any] | None = None
+    for tiktok_id in real_lookup_phones(group):
+        for item in by_tiktok.get(tiktok_id) or []:
+            customer = item.get("customer") or item
+            if not isinstance(customer, dict):
+                continue
+            bag.setdefault(tiktok_id, []).append(customer)
+            if first is None:
+                first = customer
+    phone, tiktok_cell, address = tiktok_copy_cells(group, bag)
+    base = first or {}
+    found = address != "."
+    return {
+        "query": tiktok_cell,
+        "found": found,
+        "resultAddress": address,
+        "customer": {
+            "id": str(base.get("id") or ""),
+            "name": str(base.get("name") or ""),
+            "phone": phone,
+            "address": address,
+            "adminAddress": str(base.get("adminAddress") or "") if found else "",
+            "orderContent": str(base.get("orderContent") or "") if found else "",
+            "codAmount": str(base.get("codAmount") or "") if found else "",
+            "facebookUid": str(base.get("facebookUid") or "") if found else "",
+            "tiktokId": tiktok_cell,
+            "createdAt": str(base.get("createdAt") or ""),
+            "updatedAt": str(base.get("updatedAt") or ""),
+        },
+    }
+
+
+def iter_tiktok_copy_rows(
+    db_path: Any,
+    groups: list[list[str]],
+    batch: int = LOOKUP_BATCH,
+) -> Iterator[tuple[str, str, str]]:
+    """Đủ một dòng kết quả cho mỗi dòng ID TikTok, kể cả dòng không có số hoặc địa chỉ."""
+    group_batch = max(1, batch)
+    for start in range(0, len(groups), group_batch):
+        chunk = groups[start : start + group_batch]
+        flat = [tiktok_id for group in chunk for tiktok_id in real_lookup_phones(group)]
+        by_tiktok: dict[str, list[dict[str, Any]]] = {}
+        if flat:
+            with db.lookup_connection(db_path) as conn:
+                by_tiktok = db.customers_matching_tiktoks(conn, flat)
+                conn.commit()
+        for group in chunk:
+            yield tiktok_copy_cells(group, by_tiktok)
 
 
 def iter_uid_copy_rows(
