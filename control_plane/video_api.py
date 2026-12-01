@@ -15,11 +15,19 @@ import zlib
 from pathlib import Path
 from typing import Any, BinaryIO
 
-from fastapi import APIRouter, File, Form, Header, HTTPException, Query, Request, UploadFile
+from fastapi import APIRouter, Cookie, File, Form, Header, HTTPException, Query, Request, UploadFile
 from fastapi.responses import FileResponse, JSONResponse, Response, StreamingResponse
 from pydantic import BaseModel, Field
 from starlette.concurrency import run_in_threadpool
 
+from control_plane.board_link import (
+    apply_cookie,
+    clear_cookie,
+    customer_page,
+    password_ok,
+    reject_password,
+    require_board,
+)
 from control_plane.settings import derive_secret, settings
 from control_plane.upload_parts import (
     UploadRejected,
@@ -906,6 +914,36 @@ def export_download(
         media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
         headers={"Content-Disposition": f'attachment; filename="{filename}"', "Cache-Control": "no-store"},
     )
+
+
+class BoardLogin(BaseModel):
+    password: str = Field(min_length=1, max_length=100)
+
+
+@router.post("/v1/bang/login")
+def board_login(body: BoardLogin, response: Response) -> dict[str, bool]:
+    """Đăng nhập link bảng khách. Cookie chỉ mở ba cột, không mở trang điều khiển."""
+    if not password_ok(body.password):
+        reject_password()
+    apply_cookie(response)
+    return {"ok": True}
+
+
+@router.post("/v1/bang/logout")
+def board_logout(response: Response) -> dict[str, bool]:
+    clear_cookie(response)
+    return {"ok": True}
+
+
+@router.get("/v1/bang/rows")
+def board_rows(
+    bang_khach: str | None = Cookie(default=None),
+    q: str = "",
+) -> dict[str, object]:
+    """Toàn bộ danh sách khách đang hiện, đủ 100%, chỉ ba cột."""
+    require_board(bang_khach)
+    init_db(settings.video_db_path)
+    return customer_page(settings.video_db_path, q.strip())
 
 
 @router.get("/v1/results/missing")

@@ -205,6 +205,8 @@ class ActionApiTests(unittest.TestCase):
         self.assertIn("Nút Xem kết quả cạnh tên video", response.text)
         self.assertIn('id="exportAll"', response.text)
         self.assertIn(">Tải toàn bộ kết quả về PC</button>", response.text)
+        self.assertIn('href="/bang"', response.text)
+        self.assertIn("Bảng khách", response.text)
         self.assertIn("Nhiều danh sách trên một máy cũng tải lên cùng lúc.", response.text)
         self.assertIn("Vài video lên máy chủ cùng lúc.", response.text)
         self.assertIn("top: -9999px", response.text)
@@ -1199,6 +1201,54 @@ class PcReaderApiTests(unittest.TestCase):
         self.assertNotIn("key", listed[0])
         self.assertEqual(self.client.post(f"/v1/api-keys/{made['id']}/revoke", headers=self.headers).status_code, 200)
         self.assertEqual(self.client.get("/v1/api/stats", headers={"X-Api-Key": key}).status_code, 401)
+
+    def test_customer_board_link_asks_for_the_password(self) -> None:
+        page = self.client.get("/bang")
+        self.assertEqual(page.status_code, 200)
+        self.assertEqual(page.headers["cache-control"], "no-cache, no-store, must-revalidate")
+        self.assertIn("Số điện thoại", page.text)
+        self.assertIn("ID TikTok", page.text)
+        self.assertIn("Tên khách", page.text)
+        self.assertIn('id="boardPassword"', page.text)
+        self.assertIn('id="boardTable"', page.text)
+        self.assertNotIn("123456", page.text)
+        self.assertNotIn("__CONTROL_TOKEN__", page.text)
+        self.assertEqual(self.client.get("/v1/bang/rows").status_code, 401)
+        wrong = self.client.post("/v1/bang/login", json={"password": "000000"})
+        self.assertEqual(wrong.status_code, 401)
+        self.assertEqual(self.client.get("/v1/bang/rows").status_code, 401)
+        forged = self.client.get("/v1/bang/rows", cookies={"bang_khach": "9999999999.nope"})
+        self.assertEqual(forged.status_code, 401)
+
+        csv_body = (
+            "Số điện thoại,Tên,Username,Loại\n"
+            "0901111222,Nguyễn An,@an.tiktok,Đã lưu\n"
+            "0913333444,Trần Bình,@binh99,Đã lưu\n"
+        ).encode("utf-8")
+        loaded = self.client.post(
+            "/v1/results/import",
+            headers=self.headers,
+            files={"file": ("khach.csv", csv_body, "text/csv")},
+        )
+        self.assertEqual(loaded.status_code, 200, loaded.text)
+        signed = self.client.post("/v1/bang/login", json={"password": "123456"})
+        self.assertEqual(signed.status_code, 200)
+        self.assertIn("bang_khach", signed.headers["set-cookie"])
+        rows = self.client.get("/v1/bang/rows")
+        self.assertEqual(rows.status_code, 200, rows.text)
+        body = rows.json()
+        self.assertGreaterEqual(body["total"], 2)
+        self.assertTrue(body["complete"])
+        self.assertEqual(body["before"], 0)
+        self.assertEqual(body["total"], len(body["items"]))
+        found = {(item["phone"], item["username"], item["name"]) for item in body["items"]}
+        self.assertIn(("0901111222", "@an.tiktok", "Nguyễn An"), found)
+        self.assertIn(("0913333444", "@binh99", "Trần Bình"), found)
+        self.assertEqual(set(body["items"][0]), {"phone", "username", "name"})
+        narrowed = self.client.get("/v1/bang/rows", params={"q": "@binh99"})
+        self.assertEqual([(item["phone"], item["name"]) for item in narrowed.json()["items"]], [("0913333444", "Trần Bình")])
+        self.client.post("/v1/bang/logout")
+        self.assertEqual(self.client.get("/v1/bang/rows").status_code, 401)
 
     def test_result_board_filters_downloads_and_import(self) -> None:
         page = self.client.get("/ket-qua")
