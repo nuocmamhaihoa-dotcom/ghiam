@@ -11,7 +11,7 @@ from fastapi import HTTPException
 from fastapi.responses import Response
 
 from control_plane.settings import settings
-from control_plane.video_store import ResultFilter, result_page
+from control_plane.video_store import ResultFilter, iter_results
 
 BOARD_COOKIE = "bang_khach"
 BOARD_SECONDS = 7 * 24 * 3600
@@ -82,26 +82,15 @@ def reject_password() -> None:
     raise HTTPException(status_code=401, detail=_LOGIN_ERROR)
 
 
-def customer_page(db_path, query: str, limit: int, before: int) -> dict[str, object]:
-    """Các dòng đang hiện, chỉ ba cột khách. Mỗi @id một lần, theo quy tắc bảng kết quả."""
-    page = result_page(
-        db_path,
-        "",
-        limit,
-        before,
-        filters=ResultFilter(query=query),
-    )
-    raw = page["items"]
-    items: list[dict[str, str]] = []
-    if isinstance(raw, list):
-        for item in raw:
-            if not isinstance(item, dict):
-                continue
-            items.append(
-                {
-                    "phone": str(item.get("phone") or ""),
-                    "username": str(item.get("username") or ""),
-                    "name": str(item.get("name") or ""),
-                }
-            )
-    return {"items": items, "total": page["total"], "before": page["before"]}
+def customer_page(db_path, query: str) -> dict[str, object]:
+    """Mọi dòng đang hiện, không chia trang. Mỗi @id một lần, dòng mới ở trên."""
+    items = [
+        {
+            "phone": str(item.get("phone") or ""),
+            "username": str(item.get("username") or ""),
+            "name": str(item.get("name") or ""),
+        }
+        for item in iter_results(db_path, ResultFilter(query=query))
+    ]
+    items.reverse()
+    return {"items": items, "total": len(items), "before": 0, "complete": True}

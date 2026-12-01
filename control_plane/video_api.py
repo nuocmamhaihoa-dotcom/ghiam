@@ -939,12 +939,11 @@ def board_logout(response: Response) -> dict[str, bool]:
 def board_rows(
     bang_khach: str | None = Cookie(default=None),
     q: str = "",
-    limit: int = Query(default=200, ge=1, le=500),
-    before: int = Query(default=0, ge=0),
 ) -> dict[str, object]:
+    """Toàn bộ danh sách khách đang hiện, đủ 100%, chỉ ba cột."""
     require_board(bang_khach)
     init_db(settings.video_db_path)
-    return customer_page(settings.video_db_path, q.strip(), limit, before)
+    return customer_page(settings.video_db_path, q.strip())
 
 
 @router.get("/v1/results/missing")

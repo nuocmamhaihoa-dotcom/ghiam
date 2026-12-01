@@ -35,7 +35,7 @@
 <body>
 <main>
   <h1>Bảng khách</h1>
-  <p class="note">Số điện thoại, ID TikTok và tên. Mỗi ID TikTok chỉ hiện một lần, là lần đọc đầu.</p>
+  <p class="note">Số điện thoại, ID TikTok và tên. Bảng tải đủ 100% danh sách. Mỗi ID TikTok chỉ hiện một lần, là lần đọc đầu.</p>
 
   <section id="loginBox">
     <label for="boardPassword">Mật khẩu</label>
@@ -64,15 +64,11 @@
         <tbody id="boardTable"></tbody>
       </table>
     </div>
-    <p class="row" style="margin-top:0.7rem">
-      <button id="more" class="ghost" type="button" hidden>Hiện thêm</button>
-    </p>
     <p id="boardNote" class="note"></p>
   </section>
 </main>
 <script>
   var shown = [];
-  var cursor = 0;
   var total = 0;
   var queryTimer = 0;
 
@@ -102,19 +98,16 @@
     }
     document.getElementById("boardTable").innerHTML = html || "<tr><td colspan='3'>Chưa có khách nào.</td></tr>";
     document.getElementById("count").textContent = shown.length
-      ? "Đang hiện " + shown.length + " / " + total + " khách."
+      ? "Đủ 100% danh sách: " + shown.length + " khách."
       : "Chưa có khách nào.";
-    document.getElementById("more").hidden = !cursor;
   }
 
-  async function load(reset) {
+  async function load() {
     var note = document.getElementById("boardNote");
-    if (reset) {
-      shown = [];
-      cursor = 0;
-    }
+    note.textContent = "Đang tải toàn bộ danh sách...";
+    note.className = "note";
     var query = document.getElementById("query").value.trim();
-    var path = "/v1/bang/rows?limit=200" + (cursor ? "&before=" + cursor : "") + (query ? "&q=" + encodeURIComponent(query) : "");
+    var path = "/v1/bang/rows" + (query ? "?q=" + encodeURIComponent(query) : "");
     var response = await fetch(path, { credentials: "same-origin" });
     if (response.status === 401) {
       showLogin("");
@@ -126,12 +119,16 @@
       return;
     }
     var body = await response.json();
-    shown = shown.concat(body.items || []);
-    cursor = body.before || 0;
+    shown = body.items || [];
     total = body.total || shown.length;
+    if (shown.length !== total) {
+      note.textContent = "Bảng chưa đủ. Tải lại trang.";
+      note.className = "note warn";
+    } else {
+      note.textContent = "";
+    }
     showBoard();
     render();
-    note.textContent = "";
   }
 
   document.getElementById("login").addEventListener("click", async function () {
@@ -148,7 +145,7 @@
       return;
     }
     document.getElementById("boardPassword").value = "";
-    await load(true);
+    await load();
   });
 
   document.getElementById("boardPassword").addEventListener("keydown", function (event) {
@@ -157,10 +154,8 @@
 
   document.getElementById("query").addEventListener("input", function () {
     clearTimeout(queryTimer);
-    queryTimer = setTimeout(function () { load(true); }, 250);
+    queryTimer = setTimeout(load, 250);
   });
-
-  document.getElementById("more").addEventListener("click", function () { load(false); });
 
   document.getElementById("lock").addEventListener("click", async function () {
     await fetch("/v1/bang/logout", { method: "POST", credentials: "same-origin" });
@@ -168,7 +163,7 @@
     showLogin("");
   });
 
-  load(true);
+  load();
 </script>
 </body>
 </html>

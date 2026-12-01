@@ -1238,6 +1238,9 @@ class PcReaderApiTests(unittest.TestCase):
         self.assertEqual(rows.status_code, 200, rows.text)
         body = rows.json()
         self.assertGreaterEqual(body["total"], 2)
+        self.assertTrue(body["complete"])
+        self.assertEqual(body["before"], 0)
+        self.assertEqual(body["total"], len(body["items"]))
         found = {(item["phone"], item["username"], item["name"]) for item in body["items"]}
         self.assertIn(("0901111222", "@an.tiktok", "Nguyễn An"), found)
         self.assertIn(("0913333444", "@binh99", "Trần Bình"), found)
