@@ -482,6 +482,8 @@ def consume_lookup(
     for phone in phones:
         if kind == "facebookUid":
             key = "fb:" + str(phone or "").strip().casefold()
+        elif kind == "tiktokId":
+            key = "tt:" + str(phone or "").strip().lstrip("@").casefold()
         else:
             key = db.phone_key(phone) or phone
         if not key or key in seen:

@@ -38,11 +38,13 @@ from control_plane.customers import (
     fold_customers,
     ingest_customers,
     iter_lookup_groups,
+    iter_tiktok_copy_rows,
     iter_uid_copy_rows,
     lookup_phone_groups,
     phone_groups_from_text,
     public_customer,
     real_lookup_phones,
+    tiktok_groups_from_text,
     uid_groups_from_text,
     repair_customer_rows,
 )
@@ -58,6 +60,7 @@ from control_plane.excel_import import (
     merge_preview_columns,
     phone_groups_from_files,
     preview_table,
+    tiktok_groups_from_files,
     uid_groups_from_files,
     write_xlsx_to_path,
 )
@@ -1408,7 +1411,9 @@ def _lookup_by(value: Any) -> str:
         return "phone"
     if raw in ("facebookuid", "uid", "uidfacebook", "facebook"):
         return "facebookUid"
-    raise HTTPException(status_code=400, detail="Chọn số điện thoại hoặc UID Facebook để tra cứu.")
+    if raw in ("tiktokid", "tiktok", "idtiktok"):
+        return "tiktokId"
+    raise HTTPException(status_code=400, detail="Chọn số điện thoại, UID Facebook hoặc ID TikTok để tra cứu.")
 
 
 def _collect_lookup_groups(
@@ -1423,6 +1428,10 @@ def _collect_lookup_groups(
         pasted, parsed = uid_groups_from_text(text)
         file_reader = uid_groups_from_files
         empty_detail = "Không thấy UID Facebook nào trong danh sách."
+    elif by == "tiktokId":
+        pasted, parsed = tiktok_groups_from_text(text)
+        file_reader = tiktok_groups_from_files
+        empty_detail = "Không thấy ID TikTok nào trong danh sách."
     else:
         pasted, parsed = phone_groups_from_text(text)
         file_reader = phone_groups_from_files
@@ -1629,6 +1638,12 @@ def _write_lookup_copy(groups: list[list[str]], by: str = "phone") -> Path:
                     handle.write(
                         f"{_tsv_field(phone or '.')}\t{_tsv_field(uid or '.')}\t{_tsv_field(address or '.')}\n"
                     )
+            elif by == "tiktokId":
+                handle.write("Số điện thoại\tID TikTok\tĐịa chỉ\n")
+                for phone, tiktok_id, address in iter_tiktok_copy_rows(settings.db_path, groups):
+                    handle.write(
+                        f"{_tsv_field(phone or '.')}\t{_tsv_field(tiktok_id or '.')}\t{_tsv_field(address or '.')}\n"
+                    )
             else:
                 handle.write("Số điện thoại\tĐịa chỉ\n")
                 for item in iter_lookup_groups(settings.db_path, groups, by=by):
@@ -1643,7 +1658,12 @@ def _write_lookup_copy(groups: list[list[str]], by: str = "phone") -> Path:
 
 def _write_lookup_xlsx(groups: list[list[str]], by: str = "phone") -> Path:
     """Ghi kết quả tra cứu ra Excel theo từng dòng danh sách, kể cả số không có địa chỉ."""
-    query_header = "UID tra cứu" if by == "facebookUid" else "Số tra cứu"
+    if by == "facebookUid":
+        query_header = "UID tra cứu"
+    elif by == "tiktokId":
+        query_header = "ID TikTok tra cứu"
+    else:
+        query_header = "Số tra cứu"
     headers = [query_header, "Có địa chỉ", *FIELD_LABELS.values()]
 
     def rows() -> Any:
@@ -1724,7 +1744,7 @@ def _job_lookup_by(job_id: str, job: dict[str, Any] | None) -> str:
     except (OSError, khach_jobs.JobError):
         info = (job or {}).get("info") or {}
         mode = str(info.get("by") or "phone")
-    return mode if mode in ("phone", "facebookUid") else "phone"
+    return mode if mode in ("phone", "facebookUid", "tiktokId") else "phone"
 
 
 def _lookup_job_groups(actor: accounts.Actor, job_id: str) -> tuple[list[list[str]], str]:

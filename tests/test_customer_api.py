@@ -788,6 +788,92 @@ class CustomerApiTests(unittest.TestCase):
         )
         self.assertEqual(len(lines) - 1, 5)
 
+    def test_tiktok_lookup_returns_phone_and_address_from_the_warehouse(self) -> None:
+        now = "2026-01-01T00:00:00+00:00"
+        address = "12 Lê Lợi, phường Phú Hội, thành phố Huế"
+        db.replace_customers(
+            settings.db_path,
+            [
+                {
+                    "id": "hoa",
+                    "name": "Hoa",
+                    "phone": "0901222333",
+                    "address": address,
+                    "adminAddress": "Thừa Thiên Huế",
+                    "tiktokId": "hoa.le",
+                    "createdAt": now,
+                    "updatedAt": now,
+                },
+                {
+                    "id": "minh",
+                    "name": "Minh",
+                    "phone": "0901555666",
+                    "address": "",
+                    "adminAddress": "",
+                    "tiktokId": "minh_99",
+                    "createdAt": now,
+                    "updatedAt": now,
+                },
+                {
+                    "id": "an",
+                    "name": "An",
+                    "phone": "",
+                    "address": "45 Trần Phú, quận Hải Châu, thành phố Đà Nẵng",
+                    "tiktokId": "an.tran",
+                    "createdAt": now,
+                    "updatedAt": now,
+                },
+            ],
+            [],
+        )
+        text = "@Hoa.Le\nhttps://www.tiktok.com/@minh_99/video/123\nan.tran\nkhong.co\n\n"
+        looked = self.client.post(
+            "/v1/customers/lookup",
+            headers=self.headers,
+            json={"text": text, "by": "tiktokId"},
+        )
+        self.assertEqual(looked.status_code, 200, looked.text)
+        items = looked.json()["items"]
+        self.assertEqual(len(items), 5)
+        self.assertEqual(items[0]["customer"]["phone"], "0901222333")
+        self.assertIn("Lê Lợi", items[0]["resultAddress"])
+        self.assertEqual(items[1]["customer"]["phone"], "0901555666")
+        self.assertEqual(items[1]["resultAddress"], ".")
+        self.assertEqual(items[2]["query"], "an.tran")
+        self.assertEqual(items[2]["customer"]["phone"], ".")
+        self.assertIn("Trần Phú", items[2]["resultAddress"])
+        self.assertEqual(items[3]["query"], "khong.co")
+        self.assertEqual(items[3]["customer"]["phone"], ".")
+        self.assertEqual(items[3]["resultAddress"], ".")
+        self.assertEqual(items[4]["customer"]["phone"], ".")
+        self.assertEqual(items[4]["resultAddress"], ".")
+        copied = self.client.post(
+            "/v1/customers/lookup",
+            headers=self.headers,
+            json={"text": text, "by": "tiktokId", "requestId": "req-tiktok-copy"},
+        )
+        self.assertEqual(copied.status_code, 200, copied.text)
+        job = self._wait_job(copied.json()["job"])
+        self.assertEqual(job["status"], "done", job)
+        table = self.client.get(f"/v1/customers/lookup/jobs/{job['id']}/copy", headers=self.headers)
+        self.assertEqual(table.status_code, 200, table.text)
+        lines = [line for line in table.text.splitlines() if line]
+        self.assertEqual(lines[0], "Số điện thoại\tID TikTok\tĐịa chỉ")
+        self.assertEqual(len(lines) - 1, 5)
+        self.assertTrue(lines[1].startswith("0901222333\tHoa.Le\t"))
+        self.assertEqual(lines[2], "0901555666\tminh_99\t.")
+        self.assertTrue(lines[3].startswith(".\tan.tran\t"))
+        self.assertEqual(lines[4], ".\tkhong.co\t.")
+        self.assertEqual(lines[5], ".\t.\t.")
+        phone = self.client.post(
+            "/v1/customers/lookup",
+            headers=self.headers,
+            json={"text": "0901222333"},
+        )
+        self.assertEqual(phone.status_code, 200, phone.text)
+        self.assertEqual(phone.json()["stats"]["by"], "phone")
+        self.assertEqual(phone.json()["items"][0]["customer"]["name"], "Hoa")
+
     def test_one_thousand_uid_lines_keep_a_row_and_dot_empty_cells(self) -> None:
         now = "2026-01-01T00:00:00+00:00"
         full = "100000000000000"

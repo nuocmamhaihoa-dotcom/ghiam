@@ -23,6 +23,7 @@ from control_plane.column_detect import (
     header_field,
     looks_like_facebook_uid,
     looks_like_label_row,
+    looks_like_tiktok_id,
     looks_like_vn_phone,
     mapping_spec_chosen,
     suggested_payload,
@@ -37,6 +38,7 @@ from control_plane.customers import (
     expand_scientific,
     extract_facebook_uid,
     extract_phone,
+    extract_tiktok_id,
     facebook_uids_in_text,
     has_data,
     has_phone,
@@ -2021,6 +2023,95 @@ def uid_groups_from_files(
                 "name": filename,
                 "phones": sum(len(group) for group in file_groups),
                 "uids": sum(len(group) for group in file_groups),
+                "rows": rows_seen,
+            }
+        )
+    return groups, reports
+
+
+def _tiktok_columns(sample: list[list[str]]) -> set[int]:
+    """Cột ID TikTok của file tra cứu: tiêu đề là TikTok, hoặc phần lớn ô mẫu là ID TikTok."""
+    if not sample:
+        return set()
+    columns: set[int] = set()
+    body = sample
+    if looks_like_label_row(sample[0]):
+        columns.update(index for index, header in enumerate(sample[0]) if header_field(header) == "tiktokId")
+        body = sample[1:]
+    width = max((len(row) for row in body), default=0)
+    filled = [0] * width
+    hits = [0] * width
+    for row in body:
+        for index, cell in enumerate(row[:width]):
+            if not cell:
+                continue
+            filled[index] += 1
+            if extract_tiktok_id(cell) or looks_like_tiktok_id(cell):
+                hits[index] += 1
+    columns.update(index for index in range(width) if filled[index] and hits[index] * 2 >= filled[index])
+    return columns
+
+
+def tiktoks_in_row(row: list[str], tiktok_columns: set[int]) -> list[str]:
+    """Mọi ID TikTok trên dòng. Không lấy số điện thoại Việt Nam hay UID Facebook."""
+    found: list[str] = []
+    for index, cell in enumerate(row):
+        if not cell:
+            continue
+        if index in tiktok_columns or looks_like_tiktok_id(cell) or "tiktok.com" in cell.casefold():
+            tiktok_id = extract_tiktok_id(cell)
+        else:
+            continue
+        if tiktok_id and tiktok_id not in found:
+            found.append(tiktok_id)
+    return found
+
+
+def tiktok_groups_from_files(
+    files: Iterable[tuple[str, TableSource]],
+    progress: Callable[[dict[str, Any]], None] | None = None,
+) -> tuple[list[list[str]], list[dict[str, Any]]]:
+    """Mỗi dòng file có ID TikTok là một nhóm."""
+    groups: list[list[str]] = []
+    reports: list[dict[str, Any]] = []
+    for filename, data in files:
+        file_groups: list[list[str]] = []
+        rows_seen = 0
+        try:
+            stream = iter_raw_rows(filename, data)
+            try:
+                sample = _head_rows(stream, DETECT_ROWS)
+                columns = _tiktok_columns(sample)
+
+                def take(row: list[str]) -> None:
+                    nonlocal rows_seen
+                    rows_seen += 1
+                    found = tiktoks_in_row(row, columns)
+                    if found:
+                        file_groups.append(found)
+                    if progress is not None and rows_seen % 50000 == 0:
+                        progress(
+                            {
+                                "file": filename,
+                                "rows": rows_seen,
+                                "tiktoks": sum(len(group) for group in file_groups),
+                            }
+                        )
+
+                for row in sample:
+                    take(row)
+                for row in stream:
+                    take(row)
+            finally:
+                stream.close()
+        except ValueError as exc:
+            reports.append({"name": filename, "tiktoks": 0, "rows": rows_seen, "error": str(exc)})
+            continue
+        groups.extend(file_groups)
+        reports.append(
+            {
+                "name": filename,
+                "tiktoks": sum(len(group) for group in file_groups),
                 "rows": rows_seen,
             }
         )

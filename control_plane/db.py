@@ -205,6 +205,10 @@ def init_db(db_path: Path) -> None:
         )
         _ensure_customer_columns(conn)
         conn.execute("CREATE INDEX IF NOT EXISTS idx_customers_created ON customers(created_at)")
+        conn.execute(
+            "CREATE INDEX IF NOT EXISTS idx_customers_tiktok_fold "
+            "ON customers(lower(tiktok_id)) WHERE tiktok_id != ''"
+        )
         conn.commit()
         ready = _phone_key_flag(conn)
     if not ready:
@@ -1360,6 +1364,80 @@ def customers_matching_uids(
         if len(bucket) > 1:
             bucket.sort(key=lambda item: (item.get("createdAt") or "", item.get("id") or ""))
     return {uid: list(by_key.get(_facebook_key(uid)) or []) for uid in wanted}
+
+
+def _tiktok_lookup_key(value: str) -> str:
+    return str(value or "").strip().lstrip("@").casefold()
+
+
+def _fetch_by_tiktok(conn: sqlite3.Connection, keys: list[str]) -> list[sqlite3.Row]:
+    if not keys:
+        return []
+    folded = "lower(tiktok_id)"
+    if len(keys) >= PHONE_TEMP_KEYS:
+        conn.execute("CREATE TEMP TABLE IF NOT EXISTS _khach_tt_q (k TEXT NOT NULL PRIMARY KEY)")
+        conn.execute("DELETE FROM _khach_tt_q")
+        conn.executemany("INSERT OR IGNORE INTO _khach_tt_q(k) VALUES (?)", ((key,) for key in keys))
+        return conn.execute(
+            _CUSTOMER_SELECT + f" WHERE {folded} IN (SELECT k FROM _khach_tt_q) AND tiktok_id != ''"
+        ).fetchall()
+    rows: list[sqlite3.Row] = []
+    for start in range(0, len(keys), PHONE_IN_CHUNK):
+        chunk = keys[start : start + PHONE_IN_CHUNK]
+        marks = ",".join("?" * len(chunk))
+        rows.extend(
+            conn.execute(
+                _CUSTOMER_SELECT + f" WHERE {folded} IN ({marks}) AND tiktok_id != ''",
+                chunk,
+            ).fetchall()
+        )
+    return rows
+
+
+def customers_matching_tiktoks(
+    conn: sqlite3.Connection,
+    tiktok_ids: list[str],
+) -> dict[str, list[dict[str, str]]]:
+    """Một lần đọc SQLite cho cả lô ID TikTok. Khớp không phân biệt hoa thường và dấu @."""
+    wanted: list[str] = []
+    seen: set[str] = set()
+    for tiktok_id in tiktok_ids:
+        if not tiktok_id or tiktok_id in seen:
+            continue
+        seen.add(tiktok_id)
+        wanted.append(tiktok_id)
+    if not wanted:
+        return {}
+    keys: list[str] = []
+    key_seen: set[str] = set()
+    for tiktok_id in wanted:
+        key = _tiktok_lookup_key(tiktok_id)
+        if not key or key in key_seen:
+            continue
+        key_seen.add(key)
+        keys.append(key)
+    by_key: dict[str, list[dict[str, str]]] = {}
+    seen_ids: dict[str, set[str]] = {}
+    for row in _fetch_by_tiktok(conn, keys):
+        item = customer_from_sql_row(row)
+        customer_id = str(item.get("id") or "")
+        raw_id = str(item.get("tiktokId") or "").replace("\r\n", "\n").replace("\r", "\n")
+        labels = [raw_id] + raw_id.split("\n")
+        for label in labels:
+            key = _tiktok_lookup_key(label)
+            if not key:
+                continue
+            bucket = by_key.setdefault(key, [])
+            used = seen_ids.setdefault(key, set())
+            if customer_id and customer_id in used:
+                continue
+            if customer_id:
+                used.add(customer_id)
+            bucket.append(item)
+    for bucket in by_key.values():
+        if len(bucket) > 1:
+            bucket.sort(key=lambda item: (item.get("createdAt") or "", item.get("id") or ""))
+    return {tiktok_id: list(by_key.get(_tiktok_lookup_key(tiktok_id)) or []) for tiktok_id in wanted}
 
 
 @contextmanager
