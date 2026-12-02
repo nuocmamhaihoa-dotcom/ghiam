@@ -20,7 +20,7 @@ from pathlib import Path
 
 from doc_video.frame import FrameRead
 from doc_video.pipeline import read_video
-from doc_video.video import SECOND_PHASE, disk_full
+from doc_video.video import catchup_phase, disk_full
 
 from control_plane.results_out import webhook_loop
 from control_plane.self_heal import heal_once
@@ -30,9 +30,14 @@ from control_plane.video_shrink import DEFAULT_CRF, drop_stale_temps, shrink
 from control_plane.video_store import (
     adopt_shrunk,
     backfill_video_counts,
+    PASS_SECOND,
+    PASS_THIRD,
+    abandon_third_pass,
     claim,
     confirm_open_profiles,
     offer_second_pass,
+    offer_third_pass,
+    park_third_pass,
     drop_orphan_small,
     guard_disk,
     defer_for_disk,
@@ -225,9 +230,10 @@ def run_job(db_path: Path, job: dict[str, object], scan=scan_paths) -> str | Non
     path = Path(str(job["path"]))
     lease = str(job.get("lease") or "") or None
     started = time.monotonic()
+    check = int(job.get("check") or 0)
     try:
         _free_for_frames(db_path, FRAME_ROOM)
-        phase = SECOND_PHASE if int(job.get("check") or 0) == 2 else 0.0
+        phase = catchup_phase(check)
         if scan is scan_paths or isinstance(scan, functools.partial) and scan.func is scan_paths:
             table, frames = scan(
                 [path],
@@ -258,7 +264,15 @@ def run_job(db_path: Path, job: dict[str, object], scan=scan_paths) -> str | Non
             )
             return None
         message = str(exc) or "Không đọc được video."
-        if int(job.get("check") or 0) == 2:
+        if check == PASS_THIRD:
+            if abandon_third_pass(db_path, video_id, lease):
+                print(
+                    f"Video {video_id} hướng 3 bỏ qua sau {time.monotonic() - started:.0f} giây. "
+                    "Kết quả đã lưu giữ nguyên.",
+                    flush=True,
+                )
+            return None
+        if check == PASS_SECOND:
             if abandon_second_pass(db_path, video_id, lease):
                 print(
                     f"Video {video_id} hướng 2 bỏ qua sau {time.monotonic() - started:.0f} giây. "
@@ -277,13 +291,19 @@ def run_job(db_path: Path, job: dict[str, object], scan=scan_paths) -> str | Non
         keep_newest_videos(db_path)
         return None
     keep_newest_videos(db_path)
-    if int(job.get("check") or 0) == 2:
+    if check == PASS_THIRD:
+        print(
+            f"Video {video_id} hướng 3 xong trong {time.monotonic() - started:.0f} giây, {len(frames)} khung.",
+            flush=True,
+        )
+        return None
+    if check == PASS_SECOND:
         print(
             f"Video {video_id} hướng 2 xong trong {time.monotonic() - started:.0f} giây, {len(frames)} khung.",
             flush=True,
         )
         return None
-    if job.get("check"):
+    if check:
         print(
             f"Video {video_id} kiểm xong trong {time.monotonic() - started:.0f} giây, {len(frames)} khung.",
             flush=True,
@@ -308,12 +328,17 @@ def _feed(db_path: Path, pool: ProcessPoolExecutor, work_dir: Path, stop: thread
     try:
         while not stop.is_set():
             touch_heartbeat(heartbeat_path())
+            try:
+                park_third_pass(db_path)
+            except Exception as exc:
+                print(f"Chưa nhường được hướng 3: {type(exc).__name__}", flush=True)
             current = claim(db_path, os.getpid())
             if current is None:
                 try:
-                    offer_second_pass(db_path)
+                    if offer_second_pass(db_path) is None:
+                        offer_third_pass(db_path)
                 except Exception as exc:
-                    print(f"Chưa xếp được hướng 2: {type(exc).__name__}", flush=True)
+                    print(f"Chưa xếp được lượt đọc sau: {type(exc).__name__}", flush=True)
                 stop.wait(1.0)
                 continue
             video_id = int(current["id"])

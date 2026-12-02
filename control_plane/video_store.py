@@ -78,6 +78,8 @@ PC_CACHE_BYTES = 50 * 1024 * 1024 * 1024
 PC_VIDEO_FAIL_LIMIT = 2
 # Hướng 2: đọc lại video hướng 1 đã xong. Đứng sau hướng 1 (0) và lần kiểm tay (1).
 PASS_SECOND = 2
+# Hướng 3: đọc lại video hướng 1 và hướng 2 đã xong. Đứng sau cả hai.
+PASS_THIRD = 3
 
 
 def utcnow() -> str:
@@ -393,6 +395,8 @@ def _ensure_check_columns(conn: sqlite3.Connection) -> None:
         conn.execute("ALTER TABLE videos ADD COLUMN check_pass INTEGER NOT NULL DEFAULT 0")
     if "second_done" not in videos:
         _add_column(conn, "videos", "second_done", "INTEGER NOT NULL DEFAULT 0")
+    if "third_done" not in videos:
+        _add_column(conn, "videos", "third_done", "INTEGER NOT NULL DEFAULT 0")
     for name, kind in (
         ("check_from", "TEXT NOT NULL DEFAULT ''"),
         ("check_error", "TEXT NOT NULL DEFAULT ''"),
@@ -780,6 +784,7 @@ def begin_upload(
                     file_sha256 = '', shrunk = 0, upload_bytes = NULL,
                     pc_fails = 0, pc_last_fail = '', priority = 0, heal_tries = 0,
                     check_pass = 0, check_from = '', check_error = '',
+                    second_done = 0, third_done = 0,
                     lease = '', lease_at = NULL, helper = '',
                     progress_stage = '', progress_done = 0, progress_total = 0,
                     progress_at = NULL, progress_same_at = NULL
@@ -1552,15 +1557,20 @@ def _cache_holding(conn: sqlite3.Connection, name: str) -> tuple[int, int]:
     return int(total["n"] or 0), active
 
 
+def _pc_waiting_where() -> str:
+    """PC chỉ nhận video mới và lần kiểm tay. Hướng 2 và hướng 3 để máy chủ đọc khi rảnh."""
+    return (
+        f"WHERE pc_fails < {PC_VIDEO_FAIL_LIMIT} AND pc_last_fail != ? "
+        f"AND check_pass < {PASS_SECOND}"
+    )
+
+
 def pc_queue_ready(db_path: Path, helper: str) -> bool:
     """Có video đang chờ mà PC này nhận được ngay. Không giữ khóa, không nhận video."""
     name = clean_device(helper) or "PC"
     init_db(db_path)
     with connect(db_path) as conn:
-        row = conn.execute(
-            _waiting_sql(f"WHERE pc_fails < {PC_VIDEO_FAIL_LIMIT} AND pc_last_fail != ?"),
-            (name,),
-        ).fetchone()
+        row = conn.execute(_waiting_sql(_pc_waiting_where()), (name,)).fetchone()
         if row is None:
             return False
         if not Path(str(row["path"])).is_file():
@@ -1593,12 +1603,7 @@ def claim_pc(db_path: Path, helper: str) -> dict[str, object] | None:
         conn.execute("BEGIN IMMEDIATE")
         _release_stale_pc(conn)
         for _ in range(20):
-            row = conn.execute(
-                _waiting_sql(
-                    f"WHERE pc_fails < {PC_VIDEO_FAIL_LIMIT} AND pc_last_fail != ? AND check_pass != {PASS_SECOND}"
-                ),
-                (name,),
-            ).fetchone()
+            row = conn.execute(_waiting_sql(_pc_waiting_where()), (name,)).fetchone()
             if row is None:
                 conn.execute("COMMIT")
                 return None
@@ -2118,7 +2123,7 @@ def _remember_new(
 
 
 def _catch_missed_rows(conn: sqlite3.Connection, video_id: int, table: Table) -> int:
-    """Hướng 2 chỉ thêm dòng bị sót. Không sửa và không xóa dòng hướng 1 đã lưu."""
+    """Hướng 2 và hướng 3 chỉ thêm dòng bị sót. Không sửa và không xóa dòng đã lưu."""
     added = 0
     for row in table.rows:
         if _remember_new(conn, row.phone, row.name, row.username, BUCKET_OK, "", video_id):
@@ -2144,8 +2149,8 @@ def offer_second_pass(db_path: Path) -> int | None:
     """Xếp một video hướng 1 đã đọc xong vào hướng 2 khi không còn video mới.
 
     Video đang tải, đang chờ, đang đọc hoặc PC đang giữ của hướng 1 và lần kiểm
-    tay thì không xếp. Một lúc chỉ có một video hướng 2. File không còn thì bỏ
-    qua, không đánh video đó là lỗi.
+    tay thì không xếp. Hướng 3 đang chờ không chặn hướng 2. Một lúc chỉ có một
+    video hướng 2. File không còn thì bỏ qua, không đánh video đó là lỗi.
     """
     init_db(db_path)
     with connect(db_path) as conn:
@@ -2154,10 +2159,10 @@ def offer_second_pass(db_path: Path) -> int | None:
             """
             SELECT 1 FROM videos
             WHERE status IN ('uploading', 'queued', 'running', 'pc')
-              AND COALESCE(check_pass, 0) != ?
+              AND COALESCE(check_pass, 0) NOT IN (?, ?)
             LIMIT 1
             """,
-            (PASS_SECOND,),
+            (PASS_SECOND, PASS_THIRD),
         ).fetchone()
         if busy is not None:
             conn.execute("ROLLBACK")
@@ -2210,8 +2215,131 @@ def offer_second_pass(db_path: Path) -> int | None:
 
 def abandon_second_pass(db_path: Path, video_id: int, lease: str | None = None) -> bool:
     """Hướng 2 không đọc được thì trả video về đã xong. Kết quả hướng 1 giữ nguyên."""
+    return _abandon_reread(db_path, video_id, PASS_SECOND, "second_done", lease)
+
+
+def _third_still_waiting(conn: sqlite3.Connection) -> bool:
+    """Hướng 1 hoặc hướng 2 còn việc thì hướng 3 chưa được chạy."""
+    row = conn.execute(
+        """
+        SELECT 1 FROM videos
+        WHERE (
+            status IN ('uploading', 'queued', 'running', 'pc')
+            AND COALESCE(check_pass, 0) != ?
+        ) OR (
+            status = 'done' AND COALESCE(second_done, 0) = 0 AND path != ''
+        )
+        LIMIT 1
+        """,
+        (PASS_THIRD,),
+    ).fetchone()
+    return row is not None
+
+
+def park_third_pass(db_path: Path) -> int:
+    """Hướng 3 đang chờ thì nhường khi hướng 1 hoặc hướng 2 còn việc.
+
+    Video đang đọc hướng 3 thì đọc nốt. Video chưa bắt đầu trở về đã xong và
+    chưa đánh đã đọc hướng 3, để xếp lại sau.
+    """
+    init_db(db_path)
+    with connect(db_path) as conn:
+        conn.execute("BEGIN IMMEDIATE")
+        if not _third_still_waiting(conn):
+            conn.execute("ROLLBACK")
+            return 0
+        cur = conn.execute(
+            """
+            UPDATE videos
+            SET status = 'done', pid = NULL, error = '', check_pass = 0,
+                lease = '', lease_at = NULL, priority = 0,
+                progress_stage = '', progress_done = 0, progress_total = 0, progress_at = NULL
+            WHERE status = 'queued' AND COALESCE(check_pass, 0) = ?
+            """,
+            (PASS_THIRD,),
+        )
+        conn.execute("COMMIT")
+        return cur.rowcount
+
+
+def offer_third_pass(db_path: Path) -> int | None:
+    """Xếp một video hướng 2 đã đọc xong vào hướng 3 khi hai hướng trước không còn việc.
+
+    Ưu tiên −1 nên video mới, video đang hoãn vì đĩa chặt, lần kiểm tay và hướng 2
+    đều đứng trước. Một lúc chỉ có một video hướng 3. File không còn thì bỏ qua,
+    không đánh video đó là lỗi.
+    """
+    init_db(db_path)
+    with connect(db_path) as conn:
+        conn.execute("BEGIN IMMEDIATE")
+        if _third_still_waiting(conn):
+            conn.execute("ROLLBACK")
+            return None
+        active = conn.execute(
+            """
+            SELECT 1 FROM videos
+            WHERE COALESCE(check_pass, 0) = ? AND status IN ('queued', 'running', 'pc')
+            LIMIT 1
+            """,
+            (PASS_THIRD,),
+        ).fetchone()
+        if active is not None:
+            conn.execute("ROLLBACK")
+            return None
+        chosen: int | None = None
+        for _ in range(50):
+            row = conn.execute(
+                """
+                SELECT id, path FROM videos
+                WHERE status = 'done'
+                  AND COALESCE(second_done, 0) = 1
+                  AND COALESCE(third_done, 0) = 0
+                  AND path != ''
+                ORDER BY id
+                LIMIT 1
+                """
+            ).fetchone()
+            if row is None:
+                break
+            video_id = int(row["id"])
+            if not Path(str(row["path"] or "")).is_file():
+                conn.execute(
+                    "UPDATE videos SET third_done = 1 WHERE id = ? AND status = 'done'",
+                    (video_id,),
+                )
+                continue
+            cur = conn.execute(
+                """
+                UPDATE videos
+                SET status = 'queued', error = '', pid = NULL, check_pass = ?,
+                    lease = '', lease_at = NULL, priority = -1
+                WHERE id = ? AND status = 'done' AND COALESCE(third_done, 0) = 0
+                """,
+                (PASS_THIRD, video_id),
+            )
+            if cur.rowcount == 1:
+                chosen = video_id
+                break
+        conn.execute("COMMIT")
+        return chosen
+
+
+def abandon_third_pass(db_path: Path, video_id: int, lease: str | None = None) -> bool:
+    """Hướng 3 không đọc được thì trả video về đã xong. Dòng hướng 1 và hướng 2 giữ nguyên."""
+    return _abandon_reread(db_path, video_id, PASS_THIRD, "third_done", lease)
+
+
+def _abandon_reread(
+    db_path: Path,
+    video_id: int,
+    check_pass: int,
+    done_column: str,
+    lease: str | None,
+) -> bool:
+    if done_column not in {"second_done", "third_done"}:
+        raise ValueError("Cột lần đọc không hợp lệ")
     where = "WHERE id = ? AND status = 'running' AND COALESCE(check_pass, 0) = ?"
-    params: list[object] = [video_id, PASS_SECOND]
+    params: list[object] = [video_id, check_pass]
     if lease is not None:
         where += " AND lease = ?"
         params.append(lease)
@@ -2219,7 +2347,7 @@ def abandon_second_pass(db_path: Path, video_id: int, lease: str | None = None) 
         cur = conn.execute(
             f"""
             UPDATE videos
-            SET status = 'done', pid = NULL, error = '', check_pass = 0, second_done = 1,
+            SET status = 'done', pid = NULL, error = '', check_pass = 0, {done_column} = 1,
                 lease = '', lease_at = NULL, priority = 0,
                 progress_stage = '', progress_done = 0, progress_total = 0, progress_at = NULL
             {where}
@@ -2268,7 +2396,15 @@ def finish(db_path: Path, video_id: int, table: Table, lease: str | None = None)
             _catch_missed_rows(conn, video_id, table)
             saved = _mark_video_done(conn, video_id, lease, None)
             if saved:
-                conn.execute("UPDATE videos SET second_done = 1 WHERE id = ?", (video_id,))
+                conn.execute(
+                    "UPDATE videos SET second_done = 1, third_done = 0 WHERE id = ?",
+                    (video_id,),
+                )
+        elif mode is not None and int(mode["check_pass"]) == PASS_THIRD:
+            _catch_missed_rows(conn, video_id, table)
+            saved = _mark_video_done(conn, video_id, lease, None)
+            if saved:
+                conn.execute("UPDATE videos SET third_done = 1 WHERE id = ?", (video_id,))
         else:
             conn.execute("DELETE FROM results WHERE video_id = ? AND bucket != ?", (video_id, BUCKET_OK))
             for row in table.rows:
@@ -2279,7 +2415,10 @@ def finish(db_path: Path, video_id: int, table: Table, lease: str | None = None)
                 _put_review(conn, item, video_id)
             saved = _mark_video_done(conn, video_id, lease, (phones, full))
             if saved:
-                conn.execute("UPDATE videos SET second_done = 0 WHERE id = ?", (video_id,))
+                conn.execute(
+                    "UPDATE videos SET second_done = 0, third_done = 0 WHERE id = ?",
+                    (video_id,),
+                )
         if not saved:
             conn.execute("ROLLBACK")
             return False
@@ -2545,7 +2684,7 @@ def retry(db_path: Path, video_id: int) -> bool:
             SET status = 'queued', error = '', finished_at = NULL, pid = NULL,
                 phone_count = NULL, full_count = NULL,
                 helper = '', lease = '', lease_at = NULL, check_pass = 0,
-                check_from = '', check_error = '', heal_tries = 0, second_done = 0
+                check_from = '', check_error = '', heal_tries = 0, second_done = 0, third_done = 0
             WHERE id = ? AND status IN ('error', 'done')
             """,
             (video_id,),

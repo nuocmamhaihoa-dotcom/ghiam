@@ -318,6 +318,17 @@ def _ffmpeg_frames(cmd: list[str], folder: Path, pattern: str) -> tuple[subproce
 
 # Hướng 2 lệch nửa khoảng của 2 khung/giây. Hướng 1 lấy 0, 0.5, 1.0 giây. Hướng 2 lấy 0.25, 0.75, 1.25.
 SECOND_PHASE = 0.25
+# Hướng 3 nằm giữa hướng 1 và hướng 2: 0.125, 0.625, 1.125 giây. Vẫn 2 khung mỗi giây.
+THIRD_PHASE = 0.125
+
+
+def catchup_phase(check: int) -> float:
+    """Lệch khung của lần đọc lại. 0 giữ đúng khung hướng 1 và lần kiểm tay."""
+    if check == 2:
+        return SECOND_PHASE
+    if check == 3:
+        return THIRD_PHASE
+    return 0.0
 
 
 def _frame_filter(fps: float, phase: float) -> str:

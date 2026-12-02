@@ -187,6 +187,8 @@ class ActionApiTests(unittest.TestCase):
         self.assertIn("Độ chắc dòng mới", response.text)
         self.assertIn('id="huong-2"', response.text)
         self.assertIn("Hướng 2", response.text)
+        self.assertIn('id="huong-3"', response.text)
+        self.assertIn("Hướng 3", response.text)
         self.assertIn("Thêm video", response.text)
         self.assertIn("Tải bản sao lưu về PC", response.text)
         self.assertIn(">Nhân viên<", response.text)

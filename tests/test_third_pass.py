@@ -1,0 +1,283 @@
+"""Hướng 3 đọc lại video sau hướng 1 và hướng 2, và không đụng dòng đã lưu."""
+
+from __future__ import annotations
+
+import tempfile
+import unittest
+from pathlib import Path
+
+from doc_video.video import THIRD_PHASE, _ffmpeg_command, catchup_phase
+from control_plane.screen_table import Review, Row, Table
+from control_plane.video_store import (
+    PASS_SECOND,
+    PASS_THIRD,
+    abandon_third_pass,
+    claim,
+    claim_pc,
+    connect,
+    defer_for_disk,
+    finish,
+    init_db,
+    offer_second_pass,
+    offer_third_pass,
+    park_third_pass,
+    pc_queue_ready,
+    queue_order,
+)
+
+
+class FramePhaseTests(unittest.TestCase):
+    def test_direction_one_and_the_hand_check_keep_the_original_frames(self) -> None:
+        self.assertEqual(catchup_phase(0), 0.0)
+        self.assertEqual(catchup_phase(1), 0.0)
+        command = _ffmpeg_command(Path("a.mp4"), Path("f_%06d.jpg"), 2.0, phase=catchup_phase(0))
+        self.assertIn("fps=2.0", command)
+        self.assertEqual(command[command.index("-q:v") + 1], "2")
+        self.assertNotIn("trim=start=", " ".join(command))
+
+    def test_direction_three_sits_between_the_first_two_passes(self) -> None:
+        self.assertEqual(PASS_THIRD, 3)
+        self.assertEqual(catchup_phase(PASS_SECOND), 0.25)
+        self.assertEqual(catchup_phase(PASS_THIRD), THIRD_PHASE)
+        command = _ffmpeg_command(Path("a.mp4"), Path("f_%06d.jpg"), 2.0, phase=THIRD_PHASE)
+        joined = " ".join(command)
+        self.assertIn("trim=start=0.125", joined)
+        self.assertIn("fps=2.0", joined)
+        self.assertEqual(command[command.index("-q:v") + 1], "2")
+        self.assertNotIn("trim=start=0.250", joined)
+
+
+class ThirdPassTests(unittest.TestCase):
+    def setUp(self) -> None:
+        self._tmp = tempfile.TemporaryDirectory()
+        self.db = Path(self._tmp.name) / "video.db"
+        init_db(self.db)
+
+    def tearDown(self) -> None:
+        self._tmp.cleanup()
+
+    def _video(
+        self,
+        name: str,
+        status: str,
+        check_pass: int = 0,
+        second_done: int = 0,
+        third_done: int = 0,
+    ) -> int:
+        path = Path(self._tmp.name) / name
+        path.write_bytes(b"video")
+        with connect(self.db) as conn:
+            conn.execute(
+                """
+                INSERT INTO videos (
+                  name, size_bytes, sha256, path, status, created_at,
+                  check_pass, second_done, third_done
+                ) VALUES (?, 5, ?, ?, ?, '2026-12-01T00:00:00+00:00', ?, ?, ?)
+                """,
+                (name, name, str(path), status, check_pass, second_done, third_done),
+            )
+            row = conn.execute("SELECT last_insert_rowid() AS id").fetchone()
+        return int(row["id"])
+
+    def _flags(self, video_id: int) -> tuple[str, int, int, int, str]:
+        with connect(self.db) as conn:
+            row = conn.execute(
+                """
+                SELECT status, check_pass, second_done, third_done, error
+                FROM videos WHERE id = ?
+                """,
+                (video_id,),
+            ).fetchone()
+        return (
+            str(row["status"]),
+            int(row["check_pass"]),
+            int(row["second_done"]),
+            int(row["third_done"]),
+            str(row["error"]),
+        )
+
+    def test_third_pass_waits_for_a_new_video_and_for_direction_two(self) -> None:
+        ready = self._video("xong.mp4", "done", second_done=1)
+        fresh = self._video("moi.mp4", "queued")
+        self.assertIsNone(offer_third_pass(self.db))
+        self.assertEqual(self._flags(ready)[0], "done")
+
+        with connect(self.db) as conn:
+            conn.execute(
+                "UPDATE videos SET status = 'done', second_done = 1 WHERE id = ?",
+                (fresh,),
+            )
+        waiting_two = self._video("chua2.mp4", "done", second_done=0)
+        self.assertIsNone(offer_third_pass(self.db))
+        self.assertEqual(offer_second_pass(self.db), waiting_two)
+        self.assertIsNone(offer_third_pass(self.db))
+
+        with connect(self.db) as conn:
+            conn.execute(
+                "UPDATE videos SET status = 'done', check_pass = 0, second_done = 1 WHERE id = ?",
+                (waiting_two,),
+            )
+        self.assertEqual(offer_third_pass(self.db), ready)
+        self.assertIsNone(offer_third_pass(self.db))
+        self.assertEqual(queue_order(self.db), [ready])
+        self.assertEqual(self._flags(ready)[:2], ("queued", PASS_THIRD))
+        with connect(self.db) as conn:
+            priority = conn.execute("SELECT priority FROM videos WHERE id = ?", (ready,)).fetchone()
+        self.assertEqual(int(priority["priority"]), -1)
+
+    def test_a_deferred_new_video_stays_ahead_of_direction_three(self) -> None:
+        third = self._video("ba.mp4", "done", second_done=1)
+        self.assertEqual(offer_third_pass(self.db), third)
+        deferred = self._video("hoan.mp4", "queued")
+        with connect(self.db) as conn:
+            conn.execute("UPDATE videos SET priority = -1 WHERE id = ?", (deferred,))
+        self.assertEqual(queue_order(self.db), [deferred, third])
+
+    def test_a_queued_third_pass_does_not_block_direction_two(self) -> None:
+        third = self._video("ba.mp4", "queued", check_pass=PASS_THIRD, second_done=1)
+        second = self._video("hai.mp4", "done", second_done=0)
+        self.assertEqual(offer_second_pass(self.db), second)
+        self.assertEqual(queue_order(self.db), [second, third])
+
+    def test_a_new_video_sends_a_waiting_third_pass_back(self) -> None:
+        third = self._video("ba.mp4", "queued", check_pass=PASS_THIRD, second_done=1)
+        fresh = self._video("moi.mp4", "queued")
+        self.assertEqual(park_third_pass(self.db), 1)
+        self.assertEqual(self._flags(third), ("done", 0, 1, 0, ""))
+        taken = claim(self.db, 7)
+        assert taken is not None
+        self.assertEqual(int(taken["id"]), fresh)
+        self.assertEqual(int(taken["check"]), 0)
+
+    def test_a_running_third_pass_is_not_interrupted(self) -> None:
+        third = self._video("ba.mp4", "running", check_pass=PASS_THIRD, second_done=1)
+        self._video("moi.mp4", "queued")
+        self.assertEqual(park_third_pass(self.db), 0)
+        self.assertEqual(self._flags(third)[:2], ("running", PASS_THIRD))
+
+    def test_direction_two_still_needed_sends_the_third_pass_back(self) -> None:
+        third = self._video("ba.mp4", "queued", check_pass=PASS_THIRD, second_done=1)
+        pending = self._video("hai.mp4", "done", second_done=0)
+        self.assertEqual(park_third_pass(self.db), 1)
+        self.assertEqual(self._flags(third)[0], "done")
+        self.assertEqual(int(self._flags(third)[3]), 0)
+        self.assertEqual(offer_second_pass(self.db), pending)
+        self.assertIsNone(offer_third_pass(self.db))
+
+    def test_a_missing_file_is_skipped_without_marking_an_error(self) -> None:
+        gone = self._video("mat.mp4", "done", second_done=1)
+        kept = self._video("con.mp4", "done", second_done=1)
+        Path(self._tmp.name, "mat.mp4").unlink()
+        self.assertEqual(offer_third_pass(self.db), kept)
+        self.assertEqual(self._flags(gone), ("done", 0, 1, 1, ""))
+        self.assertEqual(self._flags(kept)[:2], ("queued", PASS_THIRD))
+
+    def test_a_pc_does_not_take_a_third_pass_video(self) -> None:
+        caught = self._video("cu.mp4", "queued", check_pass=PASS_THIRD, second_done=1)
+        self.assertFalse(pc_queue_ready(self.db, "PC van phong"))
+        self.assertIsNone(claim_pc(self.db, "PC van phong"))
+        fresh = self._video("moi.mp4", "queued")
+        self.assertTrue(pc_queue_ready(self.db, "PC van phong"))
+        taken = claim_pc(self.db, "PC van phong")
+        assert taken is not None
+        self.assertEqual(int(taken["id"]), fresh)
+        left = claim(self.db, 4)
+        assert left is not None
+        self.assertEqual(int(left["id"]), caught)
+        self.assertEqual(int(left["check"]), PASS_THIRD)
+
+    def test_third_pass_adds_a_missed_phone_and_keeps_saved_rows(self) -> None:
+        video_id = self._video("a.mp4", "done")
+        self.assertTrue(
+            finish(
+                self.db,
+                video_id,
+                Table(
+                    rows=[Row("0901111222", "Nguyễn An", "@an.tiktok")],
+                    review=[Review("0902222333", "Tên", "Hồ sơ", "@xem.cu", "lệch")],
+                ),
+            )
+        )
+        with connect(self.db) as conn:
+            conn.execute(
+                """
+                UPDATE videos
+                SET status = 'running', check_pass = ?, second_done = 1, phone_count = 4
+                WHERE id = ?
+                """,
+                (PASS_THIRD, video_id),
+            )
+        self.assertTrue(
+            finish(
+                self.db,
+                video_id,
+                Table(
+                    rows=[
+                        Row("0901111222", "Tên khác", "@khac"),
+                        Row("0913333444", "Trần Bình", "@an.tiktok"),
+                        Row("0988888777", "Lê Mới", "@moi.id"),
+                    ]
+                ),
+            )
+        )
+        with connect(self.db) as conn:
+            rows = conn.execute(
+                "SELECT phone, name, username, bucket FROM results ORDER BY id"
+            ).fetchall()
+            video = conn.execute(
+                "SELECT status, check_pass, second_done, third_done, phone_count FROM videos WHERE id = ?",
+                (video_id,),
+            ).fetchone()
+        found = {str(row["phone"]): (str(row["name"]), str(row["username"]), int(row["bucket"])) for row in rows}
+        self.assertEqual(found["0901111222"], ("Nguyễn An", "@an.tiktok", 1))
+        self.assertEqual(found["0902222333"][2], 2)
+        self.assertEqual(found["0913333444"], ("Trần Bình", "", 1))
+        self.assertEqual(found["0988888777"], ("Lê Mới", "@moi.id", 1))
+        self.assertEqual(str(video["status"]), "done")
+        self.assertEqual(int(video["check_pass"]), 0)
+        self.assertEqual(int(video["second_done"]), 1)
+        self.assertEqual(int(video["third_done"]), 1)
+        self.assertEqual(int(video["phone_count"]), 4)
+
+    def test_a_new_direction_one_read_clears_both_catchup_flags(self) -> None:
+        video_id = self._video("a.mp4", "running", second_done=1, third_done=1)
+        self.assertTrue(finish(self.db, video_id, Table(rows=[Row("0901111222", "Nguyễn An", "")])))
+        self.assertEqual(self._flags(video_id)[2:4], (0, 0))
+
+    def test_direction_two_finishing_asks_for_direction_three_again(self) -> None:
+        video_id = self._video("a.mp4", "running", check_pass=PASS_SECOND, second_done=0, third_done=1)
+        self.assertTrue(finish(self.db, video_id, Table(rows=[Row("0901111222", "Nguyễn An", "")])))
+        flags = self._flags(video_id)
+        self.assertEqual(flags[2:4], (1, 0))
+        self.assertEqual(offer_third_pass(self.db), video_id)
+
+    def test_a_failed_third_pass_puts_the_video_back_without_touching_rows(self) -> None:
+        video_id = self._video("a.mp4", "running", check_pass=PASS_THIRD, second_done=1)
+        with connect(self.db) as conn:
+            conn.execute(
+                """
+                INSERT INTO results (phone, name, username, bucket, video_id, created_at)
+                VALUES ('0901111222', 'Nguyễn An', '@an.tiktok', 1, ?, '2026-12-01T00:00:00+00:00')
+                """,
+                (video_id,),
+            )
+            conn.execute("UPDATE videos SET lease = 'phieu' WHERE id = ?", (video_id,))
+        self.assertFalse(abandon_third_pass(self.db, video_id, "phieu-sai"))
+        self.assertEqual(self._flags(video_id)[:2], ("running", PASS_THIRD))
+        self.assertTrue(abandon_third_pass(self.db, video_id, "phieu"))
+        self.assertEqual(self._flags(video_id), ("done", 0, 1, 1, ""))
+        with connect(self.db) as conn:
+            kept = conn.execute("SELECT name FROM results WHERE video_id = ?", (video_id,)).fetchone()
+        self.assertEqual(str(kept["name"]), "Nguyễn An")
+
+    def test_disk_pressure_keeps_the_third_pass_mark(self) -> None:
+        video_id = self._video("a.mp4", "running", check_pass=PASS_THIRD, second_done=1)
+        with connect(self.db) as conn:
+            conn.execute("UPDATE videos SET lease = 'phieu' WHERE id = ?", (video_id,))
+        self.assertTrue(defer_for_disk(self.db, video_id, "phieu"))
+        status, check_pass, second_done, third_done, _error = self._flags(video_id)
+        self.assertEqual((status, check_pass, second_done, third_done), ("queued", PASS_THIRD, 1, 0))
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -14,6 +14,7 @@ Mỗi lỗi đã gặp có một cách sửa, và lần sau gặp lại thì là
 - Không mở được video: đọc lại đúng một lần. Lần hỏng thứ hai giữ là lỗi, không lặp mãi.
 - Thiếu ffmpeg hoặc tesseract: giữ là lỗi. Đọc lại không cài được công cụ.
 - File rỗng hoặc file không còn trong thư mục video: giữ là lỗi, lời nhắn rõ.
+- Hướng 2 hoặc hướng 3 đang chờ mà file không còn hoặc rỗng: trả về đã xong, không đánh lỗi.
 - File đã bị đánh mất nhưng có lại: đọc một lần, xếp sau hàng chờ.
 - File nằm ngoài thư mục video: không đọc lại và không nói là file đã mất.
 - Đã có dòng kết quả: không đọc lại.
@@ -37,6 +38,8 @@ from control_plane.pc_fleet import ONLINE_SECONDS
 from control_plane.upload_parts import sweep_parts
 from control_plane.video_shrink import drop_stale_temps
 from control_plane.video_store import (
+    PASS_SECOND,
+    PASS_THIRD,
     connect,
     backfill_video_counts,
     drop_orphan_small,
@@ -268,17 +271,48 @@ def _restore_returned_files(db_path: Path, video_dir: Path) -> list[str]:
     return notes
 
 
+def _release_queued_catchup(conn: sqlite3.Connection, video_id: int, check_pass: int) -> str | None:
+    """Hướng 2 và hướng 3 không được biến video đã đọc xong thành lỗi chỉ vì file đã mất."""
+    if check_pass == PASS_SECOND:
+        column, label = "second_done", "hướng 2"
+    elif check_pass == PASS_THIRD:
+        column, label = "third_done", "hướng 3"
+    else:
+        return None
+    cur = conn.execute(
+        f"""
+        UPDATE videos
+        SET status = 'done', error = '', check_pass = 0, {column} = 1,
+            pid = NULL, priority = 0, finished_at = COALESCE(finished_at, ?)
+        WHERE id = ? AND status = 'queued' AND COALESCE(check_pass, 0) = ?
+        """,
+        (utcnow(), video_id, check_pass),
+    )
+    if cur.rowcount != 1:
+        return None
+    return (
+        f"Video {video_id} {label} không đọc được vì file không còn. "
+        "Trả về đã xong, kết quả giữ nguyên."
+    )
+
+
 def _mark_missing_queued(db_path: Path, video_dir: Path) -> list[str]:
     """Video đang chờ mà file đã mất thì đánh lỗi, để bộ đọc không nhận một file không có."""
     del video_dir
     notes: list[str] = []
     with connect(db_path) as conn:
-        rows = conn.execute("SELECT id, path FROM videos WHERE status = 'queued'").fetchall()
+        rows = conn.execute(
+            "SELECT id, path, COALESCE(check_pass, 0) AS check_pass FROM videos WHERE status = 'queued'"
+        ).fetchall()
         for row in rows:
             path = Path(str(row["path"] or ""))
             if path.is_file():
                 continue
             video_id = int(row["id"])
+            released = _release_queued_catchup(conn, video_id, int(row["check_pass"]))
+            if released is not None:
+                notes.append(released)
+                continue
             cur = conn.execute(
                 """
                 UPDATE videos
@@ -296,7 +330,9 @@ def _mark_empty_queued(db_path: Path) -> list[str]:
     """File chờ mà không có byte nào thì đánh lỗi. Đọc lại cũng không ra khung."""
     notes: list[str] = []
     with connect(db_path) as conn:
-        rows = conn.execute("SELECT id, path FROM videos WHERE status = 'queued'").fetchall()
+        rows = conn.execute(
+            "SELECT id, path, COALESCE(check_pass, 0) AS check_pass FROM videos WHERE status = 'queued'"
+        ).fetchall()
         for row in rows:
             path = Path(str(row["path"] or ""))
             try:
@@ -306,6 +342,10 @@ def _mark_empty_queued(db_path: Path) -> list[str]:
             if not empty:
                 continue
             video_id = int(row["id"])
+            released = _release_queued_catchup(conn, video_id, int(row["check_pass"]))
+            if released is not None:
+                notes.append(released)
+                continue
             cur = conn.execute(
                 """
                 UPDATE videos

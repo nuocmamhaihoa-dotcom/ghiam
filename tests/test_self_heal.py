@@ -261,6 +261,45 @@ class SelfHealTests(unittest.TestCase):
         self.assertEqual(error["error"], "File video không còn trên máy chủ.")
         self.assertIn(f"Video {missing} đang chờ nhưng file không còn", notes[0])
 
+    def test_a_catchup_pass_without_its_file_returns_to_done(self) -> None:
+        second, _path = self._add("queued", file=False)
+        third, _path = self._add("queued", file=False)
+        fresh, _path = self._add("queued", file=False)
+        with connect(self.db) as conn:
+            conn.execute(
+                "UPDATE videos SET check_pass = 2, second_done = 0 WHERE id = ?",
+                (second,),
+            )
+            conn.execute(
+                "UPDATE videos SET check_pass = 3, second_done = 1, third_done = 0 WHERE id = ?",
+                (third,),
+            )
+            conn.execute(
+                "INSERT INTO results (phone, name, username, bucket, video_id, created_at) VALUES ('0901234567', 'An', '@an', 1, ?, ?)",
+                (third, utcnow()),
+            )
+        notes = self._heal()
+        with connect(self.db) as conn:
+            second_row = conn.execute(
+                "SELECT status, error, check_pass, second_done FROM videos WHERE id = ?",
+                (second,),
+            ).fetchone()
+            third_row = conn.execute(
+                "SELECT status, error, check_pass, third_done FROM videos WHERE id = ?",
+                (third,),
+            ).fetchone()
+            kept = conn.execute("SELECT name FROM results WHERE video_id = ?", (third,)).fetchone()
+        self.assertEqual(str(second_row["status"]), "done")
+        self.assertEqual(str(second_row["error"]), "")
+        self.assertEqual(int(second_row["check_pass"]), 0)
+        self.assertEqual(int(second_row["second_done"]), 1)
+        self.assertEqual(str(third_row["status"]), "done")
+        self.assertEqual(str(third_row["error"]), "")
+        self.assertEqual(int(third_row["third_done"]), 1)
+        self.assertEqual(str(kept["name"]), "An")
+        self.assertEqual(self._status(fresh), "error")
+        self.assertTrue(any("hướng 3" in line for line in notes))
+
     def test_an_offline_pc_marked_reading_rests_and_a_live_one_does_not(self) -> None:
         old = "2020-01-01T00:00:00+00:00"
         fresh = utcnow()
