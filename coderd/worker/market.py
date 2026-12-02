@@ -230,6 +230,17 @@ def _tools_scene() -> Scene:
     return Scene(title="Công cụ trên thị trường", steps=[], extra=TOOLS_TEXT.strip())
 
 
+def _thi_truong_scene(root: Path) -> Scene:
+    path = root / "learn" / "thi-truong.md"
+    if not path.is_file():
+        return _tools_scene()
+    body = path.read_text(encoding="utf-8").strip()
+    cap = 7500
+    if len(body) > cap:
+        body = body[:cap].rstrip() + "\n\n… (đầy đủ trong `learn/thi-truong.md`)"
+    return Scene(title="Phần mềm cùng kiểu — tính năng học được", steps=[], extra=body)
+
+
 def plan_market(root: Path, question: str) -> Scene | None:
     text = (question or "").strip()
     if not text:
@@ -243,7 +254,11 @@ def plan_market(root: Path, question: str) -> Scene | None:
         return _search_scene(root, _find_query(text, rest))
     if cmd in {"/grep", "/search"} or _GREP.search(low):
         return _grep_scene(root, _grep_query(text, rest))
-    if cmd in {"/cong-cu", "/tools"} or _TOOLS.search(low):
+    if cmd == "/thi-truong":
+        return _thi_truong_scene(root)
+    if cmd in {"/cong-cu", "/tools"} or (
+        _TOOLS.search(low) and cmd not in {"/thi-truong"}
+    ):
         return _tools_scene()
     if cmd == "/test":
         _ensure_store(root)
