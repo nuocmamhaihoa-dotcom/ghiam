@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import os
 import subprocess
+import sys
 import tempfile
 from pathlib import Path
 
@@ -10,8 +11,11 @@ from fastapi.responses import HTMLResponse, JSONResponse
 
 from app import db
 from app.hub import Hub
+from app.local import configure, local_enabled, status_payload, stop_local
 
 ROOT = Path(__file__).resolve().parents[1]
+if str(ROOT) not in sys.path:
+    sys.path.insert(0, str(ROOT))
 PAGE = Path(__file__).resolve().parent / "static" / "index.html"
 EVENT_KINDS = {"text", "tool", "done", "error", "cancelled"}
 
@@ -52,10 +56,23 @@ def create_app() -> FastAPI:
     db.detach_all(database)
     application.state.database = database
     application.state.hub = Hub(database)
+    if local_enabled():
+        configure(application.state.hub, ROOT)
 
     @application.get("/health")
-    def health() -> dict[str, bool]:
+    async def health() -> dict[str, bool]:
+        hub: Hub = application.state.hub
+        if hub.local:
+            await hub.dispatch()
         return {"ok": True}
+
+    @application.get("/v1/status")
+    async def get_status(request: Request) -> dict:
+        require_user(request)
+        hub: Hub = application.state.hub
+        if hub.local:
+            await hub.dispatch()
+        return status_payload(hub)
 
     @application.get("/", response_class=HTMLResponse)
     def home() -> HTMLResponse:
@@ -120,11 +137,13 @@ def create_app() -> FastAPI:
             return message
         db.set_message_state(database, message_id, "cancelled")
         hub: Hub = application.state.hub
-        if hub.ws is not None and hub.running_id == message_id:
-            try:
-                await hub.ws.send_json({"type": "cancel", "message_id": message_id})
-            except Exception:
-                pass
+        if hub.running_id == message_id:
+            stop_local(hub)
+            if hub.ws is not None:
+                try:
+                    await hub.ws.send_json({"type": "cancel", "message_id": message_id})
+                except Exception:
+                    pass
             hub.running_id = None
         return db.get_message(database, message_id) or message
 

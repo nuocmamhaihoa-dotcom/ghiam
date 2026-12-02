@@ -52,6 +52,9 @@ class ApiTests(unittest.TestCase):
     def setUp(self) -> None:
         self.tmp = TemporaryDirectory()
         self.root = Path(self.tmp.name)
+        os.environ.pop("CODERD_LOCAL", None)
+        os.environ.pop("WORKSPACE_ROOT", None)
+        os.environ.pop("MODEL_BASE_URL", None)
         os.environ["CODERD_DB"] = str(self.root / "coderd.db")
         os.environ["GIT_BARE"] = str(self.root / "bare.git")
         os.environ["AUTH_TOKEN"] = "user-token"
@@ -73,7 +76,9 @@ class ApiTests(unittest.TestCase):
         self.assertIn("Đoạn chat mới", page.text)
         self.assertIn('id="composer"', page.text)
         self.assertIn("Đang chờ trợ lý", page.text)
+        self.assertIn("Máy đang mở", page.text)
         self.assertNotIn("Đang chờ PC", page.text)
+        self.assertNotIn("PC: chưa rõ", page.text)
         self.assertNotIn("user-token", page.text)
 
     def test_home_cookie_opens_the_api(self) -> None:
@@ -196,6 +201,71 @@ class ApiTests(unittest.TestCase):
         dialogue = appdb.prior_dialogue(Path(os.environ["CODERD_DB"]), session["id"], second["id"])
         self.assertEqual(dialogue[0]["content"], "câu trước")
         self.assertEqual(dialogue[1]["content"], "đã trả lời")
+
+
+class LocalApiTests(unittest.TestCase):
+    def setUp(self) -> None:
+        self.tmp = TemporaryDirectory()
+        self.root = Path(self.tmp.name)
+        os.environ["CODERD_LOCAL"] = "1"
+        os.environ["WORKSPACE_ROOT"] = str(self.root / "work")
+        os.environ.pop("MODEL_BASE_URL", None)
+        os.environ["CODERD_DB"] = str(self.root / "coderd.db")
+        os.environ["GIT_BARE"] = str(self.root / "bare.git")
+        os.environ["AUTH_TOKEN"] = "user-token"
+        os.environ["WORKER_TOKEN"] = "worker-token"
+        self.app = create_app()
+        self.client = TestClient(self.app)
+
+    def tearDown(self) -> None:
+        os.environ.pop("CODERD_LOCAL", None)
+        os.environ.pop("WORKSPACE_ROOT", None)
+        self.tmp.cleanup()
+
+    def wait_state(self, session_id: str, wanted: str) -> dict:
+        listed: list[dict] = []
+        for _ in range(80):
+            listed = self.client.get(f"/v1/sessions/{session_id}/messages", headers=AUTH).json()
+            if listed and listed[0]["state"] == wanted:
+                return listed[0]
+            time.sleep(0.05)
+        state = listed[0]["state"] if listed else "empty"
+        self.fail("không xong: " + state)
+
+    def test_local_hub_answers_vietnamese_without_a_worker(self) -> None:
+        session = self.client.post("/v1/sessions", headers=AUTH).json()
+        posted = self.client.post(
+            f"/v1/sessions/{session['id']}/messages",
+            headers=AUTH,
+            json={"text": "xem những file đã đổi"},
+        ).json()
+        self.assertIn(posted["state"], {"queued", "running", "done"})
+        done = self.wait_state(session["id"], "done")
+        texts = "\n".join(event["payload"] for event in done["events"] if event["kind"] == "text")
+        self.assertIn("Kịch bản", texts)
+        self.assertIn("git status", texts)
+        workers = self.client.get("/v1/workers", headers=AUTH).json()
+        self.assertEqual(workers, [])
+
+    def test_local_greeting_does_not_wait_for_a_pc(self) -> None:
+        session = self.client.post("/v1/sessions", headers=AUTH).json()
+        self.client.post(
+            f"/v1/sessions/{session['id']}/messages",
+            headers=AUTH,
+            json={"text": "xin chào"},
+        )
+        done = self.wait_state(session["id"], "done")
+        texts = "\n".join(event["payload"] for event in done["events"] if event["kind"] == "text")
+        self.assertIn("độc lập", texts)
+
+    def test_status_shows_independent_machine(self) -> None:
+        denied = self.client.get("/v1/status")
+        self.assertEqual(denied.status_code, 401)
+        status = self.client.get("/v1/status", headers=AUTH).json()
+        self.assertTrue(status["ok"])
+        self.assertTrue(status["local"])
+        self.assertTrue(status["ready"])
+        self.assertIn("độc lập", status["label"])
 
 
 class WorkerTests(unittest.TestCase):
@@ -326,6 +396,10 @@ class WorkerTests(unittest.TestCase):
             self.assertFalse(any("<" in step.command or ">" in step.command for step in commit.steps))
             self.assertIsNone(plan_scene(root, "xin chào"))
             self.assertIsNone(plan_scene(root, "chạy"))
+            help_scene = plan_scene(root, "phần mềm hoạt động độc lập được không")
+            self.assertIsNotNone(help_scene)
+            assert help_scene is not None
+            self.assertIn("Không cần PC", help_scene.extra)
             self.assertIsNone(plan_scene(root, "tạo hello.py in 2+2 rồi chạy"))
             self.assertIsNone(plan_scene(root, "ghi file"))
             counted = plan_scene(root, "hiện tại mình có bao nhiêu câu lệnh")
@@ -818,7 +892,19 @@ class DeployTests(unittest.TestCase):
         subprocess.run(["bash", "-n", str(ROOT / "deploy" / "install-vps.sh")], check=True)
         subprocess.run(["bash", "-n", str(ROOT / "deploy" / "install-systemd.sh")], check=True)
         subprocess.run(["bash", "-n", str(ROOT / "deploy" / "install-model.sh")], check=True)
+        subprocess.run(["bash", "-n", str(ROOT / "deploy" / "watch-stack.sh")], check=True)
         subprocess.run(["bash", "-n", str(ROOT / "worker" / "install-linux.sh")], check=True)
+        hub_unit = (ROOT / "deploy" / "coderd.service").read_text(encoding="utf-8")
+        self.assertIn("local-fs.target", hub_unit)
+        self.assertNotIn("network-online.target", hub_unit)
+        self.assertIn("PYTHONPATH", hub_unit)
+        watch = (ROOT / "deploy" / "coderd-watch.timer").read_text(encoding="utf-8")
+        self.assertIn("OnUnitActiveSec=2min", watch)
+        self.assertIn("coderd-watch.service", watch)
+        self.assertIn("coderd.service", (ROOT / "deploy" / "watch-stack.sh").read_text(encoding="utf-8"))
+        vps = (ROOT / "deploy" / "install-vps.sh").read_text(encoding="utf-8")
+        self.assertIn("install-systemd.sh", vps)
+        self.assertIn("CODERD_DOCKER", vps)
 
     def test_systemd_install_serves_health_and_session(self) -> None:
         import urllib.error
@@ -837,9 +923,15 @@ class DeployTests(unittest.TestCase):
             values = dict(line.split("=", 1) for line in env_file.read_text(encoding="utf-8").splitlines() if "=" in line)
             self.assertGreater(len(values["AUTH_TOKEN"]), 8)
             self.assertGreater(len(values["WORKER_TOKEN"]), 8)
+            self.assertEqual(values.get("CODERD_LOCAL"), "1")
+            self.assertTrue((prefix / "worker").is_dir())
+            self.assertTrue((prefix / "worker.env").is_file())
+            self.assertEqual((prefix / "worker.env").stat().st_mode & 0o777, 0o600)
             unit = (prefix / "coderd.service").read_text(encoding="utf-8")
             self.assertIn("Restart=always", unit)
             self.assertIn("python -m app", unit)
+            self.assertIn("PYTHONPATH", unit)
+            self.assertIn("local-fs.target", unit)
             self.assertNotIn("8088", unit)
             proc_env = os.environ.copy()
             proc_env.update(values)

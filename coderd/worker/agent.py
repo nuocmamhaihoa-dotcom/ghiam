@@ -159,6 +159,16 @@ def normalize_reply(reply: dict) -> dict:
     return {"content": cleaned or None, "tool_calls": parsed}
 
 
+STANDALONE_REPLY = (
+    "Tôi chạy độc lập trên máy này: kho lệnh local, kịch bản tiếng Việt, "
+    "không cần PC hay API thuê. Nói việc lập trình bằng tiếng Việt."
+)
+
+
+def standalone_complete(_messages: list[dict], _tools: list[dict]) -> dict:
+    return {"content": STANDALONE_REPLY, "tool_calls": []}
+
+
 def complete_from_env():
     if os.environ.get("MODEL_BASE_URL"):
         return openai_complete

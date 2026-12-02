@@ -13,6 +13,11 @@ _WRITE = re.compile(
 )
 _COUNT = re.compile(r"bao nhiêu|đếm|how many", re.I)
 _INDEX = re.compile(r"mục lục|muc-luc|những nhóm|các nhóm|dung\.md", re.I)
+_HELP = re.compile(
+    r"làm được gì|giúp gì|hướng dẫn dùng|hoạt động độc lập|không cần pc|chạy độc lập|dùng như nào",
+    re.I,
+)
+_STATUS = re.compile(r"tình trạng máy|máy sẵn sàng|model còn không|độc lập không", re.I)
 _SAFE_HEADS = (
     "git status",
     "git diff",
@@ -76,6 +81,21 @@ _CHAINS = (
         ("liệt kê file", "liệt kê thư mục", "xem thư mục", "ls -la"),
         ("ls -la", "pwd"),
         "Liệt kê file",
+    ),
+    (
+        ("phiên bản python", "python --version", "python version"),
+        ("python3 --version",),
+        "Xem phiên bản Python",
+    ),
+    (
+        ("dung lượng đĩa", "còn trống đĩa", "df -h"),
+        ("df -h",),
+        "Xem dung lượng đĩa",
+    ),
+    (
+        ("bộ nhớ ram", "còn ram", "free -h"),
+        ("free -h",),
+        "Xem bộ nhớ",
     ),
 )
 
@@ -203,6 +223,26 @@ def _count_scene(root: Path) -> Scene:
     return Scene(title="Kho câu lệnh", steps=[], extra="\n".join(lines))
 
 
+def _help_scene() -> Scene:
+    lines = [
+        "Máy này chạy độc lập: hub, kho lệnh và kịch bản tiếng Việt trên cùng một máy.",
+        "Không cần PC, không cần API thuê. Model local chỉ dùng khi ghi file hoặc việc chưa có kịch bản.",
+        "Nói việc lập trình bằng tiếng Việt, tôi tự tìm lệnh trong learn/lenh/ và ghép kịch bản.",
+    ]
+    return Scene(title="Chạy độc lập", steps=[], extra="\n".join(lines))
+
+
+def _status_scene(root: Path) -> Scene:
+    rows = command_counts(root)
+    total = sum(count for _name, _title, count in rows)
+    lines = [
+        "Hub trả lời trên máy này, không chờ PC.",
+        f"Kho lệnh local: {total} câu, {len(rows)} nhóm.",
+        "Model local chỉ cần khi việc chưa có kịch bản hoặc khi ghi file.",
+    ]
+    return Scene(title="Tình trạng máy", steps=[], extra="\n".join(lines))
+
+
 def _index_scene(root: Path) -> Scene:
     rows = command_counts(root)
     total = sum(count for _name, _title, count in rows)
@@ -249,6 +289,10 @@ def plan_scene(root: Path, question: str) -> Scene | None:
     _ensure_store(root)
     groups = _load_groups(root)
     stems = _stems(root)
+    if _HELP.search(low):
+        return _help_scene()
+    if _STATUS.search(low):
+        return _status_scene(root)
     if _COUNT.search(low) and ("lệnh" in low or "command" in low):
         return _count_scene(root)
     if _INDEX.search(low):

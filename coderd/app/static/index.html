@@ -169,7 +169,7 @@
     <div class="brand">coderd</div>
     <button class="new-chat" id="new-session" type="button">Đoạn chat mới</button>
     <div id="sessions"></div>
-    <div id="worker">PC: chưa rõ</div>
+    <div id="worker">Máy đang mở</div>
   </aside>
   <main>
     <div class="top"><button id="menu" type="button" aria-label="Menu">☰</button></div>
@@ -343,16 +343,10 @@ async function refreshMessages() {
 }
 
 async function refreshWorker() {
-  const response = await fetch("/v1/workers", {headers: headers()});
+  const response = await fetch("/v1/status", {headers: headers()});
   if (!response.ok) return;
-  const workers = await response.json();
-  if (!workers.length || workers[0].status !== "online") {
-    workerEl.textContent = "PC offline";
-    return;
-  }
-  const worker = workers[0];
-  const ram = Math.round(worker.ram_bytes / 1024 / 1024 / 1024);
-  workerEl.textContent = "PC online · " + worker.cpu_count + " CPU · " + ram + " GB";
+  const status = await response.json();
+  workerEl.textContent = status.label || "Máy đang mở";
 }
 
 async function refreshAll() {

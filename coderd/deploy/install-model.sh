@@ -16,9 +16,14 @@ if [[ ! -s "$PREFIX/models/qwen2.5-coder-0.5b-instruct-q4_k_m.gguf" ]]; then
 fi
 
 if [[ "$(id -u)" -eq 0 ]]; then
+  if ! id coder >/dev/null 2>&1; then
+    useradd --system --no-create-home --shell /usr/sbin/nologin coder
+  fi
   mkdir -p "$PREFIX/var/home"
   chown -R coder:coder "$PREFIX/bin" "$PREFIX/models" "$PREFIX/var/home"
-  install -m 644 "$(cd "$(dirname "$0")" && pwd)/coderd-model.service" /etc/systemd/system/coderd-model.service
+  sed -e "s|%CODERD_USER%|coder|g" -e "s|%CODERD_PREFIX%|$PREFIX|g" \
+    "$(cd "$(dirname "$0")" && pwd)/coderd-model.service" \
+    > /etc/systemd/system/coderd-model.service
   systemctl daemon-reload
   systemctl enable --now coderd-model.service
 fi

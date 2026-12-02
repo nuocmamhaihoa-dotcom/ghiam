@@ -1,13 +1,15 @@
 [Unit]
 Description=coderd worker
-After=network-online.target coderd.service
+After=coderd.service
+Wants=coderd.service
 
 [Service]
 Type=simple
-User=coder
-WorkingDirectory=/opt/coderd
-EnvironmentFile=/opt/coderd/worker.env
-ExecStart=/opt/coderd/.venv/bin/python -m worker.connect
+User=%CODERD_USER%
+WorkingDirectory=%CODERD_PREFIX%
+EnvironmentFile=%CODERD_PREFIX%/worker.env
+Environment=PYTHONPATH=%CODERD_PREFIX%
+ExecStart=%CODERD_PREFIX%/.venv/bin/python -m worker.connect
 Restart=always
 RestartSec=3
 
