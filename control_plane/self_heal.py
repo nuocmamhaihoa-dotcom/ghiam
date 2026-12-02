@@ -274,9 +274,9 @@ def _restore_returned_files(db_path: Path, video_dir: Path) -> list[str]:
 def _release_queued_catchup(conn: sqlite3.Connection, video_id: int, check_pass: int) -> str | None:
     """Hướng 2 và hướng 3 không được biến video đã đọc xong thành lỗi chỉ vì file đã mất."""
     if check_pass == PASS_SECOND:
-        column, label = "second_done", "hướng 2"
+        column, label = "second_absent", "hướng 2"
     elif check_pass == PASS_THIRD:
-        column, label = "third_done", "hướng 3"
+        column, label = "third_absent", "hướng 3"
     else:
         return None
     cur = conn.execute(
@@ -291,8 +291,8 @@ def _release_queued_catchup(conn: sqlite3.Connection, video_id: int, check_pass:
     if cur.rowcount != 1:
         return None
     return (
-        f"Video {video_id} {label} không đọc được vì file không còn. "
-        "Trả về đã xong, kết quả giữ nguyên."
+        f"Video {video_id} {label} chưa đọc vì file không còn. "
+        "Chưa tính là đã đọc. Khi file có lại sẽ đọc."
     )
 
 

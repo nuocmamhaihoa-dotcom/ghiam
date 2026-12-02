@@ -794,11 +794,19 @@ def _merge_spans(spans: list[tuple[float, float]]) -> list[tuple[float, float]]:
     return merged
 
 
-def _mid_targets(spans: list[tuple[float, float]]) -> list[float]:
+def _mid_offset(phase: float) -> float:
+    """Hướng 1 giữ mốc 0,25 giây. Hướng 2 và hướng 3 lấy lỗ 0,375 giây ở nhịp vuốt nhanh."""
+    if phase <= 0:
+        return 0.25
+    return 0.375
+
+
+def _mid_targets(spans: list[tuple[float, float]], phase: float = 0.0) -> list[float]:
     """Mốc giữa mỗi nửa giây nằm trong khoảng vuốt, tức nhịp 4 hình/giây."""
+    offset = _mid_offset(phase)
     targets: list[float] = []
     for start, end in spans:
-        moment = math.floor(start / 0.5) * 0.5 + 0.25
+        moment = math.floor(start / 0.5) * 0.5 + offset
         if moment <= start + 1e-3:
             moment += 0.5
         while moment < end - 1e-3:
@@ -807,14 +815,17 @@ def _mid_targets(spans: list[tuple[float, float]]) -> list[float]:
     return targets
 
 
-def extract_midpoints(video: Path, folder: Path, spans: list[tuple[float, float]]) -> list[tuple[Path, float]]:
+def extract_midpoints(
+    video: Path, folder: Path, spans: list[tuple[float, float]], phase: float = 0.0
+) -> list[tuple[Path, float]]:
     """Lấy đúng khung giữa của các khoảng vuốt nhanh. Lỗi ffmpeg thì trả về rỗng, lần đọc vẫn tiếp tục."""
     spans = _merge_spans(spans)
     if not spans or shutil.which("ffmpeg") is None:
         return []
     try:
         windows = "+".join(f"between(t\\,{start:.3f}\\,{end:.3f})" for start, end in spans)
-        select = f"gt({windows}\\,0)*lt(abs(mod(t\\,0.5)-0.25)\\,0.08)"
+        offset = "0.25" if phase <= 0 else "0.375"
+        select = f"gt({windows}\\,0)*lt(abs(mod(t\\,0.5)-{offset})\\,0.08)"
         pattern = folder / "m_%06d.jpg"
         done = subprocess.run(
             [
@@ -848,7 +859,7 @@ def extract_midpoints(video: Path, folder: Path, spans: list[tuple[float, float]
         times = [float(item) for item in _PTS_TIME.findall(done.stderr)]
         if len(times) < len(files):
             return []
-        return _closest_midpoints(list(zip(files, times[: len(files)])), spans)
+        return _closest_midpoints(list(zip(files, times[: len(files)])), spans, phase)
     except (OSError, ValueError, subprocess.SubprocessError):
         for path in folder.glob("m_*.jpg"):
             _unlink_quiet(path)
@@ -856,12 +867,12 @@ def extract_midpoints(video: Path, folder: Path, spans: list[tuple[float, float]
 
 
 def _closest_midpoints(
-    found: list[tuple[Path, float]], spans: list[tuple[float, float]]
+    found: list[tuple[Path, float]], spans: list[tuple[float, float]], phase: float = 0.0
 ) -> list[tuple[Path, float]]:
     """Mỗi mốc giữa chỉ giữ một khung, khung gần mốc nhất."""
     chosen: list[tuple[Path, float]] = []
     used: set[int] = set()
-    for target in _mid_targets(spans):
+    for target in _mid_targets(spans, phase):
         best: tuple[int, Path, float] | None = None
         best_gap = 0.08
         for index, (path, at) in enumerate(found):
@@ -889,6 +900,7 @@ def _insert_fast_frames(
     task_timeout: float | None,
     on_done: Callable[[int, int], None] | None,
     make_room: Callable[[int], None] | None = None,
+    phase: float = 0.0,
 ) -> tuple[list[tuple[str, float]], list[Layout]]:
     """Quét thêm khung giữa các nhịp vuốt nhanh, rồi xếp lại theo thời gian của từng video."""
     if not video_slices:
@@ -919,7 +931,7 @@ def _insert_fast_frames(
             if folder is not None:
                 temps.append(folder)
                 existing = [at for _, at in segment_jobs]
-                for frame, at in extract_midpoints(path, Path(folder.name), spans):
+                for frame, at in extract_midpoints(path, Path(folder.name), spans, phase):
                     if all(abs(at - old) >= _MIDPOINT_GAP for old in existing):
                         fresh.append((frame, at))
         extra: list[Layout] = []
@@ -1061,6 +1073,7 @@ def read_inputs(
             task_timeout,
             _reporter(progress, "scan"),
             make_room,
+            phase,
         )
         resolve_taps(layouts)
         plan = plan_reads(layouts)

@@ -80,6 +80,8 @@ PC_VIDEO_FAIL_LIMIT = 2
 PASS_SECOND = 2
 # Hướng 3: đọc lại video hướng 1 và hướng 2 đã xong. Đứng sau cả hai.
 PASS_THIRD = 3
+# Một video lỗi vài lần thì nhường video khác. Hết lượt này vẫn được đọc lại khi hàng đã trống.
+CATCHUP_TRIES = 3
 
 
 def utcnow() -> str:
@@ -398,6 +400,12 @@ def _ensure_check_columns(conn: sqlite3.Connection) -> None:
         _add_column(conn, "videos", "second_done", "INTEGER NOT NULL DEFAULT 0")
     if "third_done" not in videos:
         _add_column(conn, "videos", "third_done", "INTEGER NOT NULL DEFAULT 0")
+    for name in ("second_absent", "third_absent", "second_tries", "third_tries"):
+        if name not in videos:
+            _add_column(conn, "videos", name, "INTEGER NOT NULL DEFAULT 0")
+    for name in ("second_look", "third_look"):
+        if name not in videos:
+            _add_column(conn, "videos", name, "TEXT NOT NULL DEFAULT ''")
     for name, kind in (
         ("check_from", "TEXT NOT NULL DEFAULT ''"),
         ("check_error", "TEXT NOT NULL DEFAULT ''"),
@@ -809,6 +817,8 @@ def begin_upload(
                     pc_fails = 0, pc_last_fail = '', priority = 0, heal_tries = 0,
                     check_pass = 0, check_from = '', check_error = '',
                     second_done = 0, third_done = 0,
+                    second_absent = 0, third_absent = 0, second_tries = 0, third_tries = 0,
+                    second_look = '', third_look = '',
                     lease = '', lease_at = NULL, helper = '',
                     progress_stage = '', progress_done = 0, progress_total = 0,
                     progress_at = NULL, progress_same_at = NULL
@@ -1067,10 +1077,44 @@ def stats(db_path: Path, *, readonly: bool = False) -> dict[str, int]:
             WHERE COALESCE(check_pass, 0) = 1 AND status IN ('queued', 'running', 'pc')
             """
         ).fetchone()
+        cover = conn.execute(
+            """
+            SELECT
+              SUM(CASE
+                WHEN status = 'done' AND path != ''
+                 AND COALESCE(second_done, 0) = 0
+                 AND COALESCE(second_absent, 0) = 0
+                 AND COALESCE(second_tries, 0) < ?
+                THEN 1 ELSE 0 END) AS need_second,
+              SUM(CASE
+                WHEN status = 'done' AND path != ''
+                 AND COALESCE(third_done, 0) = 0
+                 AND COALESCE(third_absent, 0) = 0
+                 AND COALESCE(third_tries, 0) < ?
+                 AND (
+                   COALESCE(second_done, 0) = 1
+                   OR COALESCE(second_tries, 0) >= ?
+                 )
+                THEN 1 ELSE 0 END) AS need_third,
+              SUM(CASE
+                WHEN COALESCE(second_done, 0) = 1 AND COALESCE(third_done, 0) = 1
+                THEN 1 ELSE 0 END) AS both_passes,
+              SUM(CASE
+                WHEN status = 'done' AND path != ''
+                 AND (COALESCE(second_absent, 0) = 1 OR COALESCE(third_absent, 0) = 1)
+                THEN 1 ELSE 0 END) AS pass_held
+            FROM videos
+            """,
+            (CATCHUP_TRIES, CATCHUP_TRIES, CATCHUP_TRIES),
+        ).fetchone()
     counts.update(buckets)
     counts["matched"] = int(matched["n"])
     counts["differed"] = int(differed["n"])
     counts["checking"] = int(checking["n"])
+    counts["need_second"] = int(cover["need_second"] or 0)
+    counts["need_third"] = int(cover["need_third"] or 0)
+    counts["both_passes"] = int(cover["both_passes"] or 0)
+    counts["pass_held"] = int(cover["pass_held"] or 0)
     counts["results"] = buckets["saved"] + buckets["review"] + buckets["unopened"]
     return counts
 
@@ -2265,26 +2309,132 @@ def video_pass_reads(db_path: Path, video_id: int) -> dict[str, object]:
     }
 
 
+def _direction_one_busy(conn: sqlite3.Connection) -> bool:
+    """Video mới hoặc lần kiểm tay còn việc thì chưa xếp thêm hướng sau."""
+    row = conn.execute(
+        """
+        SELECT 1 FROM videos
+        WHERE status IN ('uploading', 'queued', 'running', 'pc')
+          AND COALESCE(check_pass, 0) NOT IN (?, ?)
+        LIMIT 1
+        """,
+        (PASS_SECOND, PASS_THIRD),
+    ).fetchone()
+    return row is not None
+
+
+def _pass_names(done_column: str) -> tuple[str, str, str]:
+    if done_column == "second_done":
+        return "second_absent", "second_tries", "second_look"
+    if done_column == "third_done":
+        return "third_absent", "third_tries", "third_look"
+    raise ValueError("Cột lần đọc không hợp lệ")
+
+
+def _mark_pass_absent(conn: sqlite3.Connection, video_id: int, done_column: str) -> None:
+    absent, _tries, look = _pass_names(done_column)
+    conn.execute(
+        f"""
+        UPDATE videos
+        SET {absent} = 1, {look} = ?
+        WHERE id = ? AND status = 'done'
+        """,
+        (utcnow(), video_id),
+    )
+
+
+def _queue_catchup(
+    conn: sqlite3.Connection,
+    video_id: int,
+    done_column: str,
+    check_pass: int,
+    priority: int,
+) -> bool:
+    absent, _tries, _look = _pass_names(done_column)
+    cur = conn.execute(
+        f"""
+        UPDATE videos
+        SET status = 'queued', error = '', pid = NULL, check_pass = ?,
+            lease = '', lease_at = NULL, priority = ?, {absent} = 0
+        WHERE id = ? AND status = 'done' AND COALESCE({done_column}, 0) = 0
+        """,
+        (check_pass, priority, video_id),
+    )
+    return cur.rowcount == 1
+
+
+def _offer_ready_pass(
+    conn: sqlite3.Connection,
+    done_column: str,
+    check_pass: int,
+    priority: int,
+    extra_sql: str = "",
+) -> int | None:
+    """Xếp một video còn file và chưa đọc hướng này. File mất thì chưa tính là đã đọc."""
+    absent, tries, _look = _pass_names(done_column)
+    for _ in range(50):
+        row = conn.execute(
+            f"""
+            SELECT id, path FROM videos
+            WHERE status = 'done' AND path != ''
+              AND COALESCE({done_column}, 0) = 0
+              AND COALESCE({absent}, 0) = 0
+              AND COALESCE({tries}, 0) < ?
+              {extra_sql}
+            ORDER BY COALESCE({tries}, 0), id
+            LIMIT 1
+            """
+            ,
+            (CATCHUP_TRIES,),
+        ).fetchone()
+        if row is None:
+            break
+        video_id = int(row["id"])
+        if not Path(str(row["path"] or "")).is_file():
+            _mark_pass_absent(conn, video_id, done_column)
+            continue
+        if _queue_catchup(conn, video_id, done_column, check_pass, priority):
+            return video_id
+    rows = conn.execute(
+        f"""
+        SELECT id, path FROM videos
+        WHERE status = 'done' AND path != ''
+          AND COALESCE({done_column}, 0) = 0
+          AND COALESCE({absent}, 0) = 1
+          AND COALESCE({tries}, 0) < ?
+          {extra_sql}
+        ORDER BY COALESCE({_pass_names(done_column)[2]}, ''), id
+        LIMIT 20
+        """
+        ,
+        (CATCHUP_TRIES,),
+    ).fetchall()
+    now = utcnow()
+    look = _pass_names(done_column)[2]
+    for row in rows:
+        video_id = int(row["id"])
+        if not Path(str(row["path"] or "")).is_file():
+            conn.execute(
+                f"UPDATE videos SET {look} = ? WHERE id = ? AND status = 'done'",
+                (now, video_id),
+            )
+            continue
+        if _queue_catchup(conn, video_id, done_column, check_pass, priority):
+            return video_id
+    return None
+
+
 def offer_second_pass(db_path: Path) -> int | None:
     """Xếp một video hướng 1 đã đọc xong vào hướng 2 khi không còn video mới.
 
     Video đang tải, đang chờ, đang đọc hoặc PC đang giữ của hướng 1 và lần kiểm
     tay thì không xếp. Hướng 3 đang chờ không chặn hướng 2. Một lúc chỉ có một
-    video hướng 2. File không còn thì bỏ qua, không đánh video đó là lỗi.
+    video hướng 2. File không còn thì chưa tính là đã đọc hướng 2.
     """
     init_db(db_path)
     with connect(db_path) as conn:
         conn.execute("BEGIN IMMEDIATE")
-        busy = conn.execute(
-            """
-            SELECT 1 FROM videos
-            WHERE status IN ('uploading', 'queued', 'running', 'pc')
-              AND COALESCE(check_pass, 0) NOT IN (?, ?)
-            LIMIT 1
-            """,
-            (PASS_SECOND, PASS_THIRD),
-        ).fetchone()
-        if busy is not None:
+        if _direction_one_busy(conn):
             conn.execute("ROLLBACK")
             return None
         queued = conn.execute(
@@ -2298,37 +2448,7 @@ def offer_second_pass(db_path: Path) -> int | None:
         if queued is not None:
             conn.execute("ROLLBACK")
             return None
-        chosen: int | None = None
-        for _ in range(50):
-            row = conn.execute(
-                """
-                SELECT id, path FROM videos
-                WHERE status = 'done' AND COALESCE(second_done, 0) = 0 AND path != ''
-                ORDER BY id
-                LIMIT 1
-                """
-            ).fetchone()
-            if row is None:
-                break
-            video_id = int(row["id"])
-            if not Path(str(row["path"] or "")).is_file():
-                conn.execute(
-                    "UPDATE videos SET second_done = 1 WHERE id = ? AND status = 'done'",
-                    (video_id,),
-                )
-                continue
-            cur = conn.execute(
-                """
-                UPDATE videos
-                SET status = 'queued', error = '', pid = NULL, check_pass = ?,
-                    lease = '', lease_at = NULL, priority = 0
-                WHERE id = ? AND status = 'done' AND COALESCE(second_done, 0) = 0
-                """,
-                (PASS_SECOND, video_id),
-            )
-            if cur.rowcount == 1:
-                chosen = video_id
-                break
+        chosen = _offer_ready_pass(conn, "second_done", PASS_SECOND, 0)
         conn.execute("COMMIT")
         return chosen
 
@@ -2339,7 +2459,7 @@ def abandon_second_pass(db_path: Path, video_id: int, lease: str | None = None) 
 
 
 def _third_still_waiting(conn: sqlite3.Connection) -> bool:
-    """Hướng 1 hoặc hướng 2 còn việc thì hướng 3 chưa được chạy."""
+    """Hướng 1 còn việc, hoặc còn video đủ file chưa đọc hướng 2, thì hướng 3 chờ."""
     row = conn.execute(
         """
         SELECT 1 FROM videos
@@ -2347,11 +2467,14 @@ def _third_still_waiting(conn: sqlite3.Connection) -> bool:
             status IN ('uploading', 'queued', 'running', 'pc')
             AND COALESCE(check_pass, 0) != ?
         ) OR (
-            status = 'done' AND COALESCE(second_done, 0) = 0 AND path != ''
+            status = 'done' AND path != ''
+            AND COALESCE(second_done, 0) = 0
+            AND COALESCE(second_absent, 0) = 0
+            AND COALESCE(second_tries, 0) < ?
         )
         LIMIT 1
         """,
-        (PASS_THIRD,),
+        (PASS_THIRD, CATCHUP_TRIES),
     ).fetchone()
     return row is not None
 
@@ -2406,38 +2529,84 @@ def offer_third_pass(db_path: Path) -> int | None:
         if active is not None:
             conn.execute("ROLLBACK")
             return None
-        chosen: int | None = None
-        for _ in range(50):
-            row = conn.execute(
-                """
-                SELECT id, path FROM videos
-                WHERE status = 'done'
-                  AND COALESCE(second_done, 0) = 1
-                  AND COALESCE(third_done, 0) = 0
-                  AND path != ''
-                ORDER BY id
-                LIMIT 1
-                """
-            ).fetchone()
-            if row is None:
-                break
-            video_id = int(row["id"])
-            if not Path(str(row["path"] or "")).is_file():
-                conn.execute(
-                    "UPDATE videos SET third_done = 1 WHERE id = ? AND status = 'done'",
-                    (video_id,),
-                )
-                continue
-            cur = conn.execute(
-                """
-                UPDATE videos
-                SET status = 'queued', error = '', pid = NULL, check_pass = ?,
-                    lease = '', lease_at = NULL, priority = -1
-                WHERE id = ? AND status = 'done' AND COALESCE(third_done, 0) = 0
-                """,
-                (PASS_THIRD, video_id),
+        chosen = _offer_ready_pass(
+            conn,
+            "third_done",
+            PASS_THIRD,
+            -1,
+            """
+            AND (
+              COALESCE(second_done, 0) = 1
+              OR COALESCE(second_tries, 0) >= 3
             )
-            if cur.rowcount == 1:
+            """,
+        )
+        conn.execute("COMMIT")
+        return chosen
+
+
+def offer_catchup_retry(db_path: Path) -> int | None:
+    """Khi hai hướng sau không còn video mới để xếp, đọc lại một video đã lỗi vài lần.
+
+    Video mới vẫn được xếp trước. File không còn thì chưa tính là đã đọc.
+    """
+    init_db(db_path)
+    with connect(db_path) as conn:
+        conn.execute("BEGIN IMMEDIATE")
+        if _direction_one_busy(conn) or _third_still_waiting(conn):
+            conn.execute("ROLLBACK")
+            return None
+        active = conn.execute(
+            """
+            SELECT 1 FROM videos
+            WHERE COALESCE(check_pass, 0) IN (?, ?)
+              AND status IN ('queued', 'running', 'pc')
+            LIMIT 1
+            """,
+            (PASS_SECOND, PASS_THIRD),
+        ).fetchone()
+        if active is not None:
+            conn.execute("ROLLBACK")
+            return None
+        rows = conn.execute(
+            """
+            SELECT id, path,
+              CASE
+                WHEN COALESCE(second_done, 0) = 0 AND COALESCE(second_absent, 0) = 0 THEN 2
+                ELSE 3
+              END AS which
+            FROM videos
+            WHERE status = 'done' AND path != ''
+              AND (
+                (
+                  COALESCE(second_done, 0) = 0
+                  AND COALESCE(second_absent, 0) = 0
+                  AND COALESCE(second_tries, 0) >= ?
+                ) OR (
+                  COALESCE(third_done, 0) = 0
+                  AND COALESCE(third_absent, 0) = 0
+                  AND COALESCE(third_tries, 0) >= ?
+                  AND (
+                    COALESCE(second_done, 0) = 1
+                    OR COALESCE(second_tries, 0) >= ?
+                  )
+                )
+              )
+            ORDER BY which, id
+            LIMIT 10
+            """,
+            (CATCHUP_TRIES, CATCHUP_TRIES, CATCHUP_TRIES),
+        ).fetchall()
+        chosen: int | None = None
+        for row in rows:
+            video_id = int(row["id"])
+            which = int(row["which"])
+            done_column = "second_done" if which == PASS_SECOND else "third_done"
+            if not Path(str(row["path"] or "")).is_file():
+                _mark_pass_absent(conn, video_id, done_column)
+                continue
+            priority = 0 if which == PASS_SECOND else -1
+            if _queue_catchup(conn, video_id, done_column, which, priority):
                 chosen = video_id
                 break
         conn.execute("COMMIT")
@@ -2467,7 +2636,8 @@ def _abandon_reread(
         cur = conn.execute(
             f"""
             UPDATE videos
-            SET status = 'done', pid = NULL, error = '', check_pass = 0, {done_column} = 1,
+            SET status = 'done', pid = NULL, error = '', check_pass = 0,
+                { _pass_names(done_column)[1] } = COALESCE({ _pass_names(done_column)[1] }, 0) + 1,
                 lease = '', lease_at = NULL, priority = 0,
                 progress_stage = '', progress_done = 0, progress_total = 0, progress_at = NULL
             {where}
@@ -2539,7 +2709,14 @@ def finish(db_path: Path, video_id: int, table: Table, lease: str | None = None)
             saved = _mark_video_done(conn, video_id, lease, (phones, full))
             if saved:
                 conn.execute(
-                    "UPDATE videos SET second_done = 0, third_done = 0 WHERE id = ?",
+                    """
+                    UPDATE videos
+                    SET second_done = 0, third_done = 0,
+                        second_absent = 0, third_absent = 0,
+                        second_tries = 0, third_tries = 0,
+                        second_look = '', third_look = ''
+                    WHERE id = ?
+                    """,
                     (video_id,),
                 )
         if not saved:
@@ -2807,7 +2984,10 @@ def retry(db_path: Path, video_id: int) -> bool:
             SET status = 'queued', error = '', finished_at = NULL, pid = NULL,
                 phone_count = NULL, full_count = NULL,
                 helper = '', lease = '', lease_at = NULL, check_pass = 0,
-                check_from = '', check_error = '', heal_tries = 0, second_done = 0, third_done = 0
+                check_from = '', check_error = '', heal_tries = 0,
+                second_done = 0, third_done = 0,
+                second_absent = 0, third_absent = 0, second_tries = 0, third_tries = 0,
+                second_look = '', third_look = ''
             WHERE id = ? AND status IN ('error', 'done')
             """,
             (video_id,),
