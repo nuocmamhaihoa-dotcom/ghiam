@@ -107,16 +107,15 @@ def recent_grades(db_path: Path, limit: int = RECENT_GRADE_LIMIT) -> dict[str, o
             sure += 1
         elif kind == "weak":
             weak += 1
-            if len(weak_rows) < 6:
-                weak_rows.append(
-                    {
-                        "id": int(row["id"]),
-                        "phone": phone,
-                        "name": name,
-                        "username": username,
-                        "reason": reason,
-                    }
-                )
+            weak_rows.append(
+                {
+                    "id": int(row["id"]),
+                    "phone": phone,
+                    "name": name,
+                    "username": username,
+                    "reason": reason,
+                }
+            )
         else:
             thin += 1
         if phone_sure(phone) and username_sure(username):

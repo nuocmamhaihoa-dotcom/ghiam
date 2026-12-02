@@ -158,6 +158,7 @@
       <div class="stat"><b id="gradeThin">…</b><span>Dòng thiếu ô</span></div>
     </div>
     <p id="gradeAdvice" class="note">Đang soát các dòng mới.</p>
+    <p><button id="gradeSave" class="ghost" type="button" hidden>Tải dòng lệch về máy</button></p>
     <div id="gradeRows"></div>
   </section>
 
@@ -856,15 +857,21 @@
     if (queueResponse.ok) renderQueue((await queueResponse.json()).items || []);
     loadPcs();
     if (!sendingNow()) loadResults();
-    await loadGrade();
+    loadGrade();
   }
 
   var queuedNow = 0;
 
+  var gradeWeakRows = [];
+
   async function loadGrade() {
-    var response = await api("/v1/results/grade");
-    if (!response.ok) return;
-    paintGrade(await response.json());
+    try {
+      var response = await api("/v1/results/grade");
+      if (!response.ok) return;
+      paintGrade(await response.json());
+    } catch (error) {
+      return;
+    }
   }
 
   function paintGrade(body) {
@@ -877,7 +884,10 @@
     note.textContent = advice;
     note.className = (body.weak || 0) > 0 ? "note warn" : "note";
     var box = document.getElementById("gradeRows");
-    var rows = body.weak_rows || [];
+    gradeWeakRows = body.weak_rows || [];
+    var save = document.getElementById("gradeSave");
+    save.hidden = gradeWeakRows.length === 0;
+    var rows = gradeWeakRows.slice(0, 6);
     var clashes = body.clashes || [];
     if (!rows.length && !clashes.length) {
       box.innerHTML = "";
@@ -2050,6 +2060,21 @@
     resultTyping = setTimeout(function () { loadResults(true); }, 400);
   }
   document.getElementById("query").addEventListener("input", queueResultReload);
+  document.getElementById("gradeSave").addEventListener("click", function () {
+    if (!gradeWeakRows.length) return;
+    var lines = ["Số điện thoại,@id,Tên,Lệch"];
+    gradeWeakRows.forEach(function (row) {
+      lines.push([row.phone, row.username, row.name, row.reason].map(function (value) {
+        return '"' + String(value || "").replace(/"/g, '""') + '"';
+      }).join(","));
+    });
+    var blob = new Blob(["\uFEFF" + lines.join("\n")], { type: "text/csv;charset=utf-8" });
+    var link = document.createElement("a");
+    link.href = URL.createObjectURL(blob);
+    link.download = "dong-lech.csv";
+    link.click();
+    URL.revokeObjectURL(link.href);
+  });
   ["dayFrom", "dayTo"].forEach(function (id) {
     document.getElementById(id).addEventListener("change", function () {
       followSpanDates = false;

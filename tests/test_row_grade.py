@@ -72,6 +72,25 @@ class RecentGradeTests(unittest.TestCase):
         self.assertIn("đọc lệch", str(body["advice"]))
         self.assertIn("hơn một @id", str(body["advice"]))
 
+    def test_every_weak_row_in_the_sample_is_returned(self) -> None:
+        with tempfile.TemporaryDirectory() as folder:
+            db = Path(folder) / "videos.db"
+            init_db(db)
+            with connect(db) as conn:
+                conn.executemany(
+                    """
+                    INSERT INTO results (phone, name, username, username_key, bucket, video_id, created_at)
+                    VALUES (?, 'Nguyễn An', ?, ?, 1, 1, '2026-12-01T00:00:00+00:00')
+                    """,
+                    [(str(index), f"@khach{index}", f"@khach{index}") for index in range(8)],
+                )
+            body = recent_grades(db, limit=20)
+        weak_rows = body["weak_rows"]
+        self.assertIsInstance(weak_rows, list)
+        assert isinstance(weak_rows, list)
+        self.assertEqual(body["weak"], 8)
+        self.assertEqual(len(weak_rows), 8)
+
 
 if __name__ == "__main__":
     unittest.main()
