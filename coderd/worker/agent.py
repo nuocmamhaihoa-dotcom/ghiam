@@ -18,6 +18,7 @@ from worker.adopt import (
 )
 from worker.scene import needs_model_tools, plan_scene, render_scene
 from worker.extras import active_model
+from worker.picture import make_picture, wants_picture
 from worker.tools import run_cmd, run_tool, schemas
 from worker.use import use_context, vietnamese_lessons
 from worker.workspace import Workspace
@@ -262,6 +263,12 @@ def run_turn(
 
     scene = plan_scene(workspace.root, text)
     if scene is not None:
+        if scene.kind == "image" or (scene.kind == "act" and wants_picture(scene.extra or text)):
+            prompt = text if wants_picture(text) else (scene.extra or text)
+            name, caption = make_picture(workspace.root, prompt)
+            emit("text", caption + f"\nẢNH: /v1/media/{name}")
+            finish("done", "")
+            return
         if scene.kind == "undo":
             emit("text", undo_last(workspace.root))
             finish("done", "")

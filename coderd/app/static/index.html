@@ -234,6 +234,8 @@
   }
   .assistant { white-space: pre-wrap; overflow-wrap: anywhere; }
   .reply { display: flex; flex-direction: column; gap: 8px; }
+  .reply img.made { width: 100%; max-height: 420px; object-fit: contain; border-radius: 16px; background: #fff; }
+  .reply a.made { color: var(--text); font-size: 14px; }
   .scene-title {
     font-weight: 650;
     letter-spacing: -0.02em;
@@ -565,10 +567,18 @@ async function refreshPins() {
 function appendPlaybook(target, payload) {
   const reply = document.createElement("div");
   reply.className = "reply";
-  if (payload.startsWith("Kịch bản:")) {
-    const breakAt = payload.indexOf("\n");
-    const heading = (breakAt === -1 ? payload : payload.slice(0, breakAt)).replace(/^Kịch bản:\s*/, "");
-    const rest = breakAt === -1 ? "" : payload.slice(breakAt + 1).trim();
+  const images = [];
+  const kept = [];
+  for (const line of String(payload || "").split("\n")) {
+    const mark = line.trim().match(/^ẢNH:\s*(\/v1\/media\/[A-Za-z0-9._-]+)$/);
+    if (mark) images.push(mark[1]);
+    else kept.push(line);
+  }
+  const text = kept.join("\n").trim();
+  if (text.startsWith("Kịch bản:")) {
+    const breakAt = text.indexOf("\n");
+    const heading = (breakAt === -1 ? text : text.slice(0, breakAt)).replace(/^Kịch bản:\s*/, "");
+    const rest = breakAt === -1 ? "" : text.slice(breakAt + 1).trim();
     const title = document.createElement("div");
     title.className = "scene-title";
     title.textContent = heading;
@@ -579,8 +589,24 @@ function appendPlaybook(target, payload) {
       body.textContent = rest;
       reply.append(body);
     }
-  } else {
-    reply.textContent = payload;
+  } else if (text) {
+    const body = document.createElement("div");
+    body.textContent = text;
+    reply.append(body);
+  }
+  for (const src of images) {
+    const img = document.createElement("img");
+    img.className = "made";
+    img.alt = "Ảnh coderd vẽ";
+    img.src = src;
+    reply.append(img);
+    const link = document.createElement("a");
+    link.className = "made";
+    link.href = src;
+    link.target = "_blank";
+    link.rel = "noopener";
+    link.textContent = "Mở ảnh";
+    reply.append(link);
   }
   target.append(reply);
 }

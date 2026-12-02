@@ -1,0 +1,98 @@
+from __future__ import annotations
+
+import hashlib
+import html
+import re
+from pathlib import Path
+
+_IMAGE = re.compile(
+    r"(bức\s+ảnh|tạo\s+ảnh|tao\s+ảnh|vẽ\b|ve\b|hình\s+ảnh|sinh\s+ảnh|/anh\b)",
+    re.I,
+)
+_TAM = re.compile(r"tam\s*dương|tam\s*duong|khai\s*thái|khai\s*thai", re.I)
+
+
+def wants_picture(text: str) -> bool:
+    return bool(_IMAGE.search(text or ""))
+
+
+def _slug(prompt: str) -> str:
+    if _TAM.search(prompt):
+        base = "tam-duong-khai-thai"
+    else:
+        base = re.sub(r"[^a-z0-9]+", "-", prompt.lower())[:36].strip("-") or "anh"
+    digest = hashlib.sha256(prompt.encode("utf-8")).hexdigest()[:8]
+    return f"{base}-{digest}.svg"
+
+
+def _goat(x: int, y: int, scale: float, fill: str) -> str:
+    return (
+        f'<g transform="translate({x} {y}) scale({scale})" fill="{fill}">'
+        '<ellipse cx="0" cy="18" rx="34" ry="16"/>'
+        '<circle cx="28" cy="2" r="14"/>'
+        '<path d="M18 -8 C22 -24 30 -22 28 -8" fill="none" stroke="#3a2a12" stroke-width="3"/>'
+        '<path d="M34 -8 C40 -24 48 -20 40 -6" fill="none" stroke="#3a2a12" stroke-width="3"/>'
+        '<rect x="-18" y="28" width="5" height="16" rx="2"/>'
+        '<rect x="-4" y="28" width="5" height="16" rx="2"/>'
+        '<rect x="8" y="28" width="5" height="16" rx="2"/>'
+        '<rect x="18" y="28" width="5" height="16" rx="2"/>'
+        "</g>"
+    )
+
+
+def _poster(title: str, subtitle: str) -> str:
+    safe_title = html.escape(title[:48])
+    safe_sub = html.escape(subtitle[:80])
+    return f"""<svg xmlns="http://www.w3.org/2000/svg" width="960" height="640" viewBox="0 0 960 640">
+  <defs>
+    <linearGradient id="sky" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#7a1d34"/>
+      <stop offset="1" stop-color="#e7b15a"/>
+    </linearGradient>
+  </defs>
+  <rect width="960" height="640" fill="url(#sky)"/>
+  <circle cx="760" cy="120" r="68" fill="#ffe08a"/>
+  <text x="480" y="520" text-anchor="middle" font-family="Georgia, serif" font-size="42" fill="#fff8e8">{safe_title}</text>
+  <text x="480" y="570" text-anchor="middle" font-family="Georgia, serif" font-size="22" fill="#fff8e8">{safe_sub}</text>
+</svg>
+"""
+
+
+def _tam_duong() -> str:
+    return f"""<svg xmlns="http://www.w3.org/2000/svg" width="960" height="640" viewBox="0 0 960 640">
+  <defs>
+    <linearGradient id="sky" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#6e1730"/>
+      <stop offset="0.55" stop-color="#c4552a"/>
+      <stop offset="1" stop-color="#f0c36a"/>
+    </linearGradient>
+  </defs>
+  <rect width="960" height="640" fill="url(#sky)"/>
+  <circle cx="780" cy="110" r="70" fill="#ffe7a3"/>
+  <path d="M40 470 L160 300 L280 470 Z" fill="#1f6b45"/>
+  <path d="M180 490 L320 250 L470 490 Z" fill="#174f34"/>
+  <path d="M620 500 L760 280 L900 500 Z" fill="#1b5c3c"/>
+  <rect x="0" y="500" width="960" height="140" fill="#c9843a"/>
+  {_goat(250, 430, 1.7, "#f4e2b0")}
+  {_goat(470, 400, 2.05, "#fff6df")}
+  {_goat(690, 440, 1.55, "#e7c98a")}
+  <text x="480" y="80" text-anchor="middle" font-family="Georgia, serif" font-size="48" fill="#fff8e8">Tam Dương Khai Thái</text>
+  <text x="480" y="610" text-anchor="middle" font-family="Georgia, serif" font-size="22" fill="#3a2412">Ba dê · nắng · năm mới</text>
+</svg>
+"""
+
+
+def make_picture(root: Path, prompt: str) -> tuple[str, str]:
+    text = (prompt or "").strip()
+    folder = root / "images"
+    folder.mkdir(parents=True, exist_ok=True)
+    name = _slug(text)
+    if _TAM.search(text):
+        body = _tam_duong()
+        caption = "Đã vẽ Tam Dương Khai Thái (ba dê, nắng, chữ vàng) bằng hình vector trên máy này."
+    else:
+        title = re.sub(r"\s+", " ", text)[:48] or "Coderd"
+        body = _poster(title, "Hình vector do coderd vẽ trên máy")
+        caption = "Đã vẽ một hình vector theo câu bạn gửi."
+    (folder / name).write_text(body, encoding="utf-8")
+    return name, caption

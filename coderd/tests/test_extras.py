@@ -9,6 +9,9 @@ from tempfile import TemporaryDirectory
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
+import threading
+
+from worker.agent import run_turn
 from worker.commands import seed_commands
 from worker.extras import (
     load_pins,
@@ -91,6 +94,63 @@ class ExtrasTests(unittest.TestCase):
                     os.environ.pop("CODERD_ALLOW_MODEL_SWITCH", None)
                 else:
                     os.environ["CODERD_ALLOW_MODEL_SWITCH"] = prev
+
+
+    def test_picture_request_draws_tam_duong(self) -> None:
+        with TemporaryDirectory() as tmp:
+            root = Path(tmp) / "work"
+            workspace = Workspace(root)
+            workspace.ensure()
+            events: list[tuple[str, str]] = []
+            run_turn(
+                workspace,
+                "làm cho tôi bức ảnh tam dương khai thái",
+                lambda _messages, _tools: {"content": "Xin lỗi, tôi không thể tạo ảnh", "tool_calls": []},
+                lambda kind, payload: events.append((kind, payload)),
+                threading.Event(),
+                {},
+            )
+            texts = "\n".join(payload for kind, payload in events if kind == "text")
+            self.assertIn("Tam Dương", texts)
+            self.assertIn("ẢNH: /v1/media/", texts)
+            saved = list((root / "images").glob("tam-duong-khai-thai-*.svg"))
+            self.assertEqual(len(saved), 1)
+            self.assertIn("Tam Dương Khai Thái", saved[0].read_text(encoding="utf-8"))
+            push = plan_scene(root, "git đã đẩy lên VPS")
+            assert push is not None
+            commands = [step.command for step in push.steps]
+            self.assertIn("git status --short", commands)
+            self.assertNotIn("git push", commands)
+
+    def test_media_route_serves_svg(self) -> None:
+        from fastapi.testclient import TestClient
+
+        from app.main import create_app
+
+        with TemporaryDirectory() as tmp:
+            root = Path(tmp) / "work"
+            os.environ["CODERD_LOCAL"] = "1"
+            os.environ["CODERD_SKIP_KNOWLEDGE"] = "1"
+            os.environ["WORKSPACE_ROOT"] = str(root)
+            os.environ["CODERD_DB"] = str(Path(tmp) / "coderd.db")
+            os.environ["GIT_BARE"] = str(Path(tmp) / "bare.git")
+            os.environ["AUTH_TOKEN"] = "user-token"
+            os.environ["WORKER_TOKEN"] = "worker-token"
+            try:
+                app = create_app()
+                (root / "images").mkdir(parents=True)
+                (root / "images" / "mau.svg").write_text("<svg xmlns='http://www.w3.org/2000/svg'/>", encoding="utf-8")
+                client = TestClient(app)
+                denied = client.get("/v1/media/mau.svg")
+                self.assertEqual(denied.status_code, 401)
+                ok = client.get("/v1/media/mau.svg", headers={"Authorization": "Bearer user-token"})
+                self.assertEqual(ok.status_code, 200)
+                self.assertIn("svg", ok.headers["content-type"])
+                missing = client.get("/v1/media/../coderd.env", headers={"Authorization": "Bearer user-token"})
+                self.assertEqual(missing.status_code, 404)
+            finally:
+                os.environ.pop("CODERD_LOCAL", None)
+                os.environ.pop("WORKSPACE_ROOT", None)
 
 
 if __name__ == "__main__":

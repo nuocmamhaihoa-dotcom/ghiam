@@ -3,6 +3,7 @@ from __future__ import annotations
 import asyncio
 import json
 import os
+import re
 import subprocess
 import sys
 import tempfile
@@ -10,7 +11,7 @@ import time
 from pathlib import Path
 
 from fastapi import FastAPI, HTTPException, Request, WebSocket
-from fastapi.responses import HTMLResponse, JSONResponse, StreamingResponse
+from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, StreamingResponse
 
 from app import db
 from app.hub import Hub
@@ -81,6 +82,24 @@ def create_app() -> FastAPI:
     application.state.hub = Hub(database)
     if local_enabled():
         configure(application.state.hub, ROOT)
+
+    @application.get("/v1/media/{name}")
+    def media(name: str, request: Request):
+        require_user(request)
+        if not re.fullmatch(r"[a-z0-9][a-z0-9._-]{0,80}", name):
+            raise HTTPException(status_code=404, detail="không có ảnh")
+        hub: Hub = application.state.hub
+        if hub.workspace is None:
+            attach_workspace(hub, ROOT)
+        workspace = hub.workspace
+        if workspace is None:
+            raise HTTPException(status_code=404, detail="không có ảnh")
+        path = (workspace.root / "images" / name).resolve()
+        images = (workspace.root / "images").resolve()
+        if path.parent != images or not path.is_file():
+            raise HTTPException(status_code=404, detail="không có ảnh")
+        kind = "image/svg+xml" if path.suffix == ".svg" else "image/png"
+        return FileResponse(path, media_type=kind)
 
     @application.get("/health")
     async def health() -> dict[str, bool]:

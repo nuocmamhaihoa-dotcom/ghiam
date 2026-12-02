@@ -22,6 +22,7 @@ _SAFE_HEADS = (
     "git status",
     "git diff",
     "git log",
+    "git fetch",
     "git branch",
     "git show",
     "git remote",
@@ -34,7 +35,10 @@ _SAFE_HEADS = (
     "uname",
     "ps ",
     "python3 -m pytest",
+    "python3 --version",
     "pytest",
+    "date",
+    "whoami",
 )
 _CHAINS = (
     (
@@ -48,14 +52,14 @@ _CHAINS = (
         "Xem trước khi commit — dùng `/commit <tin nhắn> --confirm` để commit thật.",
     ),
     (
-        ("đẩy lên", "git push", "đẩy commit"),
-        ("git status --short", "git add .", 'git commit -m "mo ta"', "git push"),
-        "Đẩy thay đổi lên máy khác",
+        ("đẩy lên", "git push", "đẩy commit", "đã đẩy lên vps"),
+        ("git status --short", "git log -1 --oneline"),
+        "Xem git trước khi đẩy. Đẩy thật không tự chạy.",
     ),
     (
         ("kéo về", "git pull", "kéo commit"),
-        ("git fetch", "git pull"),
-        "Kéo commit về",
+        ("git fetch", "git status --short"),
+        "Lấy thông tin từ remote. git pull không tự chạy.",
     ),
     (
         ("kiểm thử", "chạy pytest", "chạy test", "pytest"),
@@ -122,7 +126,7 @@ def needs_model_tools(question: str) -> bool:
     if _WRITE.search(text):
         return True
     low = text.lower()
-    return bool(re.search(r"tạo |viết |ghi file|hello|\.py", low))
+    return bool(re.search(r"tạo |viết |ghi file|hello|\.py|làm |sửa |chạy ", low))
 
 
 def is_safe(command: str, root: Path | None = None) -> bool:
@@ -238,7 +242,7 @@ def _help_scene() -> Scene:
         "Không cần PC, không cần API thuê. Model local chỉ dùng khi ghi file hoặc việc chưa có kịch bản.",
         "Nói việc lập trình bằng tiếng Việt, tôi tự tìm lệnh trong learn/lenh/ và ghép kịch bản.",
         "Lấy cách Aider/Goose/navi/Cody: `/map`, `/tim git commit`, `/grep tên`, `/cong-cu`, `/thi-truong`, `/test`, `/doc`.",
-        "`/plan` `/lam` `/undo` `/tiep` `/giai` `/tom-tat`; `/commit` git thật; `/ghim`; `/model`; đổi tên & xuất JSON trên menu.",
+        "`/plan` `/lam` `/undo` `/tiep` `/giai` `/tom-tat`; `/anh` vẽ hình; `/commit` git thật; `/ghim`; `/model`.",
         "Nhân bản đoạn: nút trên menu. Công cụ khác trỏ `POST /v1/chat/completions`. CLI: `python -m worker.ask`.",
     ]
     return Scene(title="Chạy độc lập", steps=[], extra="\n".join(lines))
@@ -302,6 +306,10 @@ def _plan_core(root: Path, question: str) -> Scene | None:
     text = (question or "").strip()
     if not text or _WRITE.search(text):
         return None
+    from worker.picture import wants_picture
+
+    if wants_picture(text):
+        return Scene(title="Tạo ảnh", steps=[], extra=text, kind="image")
     from worker.market import plan_market
 
     market = plan_market(root, text)
