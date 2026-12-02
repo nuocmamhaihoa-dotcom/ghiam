@@ -130,6 +130,12 @@ if [[ "$(id -u)" -eq 0 && "${CODERD_SKIP_SYSTEMD:-0}" != "1" ]] && systemctl is-
   cp "$ROOT/deploy/coderd-watch.timer" /etc/systemd/system/coderd-watch.timer
   systemctl daemon-reload
   systemctl enable --now coderd.service coderd-worker.service coderd-watch.timer
+  if [[ -f "$ROOT/deploy/coderd-update.timer" ]]; then
+    cp "$ROOT/deploy/coderd-update.service" /etc/systemd/system/coderd-update.service
+    cp "$ROOT/deploy/coderd-update.timer" /etc/systemd/system/coderd-update.timer
+    systemctl daemon-reload
+    systemctl enable --now coderd-update.timer || true
+  fi
   if [[ -x "$PREFIX/bin/llamafile" && -s "$PREFIX/models/qwen2.5-coder-0.5b-instruct-q4_k_m.gguf" ]]; then
     systemctl enable --now coderd-model.service || true
   fi
