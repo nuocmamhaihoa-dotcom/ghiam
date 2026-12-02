@@ -25,7 +25,7 @@ from doc_video.video import (
     still_moments,
 )
 from control_plane.screen_table import Review, Row, Table, Unopened, merge_tables
-from control_plane.video_worker import run_job, scan_paths
+from control_plane.video_worker import _direction_three, run_job, scan_paths
 from control_plane.video_store import (
     PASS_SECOND,
     PASS_THIRD,
@@ -863,6 +863,44 @@ class ThirdPassTests(unittest.TestCase):
                 (CATCHUP_TRIES, vid),
             )
         self.assertEqual(offer_third_retry(self.db), vid)
+
+    def test_manual_catchup_waits_for_extra_tries(self) -> None:
+        stubborn = self._video("kho.mp4", "done")
+        with connect(self.db) as conn:
+            conn.execute(
+                "UPDATE videos SET second_tries = ? WHERE id = ?",
+                (CATCHUP_TRIES, stubborn),
+            )
+        self.assertIsNone(offer_catchup_retry(self.db))
+        with connect(self.db) as conn:
+            conn.execute(
+                "UPDATE videos SET second_tries = ? WHERE id = ?",
+                (PASS_TRY_CAP, stubborn),
+            )
+        self.assertEqual(offer_catchup_retry(self.db), stubborn)
+
+    def test_direction_three_keeps_lattice_when_fresh_waits(self) -> None:
+        third = self._video("h3.mp4", "running", check_pass=PASS_THIRD, second_done=1)
+        self._video("moi.mp4", "queued")
+        base = Table(rows=[Row("0901111222", "An", "@an")])
+        path = Path(self._tmp.name) / "h3.mp4"
+
+        def _scan(_paths) -> tuple[Table, list]:
+            return base, []
+
+        class _Progress:
+            def update(self, *_args, **_kwargs) -> None:
+                return None
+
+        def _room(_need: int) -> None:
+            return None
+
+        with patch("control_plane.video_worker.gap_times", return_value=[0.5]):
+            out_table, _frames = _direction_three(
+                self.db, _scan, path, base, [], _Progress(), _room, third
+            )
+        self.assertEqual(len(out_table.rows), 1)
+        self.assertEqual(out_table.rows[0].phone, "0901111222")
 
 
 if __name__ == "__main__":
