@@ -106,7 +106,7 @@ def create_app() -> FastAPI:
         hub: Hub = application.state.hub
         if hub.local:
             await hub.dispatch()
-        return {"ok": True}
+        return {"ok": True, "anh": True}
 
     @application.get("/v1/status")
     async def get_status(request: Request) -> dict:

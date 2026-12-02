@@ -262,6 +262,11 @@ def run_turn(
         emit(kind, payload)
 
     scene = plan_scene(workspace.root, text)
+    if wants_picture(text) and (scene is None or scene.kind != "plan"):
+        name, caption = make_picture(workspace.root, text)
+        emit("text", caption + f"\nẢNH: /v1/media/{name}")
+        finish("done", "")
+        return
     if scene is not None:
         if scene.kind == "image" or (scene.kind == "act" and wants_picture(scene.extra or text)):
             prompt = text if wants_picture(text) else (scene.extra or text)

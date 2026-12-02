@@ -70,7 +70,7 @@ class ApiTests(unittest.TestCase):
     def test_health_is_public_and_api_requires_token(self) -> None:
         health = self.client.get("/health")
         self.assertEqual(health.status_code, 200)
-        self.assertEqual(health.json(), {"ok": True})
+        self.assertEqual(health.json(), {"ok": True, "anh": True})
         denied = self.client.post("/v1/sessions")
         self.assertEqual(denied.status_code, 401)
         page = self.client.get("/")
@@ -1043,7 +1043,7 @@ class DeployTests(unittest.TestCase):
             env = os.environ.copy()
             env["CODERD_PREFIX"] = str(prefix)
             env["APP_HOST"] = "127.0.0.1"
-            env["APP_PORT"] = "8091"
+            env["APP_PORT"] = "8765"
             env["CODERD_START"] = "0"
             env["CODERD_SKIP_SYSTEMD"] = "1"
             subprocess.run(["bash", str(ROOT / "deploy" / "install-systemd.sh")], cwd=ROOT, env=env, check=True)
@@ -1072,7 +1072,7 @@ class DeployTests(unittest.TestCase):
                 stderr=subprocess.DEVNULL,
             )
             try:
-                base = "http://127.0.0.1:8091"
+                base = "http://127.0.0.1:8765"
                 for _ in range(50):
                     try:
                         with urllib.request.urlopen(base + "/health", timeout=0.5) as response:

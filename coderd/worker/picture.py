@@ -6,7 +6,11 @@ import re
 from pathlib import Path
 
 _IMAGE = re.compile(
-    r"(bức\s+ảnh|tạo\s+ảnh|tao\s+ảnh|vẽ\b|ve\b|hình\s+ảnh|sinh\s+ảnh|/anh\b)",
+    r"("
+    r"bức\s+ảnh|tạo\s+ảnh|tao\s+ảnh|sinh\s+ảnh|vẽ\b|ve\b|"
+    r"hình\s+ảnh|tấm\s+hình|tấm\s+ảnh|bức\s+tranh|bức\s+hình|"
+    r"làm\s+ảnh|làm\s+hình|làm\s+tranh|chỉnh\s+ảnh|sửa\s+ảnh|/anh\b"
+    r")",
     re.I,
 )
 _TAM = re.compile(r"tam\s*dương|tam\s*duong|khai\s*thái|khai\s*thai", re.I)

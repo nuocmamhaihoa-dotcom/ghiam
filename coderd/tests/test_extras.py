@@ -113,8 +113,30 @@ class ExtrasTests(unittest.TestCase):
             texts = "\n".join(payload for kind, payload in events if kind == "text")
             self.assertIn("Tam Dương", texts)
             self.assertIn("ẢNH: /v1/media/", texts)
+            called = {"n": 0}
+
+            def complete(_messages, _tools):
+                called["n"] += 1
+                return {"content": "Xin lỗi, tôi không thể tạo ảnh", "tool_calls": []}
+
+            for phrase in (
+                "vẽ cho tôi tam dương khai thái",
+                "tạo ảnh con dê",
+                "làm hình mừng năm mới",
+                "bức tranh ba con dê",
+            ):
+                run_turn(
+                    workspace,
+                    phrase,
+                    complete,
+                    lambda kind, payload: events.append((kind, payload)),
+                    threading.Event(),
+                    {},
+                )
+            self.assertEqual(called["n"], 0)
+            self.assertGreaterEqual(len(list((root / "images").glob("*.svg"))), 5)
             saved = list((root / "images").glob("tam-duong-khai-thai-*.svg"))
-            self.assertEqual(len(saved), 1)
+            self.assertGreaterEqual(len(saved), 2)
             self.assertIn("Tam Dương Khai Thái", saved[0].read_text(encoding="utf-8"))
             push = plan_scene(root, "git đã đẩy lên VPS")
             assert push is not None
