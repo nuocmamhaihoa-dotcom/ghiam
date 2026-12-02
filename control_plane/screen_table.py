@@ -81,16 +81,47 @@ def _row_score(row: Row) -> tuple[int, int, int]:
     return (1 if row.username else 0, 1 if row.name else 0, len(row.name))
 
 
+def name_extends(saved: str, fresh: str) -> bool:
+    """Tên đã có là phần đầu của tên mới, phần thêm là chữ. «An» không thành «Anh» hay «An 123»."""
+    saved_name = " ".join(unicodedata.normalize("NFC", str(saved or "")).split())
+    fresh_name = " ".join(unicodedata.normalize("NFC", str(fresh or "")).split())
+    if not saved_name or not fresh_name or saved_name == fresh_name:
+        return False
+    prefix = saved_name + " "
+    if not fresh_name.startswith(prefix):
+        return False
+    extra = fresh_name[len(prefix) :].strip()
+    letters = 0
+    for char in extra:
+        if char.isdigit():
+            return False
+        if char.isalpha():
+            letters += 1
+        elif char not in " -'’":
+            return False
+    return letters >= 2
+
+
+def _combine_row(old: Row, new: Row) -> Row:
+    """Giữ @id đã có và tên dài hơn khi tên mới nối tiếp tên cũ. Tên khác thì giữ dòng đủ hơn."""
+    if name_extends(old.name, new.name):
+        return Row(old.phone or new.phone, new.name, old.username or new.username)
+    if name_extends(new.name, old.name):
+        return Row(old.phone or new.phone, old.name, old.username or new.username)
+    if _row_score(new) > _row_score(old):
+        return new
+    return Row(old.phone or new.phone, old.name or new.name, old.username or new.username)
+
+
 def merge_tables(first: Table, second: Table) -> Table:
-    """Gộp hai lần đọc. Cùng một số thì giữ dòng có @id, có tên, và tên dài hơn."""
+    """Gộp hai lần đọc. Cùng một số thì giữ @id và tên dài hơn nếu tên mới nối tiếp tên cũ."""
     chosen: dict[str, Row] = {}
     for row in list(first.rows) + list(second.rows):
         phone = row.phone
         if not phone:
             continue
         old = chosen.get(phone)
-        if old is None or _row_score(row) > _row_score(old):
-            chosen[phone] = row
+        chosen[phone] = row if old is None else _combine_row(old, row)
     reviews: list[Review] = []
     seen_review: set[tuple[str, str]] = set()
     for item in list(first.review) + list(second.review):
@@ -101,14 +132,14 @@ def merge_tables(first: Table, second: Table) -> Table:
             continue
         seen_review.add(key)
         reviews.append(item)
-    opened: list[Unopened] = []
-    seen_open: set[str] = set()
+    opened: dict[str, Unopened] = {}
     for item in list(first.unopened) + list(second.unopened):
-        if not item.phone or item.phone in chosen or item.phone in seen_open:
+        if not item.phone or item.phone in chosen:
             continue
-        seen_open.add(item.phone)
-        opened.append(item)
-    return Table(rows=list(chosen.values()), review=reviews, unopened=opened)
+        previous = opened.get(item.phone)
+        if previous is None or name_extends(previous.name, item.name):
+            opened[item.phone] = item
+    return Table(rows=list(chosen.values()), review=reviews, unopened=list(opened.values()))
 
 
 @dataclass

@@ -26,7 +26,7 @@ from zoneinfo import ZoneInfo
 from doc_video.text import handle_aliases, handle_matches_name
 
 from control_plane.phone_vn import carrier, normalize_vn, phone_columns
-from control_plane.screen_table import Review, Table, joined_name, pair_close_names
+from control_plane.screen_table import Review, Table, joined_name, name_extends, pair_close_names
 from control_plane.upload_parts import TIGHT_PARTIAL_SECONDS, reclaim_stale_partials
 
 BUCKET_OK = 1
@@ -85,8 +85,12 @@ CATCHUP_TRIES = 3
 # Sau từng này video hướng 1, một video hướng 2 được đọc trước video mới thường. Video gấp vẫn trước.
 SLOT_EVERY = 3
 NEW_READS_KEY = "new_reads"
-# Hướng 3 chỉ đọc lại từng này số thiếu ô, mỗi số ba khung.
-GAP_PHONE_CAP = 60
+# Sau một lần xen hướng 2, từng này video hướng 1 được nhận trước khi xen tiếp.
+SLOT_PAUSE_KEY = "slot_pause"
+# Cửa sổ đếm số mới, ô được điền và tên dài hơn. Trang đọc số này, không ghi cứng.
+PASS_WINDOW = 30
+# Bản bộ đọc. Tiến trình đang chạy ghi vào meta. Khác bản này thì trang báo bộ đọc cũ.
+READER_BUILD = "2026-12-02-read-gaps"
 
 
 def utcnow() -> str:
@@ -1125,6 +1129,7 @@ def stats(db_path: Path, *, readonly: bool = False) -> dict[str, int]:
             (CATCHUP_TRIES, CATCHUP_TRIES, CATCHUP_TRIES),
         ).fetchone()
         yield_counts = _recent_pass_yield(conn)
+        running_build = conn.execute("SELECT value FROM meta WHERE key = 'reader_build'").fetchone()
     counts.update(buckets)
     counts["matched"] = int(matched["n"])
     counts["differed"] = int(differed["n"])
@@ -1134,25 +1139,60 @@ def stats(db_path: Path, *, readonly: bool = False) -> dict[str, int]:
     counts["both_passes"] = int(cover["both_passes"] or 0)
     counts["pass_held"] = int(cover["pass_held"] or 0)
     counts.update(yield_counts)
+    counts["reader_build"] = READER_BUILD
+    counts["reader_running"] = str(running_build["value"] or "") if running_build is not None else ""
     counts["results"] = buckets["saved"] + buckets["review"] + buckets["unopened"]
     return counts
 
 
+def _phones_known_elsewhere(
+    conn: sqlite3.Connection, phones: list[str], video_ids: list[int]
+) -> set[str]:
+    """Số đã có ở hướng 1, hoặc ở video ngoài cửa sổ. Không tính là số mới."""
+    known: set[str] = set()
+    if not phones or not video_ids:
+        return known
+    id_marks = ",".join("?" * len(video_ids))
+    for start in range(0, len(phones), 400):
+        chunk = phones[start : start + 400]
+        marks = ",".join("?" * len(chunk))
+        rows = conn.execute(
+            f"""
+            SELECT DISTINCT phone FROM pass_reads
+            WHERE phone IN ({marks})
+              AND NOT (video_id IN ({id_marks}) AND read_pass >= 2)
+            """,
+            [*chunk, *video_ids],
+        ).fetchall()
+        known.update(str(row["phone"]) for row in rows if row["phone"])
+    return known
+
+
 def _recent_pass_yield(conn: sqlite3.Connection) -> dict[str, int]:
-    """Đếm dòng hướng 2 và hướng 3 của 30 video đọc xong gần nhất. Không quét cả bảng kết quả."""
+    """Đếm từng số một lần trong cửa sổ video đọc xong gần nhất. Không quét cả bảng kết quả.
+
+    Một số vừa được điền ô vừa có tên dài hơn thì tính cả hai. Số đã có ở video khác
+    không tính là số mới.
+    """
     counts = {
+        "pass_window": PASS_WINDOW,
         "pass2_new": 0,
+        "pass2_known": 0,
         "pass2_fill": 0,
         "pass2_longer": 0,
         "pass2_same": 0,
         "pass3_new": 0,
+        "pass3_known": 0,
         "pass3_fill": 0,
         "pass3_longer": 0,
         "pass3_same": 0,
     }
     ids = [
         int(row["id"])
-        for row in conn.execute("SELECT id FROM videos WHERE status = 'done' ORDER BY id DESC LIMIT 30")
+        for row in conn.execute(
+            "SELECT id FROM videos WHERE status = 'done' ORDER BY id DESC LIMIT ?",
+            (PASS_WINDOW,),
+        )
     ]
     if not ids:
         return counts
@@ -1165,34 +1205,44 @@ def _recent_pass_yield(conn: sqlite3.Connection) -> dict[str, int]:
         """,
         ids,
     ).fetchall()
-    grouped: dict[int, list[sqlite3.Row]] = {}
+    first: dict[tuple[int, str], tuple[str, str]] = {}
+    grouped: dict[tuple[int, int, str], list[sqlite3.Row]] = {}
+    phones: list[str] = []
+    seen_phones: set[str] = set()
     for row in rows:
-        grouped.setdefault(int(row["video_id"]), []).append(row)
-    for items in grouped.values():
-        first = {
-            str(row["phone"]): (str(row["name"] or ""), str(row["username"] or ""))
-            for row in items
-            if int(row["read_pass"]) == 1
-        }
+        phone = str(row["phone"] or "")
+        video_id = int(row["video_id"])
+        passed = int(row["read_pass"])
+        if phone not in seen_phones:
+            seen_phones.add(phone)
+            phones.append(phone)
+        if passed == 1:
+            first[(video_id, phone)] = (str(row["name"] or ""), str(row["username"] or ""))
+        elif passed in (2, 3):
+            grouped.setdefault((video_id, passed, phone), []).append(row)
+    known = _phones_known_elsewhere(conn, phones, ids)
+    for (video_id, passed, phone), items in grouped.items():
+        prior = first.get((video_id, phone))
+        if prior is None:
+            kind = "known" if phone in known else "new"
+            counts[f"pass{passed}_{kind}"] += 1
+            continue
+        saved_name, saved_user = prior
+        filled = False
+        longer = False
         for row in items:
-            passed = int(row["read_pass"])
-            if passed not in (2, 3):
-                continue
-            phone = str(row["phone"] or "")
-            known = first.get(phone)
             name = str(row["name"] or "")
             username = str(row["username"] or "")
-            if known is None:
-                kind = "new"
-            else:
-                saved_name, saved_user = known
-                if (not saved_name.strip() and name.strip()) or (not saved_user.strip() and username.strip()):
-                    kind = "fill"
-                elif saved_name.strip() and name.startswith(saved_name.strip() + " ") and name.strip() != saved_name.strip():
-                    kind = "longer"
-                else:
-                    kind = "same"
-            counts[f"pass{passed}_{kind}"] += 1
+            if (not saved_name.strip() and name.strip()) or (not saved_user.strip() and username.strip()):
+                filled = True
+            if name_extends(saved_name, name):
+                longer = True
+        if filled:
+            counts[f"pass{passed}_fill"] += 1
+        if longer:
+            counts[f"pass{passed}_longer"] += 1
+        if not filled and not longer:
+            counts[f"pass{passed}_same"] += 1
     return counts
 
 
@@ -1544,17 +1594,33 @@ def _claim_queued(conn: sqlite3.Connection, row: sqlite3.Row, pid: int) -> dict[
     }
 
 
+def _queued_direction_two(conn: sqlite3.Connection) -> sqlite3.Row | None:
+    return conn.execute(
+        """
+        SELECT id, name, path, COALESCE(check_pass, 0) AS check_pass
+        FROM videos
+        WHERE status = 'queued' AND path != '' AND COALESCE(check_pass, 0) = ?
+        ORDER BY id
+        LIMIT 1
+        """,
+        (PASS_SECOND,),
+    ).fetchone()
+
+
 def claim(db_path: Path, pid: int) -> dict[str, object] | None:
     """Nhận video đang chờ. Video PC mất nhịp hoặc đọc xong mà không gửi kết quả thì trả về hàng chờ.
 
     Sau mỗi ba video hướng 1, một video hướng 2 đang chờ được nhận trước video mới thường.
-    Video bấm đọc gấp vẫn được nhận trước.
+    Nợ xen không bị xóa khi chưa nhận được hướng 2. Video bấm đọc gấp vẫn được nhận trước.
     """
     with connect(db_path) as conn:
         conn.execute("BEGIN IMMEDIATE")
         _release_stale_pc(conn)
         row = None
-        if _meta_int(conn, NEW_READS_KEY) >= SLOT_EVERY:
+        slotted = False
+        reads = _meta_int(conn, NEW_READS_KEY)
+        pause = _meta_int(conn, SLOT_PAUSE_KEY)
+        if pause <= 0 and reads >= SLOT_EVERY:
             urgent = conn.execute(
                 """
                 SELECT 1 FROM videos
@@ -1566,25 +1632,24 @@ def claim(db_path: Path, pid: int) -> dict[str, object] | None:
                 (PASS_SECOND,),
             ).fetchone()
             if urgent is None:
-                slotted = conn.execute(
-                    """
-                    SELECT id, name, path, COALESCE(check_pass, 0) AS check_pass
-                    FROM videos
-                    WHERE status = 'queued' AND path != '' AND COALESCE(check_pass, 0) = ?
-                    ORDER BY id
-                    LIMIT 1
-                    """,
-                    (PASS_SECOND,),
-                ).fetchone()
-                if slotted is not None:
-                    row = slotted
-                _set_meta(conn, NEW_READS_KEY, "0")
+                chosen = _queued_direction_two(conn)
+                if chosen is not None:
+                    row = chosen
+                    slotted = True
         if row is None:
             row = conn.execute(_waiting_sql()).fetchone()
         if row is None:
             conn.execute("COMMIT")
             return None
         taken = _claim_queued(conn, row, pid)
+        if taken is None:
+            conn.execute("COMMIT")
+            return None
+        if slotted:
+            _set_meta(conn, NEW_READS_KEY, str(max(0, reads - SLOT_EVERY)))
+            _set_meta(conn, SLOT_PAUSE_KEY, str(SLOT_EVERY))
+        elif pause > 0 and int(taken["check"]) < PASS_SECOND:
+            _set_meta(conn, SLOT_PAUSE_KEY, str(pause - 1))
         conn.execute("COMMIT")
         return taken
 
@@ -2329,36 +2394,104 @@ def _archive_pass(conn: sqlite3.Connection, video_id: int, read_pass: int, table
     return saved
 
 
-def save_phone_times(db_path: Path, video_id: int, frames: list[object], table: Table) -> None:
-    """Nhớ giây hướng 1 thấy từng số. Hướng 3 dùng mốc này để đọc lại số thiếu ô."""
+def _frame_at(frame: object) -> float:
+    """Giây của khung. Giây 0 là mốc thật, không bị coi là không có mốc."""
+    raw = getattr(frame, "at", None)
+    if raw is None or raw == "":
+        return -1.0
+    try:
+        return float(raw)
+    except (TypeError, ValueError):
+        return -1.0
+
+
+def _phone_key(value: str) -> str:
+    """Khóa số để khớp khung và dòng đã ghép, kể cả khi cách viết khác nhau."""
+    number = normalize_vn(value)
+    if number:
+        return number
+    return _cell(value)
+
+
+def _collect_phone_times(frames: list[object], table: Table) -> list[tuple[str, float, str, str]]:
+    """Mốc từng số. Số chỉ có sau khi ghép hồ sơ lấy giây của @id đó."""
     times: dict[str, float] = {}
+    display: dict[str, str] = {}
+    handles: dict[str, float] = {}
     for frame in frames:
-        at = float(getattr(frame, "at", -1.0) or -1.0)
+        at = _frame_at(frame)
         if at < 0:
             continue
+        handle = _cell(str(getattr(frame, "handle", "") or ""))
+        if handle and handle not in handles:
+            handles[handle] = at
         phones = [str(getattr(item, "phone", "") or "") for item in getattr(frame, "contacts", [])]
         tapped = str(getattr(frame, "tapped", "") or "")
         if tapped:
             phones.append(tapped)
         for phone in phones:
-            phone = _cell(phone)
-            if phone and phone not in times:
-                times[phone] = at
-    info: dict[str, tuple[str, str]] = {}
+            key = _phone_key(phone)
+            if not key:
+                continue
+            display.setdefault(key, key)
+            if key not in times:
+                times[key] = at
+    info: dict[str, tuple[str, str, str]] = {}
     for row in table.rows:
-        info[_cell(row.phone)] = (_cell(row.name), _cell(row.username))
+        key = _phone_key(row.phone)
+        if key:
+            info[key] = (_cell(row.name), _cell(row.username), _cell(row.phone) or key)
     for item in table.review:
-        phone = _cell(item.phone)
-        info.setdefault(phone, (_cell(item.contact_name or item.profile_name), _cell(item.username)))
+        key = _phone_key(item.phone)
+        if key:
+            info.setdefault(key, (_cell(item.contact_name or item.profile_name), _cell(item.username), _cell(item.phone) or key))
     for item in table.unopened:
-        phone = _cell(item.phone)
-        info.setdefault(phone, (_cell(item.name), ""))
-    init_db(db_path)
-    with connect(db_path) as conn:
-        conn.execute("BEGIN IMMEDIATE")
+        key = _phone_key(item.phone)
+        if key:
+            info.setdefault(key, (_cell(item.name), "", _cell(item.phone) or key))
+    for key, (name, username, phone) in info.items():
+        if key in times:
+            continue
+        at = handles.get(username)
+        if at is None and username:
+            at = handles.get("@" + username.lstrip("@"))
+        if at is None:
+            continue
+        times[key] = at
+        display.setdefault(key, phone)
+    found: list[tuple[str, float, str, str]] = []
+    for key, at in times.items():
+        name, username, phone = info.get(key, ("", "", display.get(key, key)))
+        found.append((phone or display.get(key, key), at, name, username))
+    return found
+
+
+def _store_phone_times(
+    conn: sqlite3.Connection,
+    video_id: int,
+    frames: list[object],
+    table: Table,
+    replace: bool,
+) -> None:
+    """Ghi mốc trong giao dịch đang mở. replace xóa mốc cũ của video. Hướng 2 chỉ bổ sung."""
+    fresh = _collect_phone_times(frames, table)
+    if replace:
         conn.execute("DELETE FROM phone_times WHERE video_id = ?", (video_id,))
-        for phone, at in times.items():
-            name, username = info.get(phone, ("", ""))
+    seen: set[str] = set()
+    for phone, at, name, username in fresh:
+        if phone in seen:
+            continue
+        seen.add(phone)
+        if not phone:
+            continue
+        current = conn.execute(
+            """
+            SELECT at, name, username FROM phone_times
+            WHERE video_id = ? AND phone = ?
+            """,
+            (video_id, phone),
+        ).fetchone()
+        if current is None:
             conn.execute(
                 """
                 INSERT INTO phone_times (video_id, phone, at, name, username)
@@ -2366,32 +2499,58 @@ def save_phone_times(db_path: Path, video_id: int, frames: list[object], table: 
                 """,
                 (video_id, phone, at, name, username),
             )
+            continue
+        saved_name = str(current["name"] or "")
+        saved_user = str(current["username"] or "")
+        next_name = saved_name
+        next_user = saved_user
+        if name and not saved_name.strip():
+            next_name = name
+        elif name and _name_extends(saved_name, name):
+            next_name = name
+        if username and not saved_user.strip():
+            next_user = username
+        next_at = min(float(current["at"]), at)
+        if next_name == saved_name and next_user == saved_user and next_at == float(current["at"]):
+            continue
+        conn.execute(
+            """
+            UPDATE phone_times SET at = ?, name = ?, username = ?
+            WHERE video_id = ? AND phone = ?
+            """,
+            (next_at, next_name, next_user, video_id, phone),
+        )
+
+
+def save_phone_times(db_path: Path, video_id: int, frames: list[object], table: Table) -> None:
+    """Nhớ giây hướng 1 thấy từng số. Hướng 3 dùng mốc này để đọc lại số thiếu ô."""
+    init_db(db_path)
+    with connect(db_path) as conn:
+        conn.execute("BEGIN IMMEDIATE")
+        _store_phone_times(conn, video_id, frames, table, True)
         conn.execute("COMMIT")
 
 
-def gap_times(db_path: Path, video_id: int, limit: int = GAP_PHONE_CAP) -> list[float]:
-    """Mốc của các số hướng 1 còn thiếu tên hoặc @id. Không đọc video khác."""
+def gap_times(db_path: Path, video_id: int, limit: int | None = None) -> list[float]:
+    """Mốc của các số còn thiếu tên hoặc @id. Không cắt bớt số, không đọc video khác."""
     init_db(db_path)
+    sql = """
+        SELECT at FROM phone_times
+        WHERE video_id = ? AND phone != '' AND (name = '' OR username = '')
+        ORDER BY at
+    """
+    params: list[object] = [video_id]
+    if limit is not None:
+        sql += " LIMIT ?"
+        params.append(max(1, int(limit)))
     with connect(db_path) as conn:
-        rows = conn.execute(
-            """
-            SELECT at FROM phone_times
-            WHERE video_id = ? AND phone != '' AND (name = '' OR username = '')
-            ORDER BY at
-            LIMIT ?
-            """,
-            (video_id, max(1, int(limit))),
-        ).fetchall()
+        rows = conn.execute(sql, params).fetchall()
     return [float(row["at"]) for row in rows]
 
 
 def _name_extends(saved: str, fresh: str) -> bool:
-    """Tên đã lưu là phần đầu của tên mới, ngăn bằng dấu cách. «An» không thành «Anh»."""
-    saved_name = _cell(saved)
-    fresh_name = _cell(fresh)
-    if not saved_name or not fresh_name or saved_name == fresh_name:
-        return False
-    return fresh_name.startswith(saved_name + " ")
+    """Tên đã lưu là phần đầu của tên mới. Phần thêm phải là chữ, không phải số hay ký hiệu."""
+    return name_extends(saved, fresh)
 
 
 def _fill_blank(conn: sqlite3.Connection, row: sqlite3.Row, name: str, username: str) -> None:
@@ -2479,7 +2638,7 @@ def _catch_missed_rows(conn: sqlite3.Connection, video_id: int, table: Table) ->
     for item in table.unopened:
         if _remember_new(conn, item.phone, item.name, "", BUCKET_UNOPENED, "", video_id):
             added += 1
-        return added
+    return added
 
 
 def video_pass_reads(db_path: Path, video_id: int) -> dict[str, object]:
@@ -2668,8 +2827,29 @@ def abandon_second_pass(db_path: Path, video_id: int, lease: str | None = None) 
     return _abandon_reread(db_path, video_id, PASS_SECOND, "second_done", lease)
 
 
+def _second_retry_owed(conn: sqlite3.Connection) -> bool:
+    """Hướng 2 đã lỗi đủ số lần và còn đúng một lượt đọc lại trước khi hướng 3 của video khác chạy."""
+    row = conn.execute(
+        """
+        SELECT 1 FROM videos
+        WHERE status = 'done' AND path != ''
+          AND COALESCE(second_done, 0) = 0
+          AND COALESCE(second_absent, 0) = 0
+          AND COALESCE(second_tries, 0) = ?
+        LIMIT 1
+        """,
+        (CATCHUP_TRIES,),
+    ).fetchone()
+    return row is not None
+
+
 def _third_still_waiting(conn: sqlite3.Connection) -> bool:
-    """Hướng 1 còn việc, hoặc còn video đủ file chưa đọc hướng 2, thì hướng 3 chờ."""
+    """Hướng 1 còn việc, hoặc còn video chưa đọc hướng 2, thì hướng 3 chờ.
+
+    Video hướng 2 lỗi đủ số lần vẫn được đọc lại một lần trước hướng 3 của video khác.
+    """
+    if _second_retry_owed(conn):
+        return True
     row = conn.execute(
         """
         SELECT 1 FROM videos
@@ -2753,6 +2933,101 @@ def offer_third_pass(db_path: Path) -> int | None:
         )
         conn.execute("COMMIT")
         return chosen
+
+
+def offer_second_retry(db_path: Path) -> int | None:
+    """Đọc lại một video hướng 2 đã lỗi đủ số lần, trước khi xếp hướng 3 của video khác."""
+    init_db(db_path)
+    with connect(db_path) as conn:
+        conn.execute("BEGIN IMMEDIATE")
+        if _direction_one_busy(conn):
+            conn.execute("ROLLBACK")
+            return None
+        active = conn.execute(
+            """
+            SELECT 1 FROM videos
+            WHERE COALESCE(check_pass, 0) = ? AND status IN ('queued', 'running', 'pc')
+            LIMIT 1
+            """,
+            (PASS_SECOND,),
+        ).fetchone()
+        if active is not None:
+            conn.execute("ROLLBACK")
+            return None
+        rows = conn.execute(
+            """
+            SELECT id, path FROM videos
+            WHERE status = 'done' AND path != ''
+              AND COALESCE(second_done, 0) = 0
+              AND COALESCE(second_absent, 0) = 0
+              AND COALESCE(second_tries, 0) = ?
+            ORDER BY id
+            LIMIT 20
+            """,
+            (CATCHUP_TRIES,),
+        ).fetchall()
+        chosen: int | None = None
+        for row in rows:
+            video_id = int(row["id"])
+            if not Path(str(row["path"] or "")).is_file():
+                _mark_pass_absent(conn, video_id, "second_done")
+                continue
+            if _queue_catchup(conn, video_id, "second_done", PASS_SECOND, 0):
+                chosen = video_id
+                break
+        conn.execute("COMMIT")
+        return chosen
+
+
+def fresh_video_waiting(db_path: Path) -> bool:
+    """Có video hướng 1 đang chờ. Hướng 2 và hướng 3 nhường trước phần đọc thêm."""
+    init_db(db_path)
+    with connect(db_path) as conn:
+        row = conn.execute(
+            """
+            SELECT 1 FROM videos
+            WHERE status = 'queued' AND path != ''
+              AND COALESCE(check_pass, 0) < ?
+            LIMIT 1
+            """,
+            (PASS_SECOND,),
+        ).fetchone()
+    return row is not None
+
+
+def note_reader_build(db_path: Path) -> None:
+    """Ghi bản bộ đọc đang chạy, để trang biết tiến trình có phải bản mới hay không."""
+    init_db(db_path)
+    with connect(db_path) as conn:
+        _set_meta(conn, "reader_build", READER_BUILD)
+
+
+def reader_sources_newer(started: float) -> bool:
+    """File đọc đã được thay sau lúc tiến trình khởi động."""
+    roots = [
+        Path(__file__).resolve().parent,
+        Path(__file__).resolve().parent.parent / "doc_video",
+    ]
+    for root in roots:
+        if not root.is_dir():
+            continue
+        for path in root.glob("*.py"):
+            try:
+                if path.stat().st_mtime > started + 1:
+                    return True
+            except OSError:
+                continue
+    return False
+
+
+def reader_is_busy(db_path: Path, pid: int) -> bool:
+    """Tiến trình này đang đọc một video thì chưa tự khởi động lại."""
+    with connect(db_path) as conn:
+        row = conn.execute(
+            "SELECT 1 FROM videos WHERE status = 'running' AND pid = ? LIMIT 1",
+            (pid,),
+        ).fetchone()
+    return row is not None
 
 
 def offer_catchup_retry(db_path: Path) -> int | None:
@@ -2857,7 +3132,47 @@ def _abandon_reread(
         return cur.rowcount == 1
 
 
-def finish(db_path: Path, video_id: int, table: Table, lease: str | None = None) -> bool:
+class _SightFrame:
+    """Khung tối giản từ mốc PC gửi: một số hoặc một @id tại một giây."""
+
+    def __init__(self, phone: str, at: float, handle: str) -> None:
+        self.at = at
+        self.handle = handle
+        self.tapped = ""
+        self.contacts = [type("_Contact", (), {"phone": phone})()] if phone else []
+
+
+def sights_as_frames(sights: list[object]) -> list[_SightFrame]:
+    """Đổi mốc PC gửi thành khung để ghi cùng giao dịch với kết quả. Bỏ mốc hỏng."""
+    frames: list[_SightFrame] = []
+    for item in sights[:2000]:
+        if not isinstance(item, dict):
+            continue
+        raw_at = item.get("at")
+        if raw_at is None or raw_at == "":
+            continue
+        try:
+            at = float(raw_at)
+        except (TypeError, ValueError):
+            continue
+        if at < 0:
+            continue
+        phone = str(item.get("phone") or "")
+        handle = str(item.get("handle") or "")
+        if not phone.strip() and not handle.strip():
+            continue
+        frames.append(_SightFrame(phone, at, handle))
+    return frames
+
+
+def finish(
+    db_path: Path,
+    video_id: int,
+    table: Table,
+    lease: str | None = None,
+    frames: list[object] | None = None,
+    sights: list[object] | None = None,
+) -> bool:
     """Ghi kết quả một lần đọc video.
 
     Đọc lại một video thì bỏ các dòng cần xem và chưa mở hồ sơ mà chính video đó
@@ -2870,7 +3185,12 @@ def finish(db_path: Path, video_id: int, table: Table, lease: str | None = None)
     Có phiếu thì chỉ ghi khi video vẫn thuộc đúng lượt đó: máy chủ đang đọc,
     hoặc PC đang giữ. Phiếu sai, hoặc video đã sang lượt khác, thì không đổi
     dòng nào.
+
+    Mốc giây ghi trong cùng giao dịch. Phiếu sai thì mốc cũng không được ghi.
     """
+    remembered = frames
+    if remembered is None and sights:
+        remembered = sights_as_frames(sights)
     phones, full = video_counts(table)
     with connect(db_path) as conn:
         conn.execute("BEGIN IMMEDIATE")
@@ -2933,6 +3253,12 @@ def finish(db_path: Path, video_id: int, table: Table, lease: str | None = None)
         if not saved:
             conn.execute("ROLLBACK")
             return False
+        if remembered is not None and mode is not None:
+            passed = int(mode["check_pass"])
+            if passed == PASS_SECOND:
+                _store_phone_times(conn, video_id, remembered, table, False)
+            elif passed not in (1, PASS_THIRD):
+                _store_phone_times(conn, video_id, remembered, table, True)
         conn.execute("COMMIT")
     return True
 

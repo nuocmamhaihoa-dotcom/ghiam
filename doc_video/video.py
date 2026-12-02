@@ -337,43 +337,215 @@ def still_moments(at: float) -> list[float]:
 
 
 def still_command(video: Path, dest: Path, at: float) -> list[str]:
-    """Một khung tại đúng giây. Cùng chất lượng -q:v 2. Không đổi lệnh fps của hướng 1."""
-    return [
+    """Một khung tại đúng giây. Tua nhanh tới trước mốc một giây, rồi giải mã tới đúng giây.
+
+    -ss đứng trước -i chỉ tới khung khóa gần nhất. Đặt -ss sau -i để không lấy nhầm khung.
+    Cùng chất lượng -q:v 2. Không đổi lệnh fps của hướng 1.
+    """
+    moment = max(0.0, float(at))
+    coarse = max(0.0, moment - 1.0)
+    fine = moment - coarse
+    command = ["ffmpeg", "-hide_banner", "-loglevel", "error"]
+    if coarse > 0:
+        command += ["-ss", f"{coarse:.3f}"]
+    command += ["-i", str(video), "-ss", f"{fine:.3f}", "-frames:v", "1", "-q:v", "2", str(dest)]
+    return command
+
+
+def gap_moments(times: list[float]) -> list[float]:
+    """Mọi mốc quanh các số, bỏ mốc trùng. Không cắt bớt số ở cuối danh sách."""
+    moments: list[float] = []
+    for at in times:
+        for moment in still_moments(at):
+            if all(abs(moment - old) > 0.04 for old in moments):
+                moments.append(moment)
+    return moments
+
+
+def gap_filter(moments: list[float]) -> str:
+    """Lọc đúng từng giây, không tua theo khung khóa."""
+    return "+".join(f"lt(abs(t-{moment:.3f})\\,0.040)" for moment in moments)
+
+
+# Mỗi lần ffmpeg lấy từng này mốc. Mốc còn lại chạy lần sau, không bỏ số.
+GAP_STILL_BATCH = 400
+
+
+def _closest_moments(
+    found: list[tuple[Path, float]], moments: list[float]
+) -> list[tuple[Path, float]]:
+    """Mỗi mốc giữ một khung gần nhất. Khung lệch quá 0,08 giây thì bỏ."""
+    chosen: list[tuple[Path, float]] = []
+    used: set[int] = set()
+    for target in moments:
+        best: tuple[int, Path, float] | None = None
+        best_gap = 0.08
+        for index, (path, at) in enumerate(found):
+            if index in used:
+                continue
+            gap = abs(at - target)
+            if gap < best_gap or (best is not None and gap == best_gap and at < best[2]):
+                best_gap = gap
+                best = (index, path, at)
+        if best is None:
+            continue
+        used.add(best[0])
+        chosen.append((best[1], target))
+    chosen.sort(key=lambda item: item[1])
+    return chosen
+
+
+def _extract_moment_chunk(
+    video: Path, folder: Path, moments: list[float], serial: int
+) -> list[tuple[Path, float]] | None:
+    """Một lần giải mã cho một nhóm mốc. None khi lệnh lỗi, để lấy từng khung chính xác."""
+    if not moments or shutil.which("ffmpeg") is None:
+        return []
+    pattern = folder / f"g{serial}_%06d.jpg"
+    command = [
         "ffmpeg",
         "-hide_banner",
         "-loglevel",
-        "error",
-        "-ss",
-        f"{max(0.0, at):.3f}",
+        "info",
+        "-threads",
+        str(ffmpeg_thread_count()),
         "-i",
         str(video),
-        "-frames:v",
-        "1",
+        "-vf",
+        f"select='{gap_filter(moments)}',showinfo",
+        "-fps_mode",
+        "vfr",
         "-q:v",
         "2",
-        str(dest),
+        str(pattern),
     ]
+    try:
+        done = subprocess.run(command, capture_output=True, text=True, errors="replace")
+    except (OSError, subprocess.SubprocessError):
+        return None
+    files = sorted(folder.glob(f"g{serial}_*.jpg"))
+    if _disk_text(done.stderr):
+        for path in files:
+            _unlink_quiet(path)
+        raise OSError(28, "No space left on device", str(folder))
+    if done.returncode != 0 and not files:
+        return None
+    times = [float(item) for item in _PTS_TIME.findall(done.stderr)]
+    if len(times) < len(files):
+        for path in files:
+            _unlink_quiet(path)
+        return None
+    return _closest_moments(list(zip(files, times[: len(files)])), moments)
 
 
-def extract_gap_stills(video: Path, folder: Path, times: list[float]) -> list[Path]:
-    """Tách các khung quanh các mốc. Khung lỗi thì bỏ mốc đó, các mốc khác vẫn lấy."""
-    if shutil.which("ffmpeg") is None:
+def _extract_one_moment(video: Path, folder: Path, moment: float, serial: int) -> tuple[Path, float] | None:
+    dest = folder / f"one_{serial:05d}_{int(moment * 1000):07d}.jpg"
+    try:
+        done = subprocess.run(still_command(video, dest, moment), capture_output=True, text=True, errors="replace")
+    except OSError as exc:
+        if disk_full(exc):
+            raise
+        return None
+    if done.returncode != 0 or not dest.is_file() or dest.stat().st_size <= 0:
+        if dest.exists():
+            dest.unlink(missing_ok=True)
+        return None
+    return dest, moment
+
+
+def extract_gap_stills(
+    video: Path,
+    folder: Path,
+    times: list[float],
+    hold: Callable[[], None] | None = None,
+) -> list[tuple[Path, float]]:
+    """Tách khung quanh các mốc, kèm đúng giây của từng ảnh. Ảnh lỗi thì bỏ mốc đó."""
+    moments = gap_moments(times)
+    if not moments or shutil.which("ffmpeg") is None:
         return []
     folder.mkdir(parents=True, exist_ok=True)
-    saved: list[Path] = []
-    for index, at in enumerate(times):
-        for moment in still_moments(at):
-            dest = folder / f"gap_{index:04d}_{int(moment * 1000):07d}.jpg"
-            try:
-                done = subprocess.run(still_command(video, dest, moment), capture_output=True, text=True, errors="replace")
-            except OSError:
-                continue
-            if done.returncode != 0 or not dest.is_file() or dest.stat().st_size <= 0:
-                if dest.exists():
-                    dest.unlink(missing_ok=True)
-                continue
-            saved.append(dest)
+    saved: list[tuple[Path, float]] = []
+    for serial, start in enumerate(range(0, len(moments), GAP_STILL_BATCH)):
+        if hold is not None and serial:
+            hold()
+        chunk = moments[start : start + GAP_STILL_BATCH]
+        found = _extract_moment_chunk(video, folder, chunk, serial)
+        if found is None:
+            for offset, moment in enumerate(chunk):
+                if hold is not None and offset and offset % 30 == 0:
+                    hold()
+                one = _extract_one_moment(video, folder, moment, start + offset)
+                if one is not None:
+                    saved.append(one)
+            continue
+        saved.extend(found)
+    saved.sort(key=lambda item: item[1])
     return saved
+
+
+def lattice_targets(duration: float, phases: list[float]) -> list[float]:
+    """Mốc của mỗi hướng trên cả video: phase, phase+0,5, phase+1,0, …"""
+    targets: list[float] = []
+    for phase in phases:
+        moment = max(0.0, phase)
+        while moment < duration - 1e-3:
+            if all(abs(moment - old) > 0.04 for old in targets):
+                targets.append(moment)
+            moment += 0.5
+    targets.sort()
+    return targets
+
+
+def lattice_filter(phases: list[float]) -> str:
+    """Một lần giải mã lấy đúng các lỗ giây. Hướng 1 không dùng bộ lọc này."""
+    return "+".join(f"lt(abs(mod(t\\,0.5)-{phase:.3f})\\,0.040)" for phase in phases)
+
+
+def extract_lattices(video: Path, folder: Path, phases: list[float]) -> list[tuple[Path, float]] | None:
+    """Lấy nhiều lỗ giây trong một lần giải mã. None khi lệnh lỗi, để đọc từng lỗ như trước."""
+    duration = probe_duration(video)
+    if duration is None or duration <= 0 or shutil.which("ffmpeg") is None:
+        return None
+    targets = lattice_targets(duration, phases)
+    if not targets:
+        return []
+    pattern = folder / "lat_%06d.jpg"
+    command = [
+        "ffmpeg",
+        "-hide_banner",
+        "-loglevel",
+        "info",
+        "-threads",
+        str(ffmpeg_thread_count()),
+        "-i",
+        str(video),
+        "-vf",
+        f"select='{lattice_filter(phases)}',showinfo",
+        "-fps_mode",
+        "vfr",
+        "-q:v",
+        "2",
+        str(pattern),
+    ]
+    try:
+        done = subprocess.run(command, capture_output=True, text=True, errors="replace")
+    except (OSError, subprocess.SubprocessError) as exc:
+        if isinstance(exc, OSError) and disk_full(exc):
+            raise
+        return None
+    files = sorted(folder.glob("lat_*.jpg"))
+    if _disk_text(done.stderr):
+        for path in files:
+            _unlink_quiet(path)
+        raise OSError(28, "No space left on device", str(folder))
+    if done.returncode != 0 and not files:
+        return None
+    times = [float(item) for item in _PTS_TIME.findall(done.stderr)]
+    if len(times) < len(files):
+        for path in files:
+            _unlink_quiet(path)
+        return None
+    return _closest_moments(list(zip(files, times[: len(files)])), targets)
 
 
 def catchup_phase(check: int) -> float:
@@ -654,6 +826,63 @@ def _extract_slices(
     return kept
 
 
+def _merge_timed(
+    primary: list[tuple[Path, float]], extra: list[tuple[Path, float]]
+) -> list[tuple[Path, float]]:
+    merged = list(primary) + list(extra)
+    merged.sort(key=lambda item: item[1])
+    return drop_repeats(merged, unlink_dropped=True)
+
+
+def _frames_for_lattices(
+    path: Path,
+    folder: Path,
+    fps: float,
+    make_room: Callable[[int], None] | None,
+    on_kept: Callable[[Path, float], None] | None,
+    phase: float,
+    also_phase: float,
+    hold: Callable[[], None] | None,
+) -> list[tuple[Path, float]]:
+    """Đọc hai lỗ giây trong một lần giải mã. Lỗi thì đọc từng lỗ, và nhường video mới trước lỗ thứ hai."""
+    duration = probe_duration(path)
+    budget = frame_budget(duration, fps) if duration is not None else ONE_SHOT_CAP
+    need = min(budget, ONE_SHOT_CAP)
+    _ensure_room(folder, need, make_room)
+    if duration is not None and not use_slices(budget, _free_bytes(folder)):
+        try:
+            found = extract_lattices(path, folder, [phase, also_phase])
+        except OSError as exc:
+            if not disk_full(exc):
+                raise
+            found = None
+        if found is not None:
+            kept = drop_repeats(found, unlink_dropped=True)
+            if on_kept is not None:
+                for frame, at in kept:
+                    on_kept(frame, at)
+            return kept
+    primary = _frames_for(path, folder, fps, make_room, None, phase)
+    if hold is not None:
+        hold()
+    extra_root = folder / "extra-lattice"
+    extra_root.mkdir(parents=True, exist_ok=True)
+    try:
+        extra = _frames_for(path, extra_root, fps, make_room, None, also_phase)
+    except BrokenExecutor:
+        raise
+    except OSError:
+        raise
+    except Exception as exc:
+        print(f"Giữ lỗ {phase:.3f} giây vì lỗ {also_phase:.3f} giây lỗi: {type(exc).__name__}", flush=True)
+        extra = []
+    merged = _merge_timed(primary, extra)
+    if on_kept is not None:
+        for frame, at in merged:
+            on_kept(frame, at)
+    return merged
+
+
 def _frames_for(
     path: Path,
     folder: Path,
@@ -661,7 +890,11 @@ def _frames_for(
     make_room: Callable[[int], None] | None,
     on_kept: Callable[[Path, float], None] | None = None,
     phase: float = 0.0,
+    also_phase: float = 0.0,
+    hold: Callable[[], None] | None = None,
 ) -> list[tuple[Path, float]]:
+    if also_phase > 0:
+        return _frames_for_lattices(path, folder, fps, make_room, on_kept, phase, also_phase, hold)
     duration = probe_duration(path)
     budget = frame_budget(duration, fps) if duration is not None else ONE_SHOT_CAP
     need = min(budget, ONE_SHOT_CAP)
@@ -848,16 +1081,20 @@ def _merge_spans(spans: list[tuple[float, float]]) -> list[tuple[float, float]]:
     return merged
 
 
-def _mid_offset(phase: float) -> float:
-    """Hướng 1 giữ mốc 0,25 giây. Hướng 2 và hướng 3 lấy lỗ 0,375 giây ở nhịp vuốt nhanh."""
+def _mid_offset(phase: float) -> float | None:
+    """Hướng 1 giữ mốc 0,25 giây. Hướng 2 lấy lỗ 0,375 giây. Hướng 3 không lấy lại lỗ đó."""
     if phase <= 0:
         return 0.25
+    if abs(phase - THIRD_PHASE) < 1e-9:
+        return None
     return 0.375
 
 
 def _mid_targets(spans: list[tuple[float, float]], phase: float = 0.0) -> list[float]:
     """Mốc giữa mỗi nửa giây nằm trong khoảng vuốt, tức nhịp 4 hình/giây."""
     offset = _mid_offset(phase)
+    if offset is None:
+        return []
     targets: list[float] = []
     for start, end in spans:
         moment = math.floor(start / 0.5) * 0.5 + offset
@@ -874,11 +1111,12 @@ def extract_midpoints(
 ) -> list[tuple[Path, float]]:
     """Lấy đúng khung giữa của các khoảng vuốt nhanh. Lỗi ffmpeg thì trả về rỗng, lần đọc vẫn tiếp tục."""
     spans = _merge_spans(spans)
-    if not spans or shutil.which("ffmpeg") is None:
+    offset_value = _mid_offset(phase)
+    if not spans or offset_value is None or shutil.which("ffmpeg") is None:
         return []
     try:
         windows = "+".join(f"between(t\\,{start:.3f}\\,{end:.3f})" for start, end in spans)
-        offset = "0.25" if phase <= 0 else "0.375"
+        offset = f"{offset_value:.3f}"
         select = f"gt({windows}\\,0)*lt(abs(mod(t\\,0.5)-{offset})\\,0.08)"
         pattern = folder / "m_%06d.jpg"
         done = subprocess.run(
@@ -1020,6 +1258,17 @@ def _reporter(progress: Callable[[str, int, int], None] | None, stage: str) -> C
     return report
 
 
+def image_clock(path: Path, clocks: dict[str, float] | None) -> float:
+    """Giây của một ảnh đã biết mốc. Không có mốc thì -1, ảnh rời không bị gán nhầm sang số khác."""
+    if not clocks:
+        return -1.0
+    if str(path) in clocks:
+        return float(clocks[str(path)])
+    if path.name in clocks:
+        return float(clocks[path.name])
+    return -1.0
+
+
 def read_inputs(
     paths: list[Path],
     fps: float = 2.0,
@@ -1030,6 +1279,9 @@ def read_inputs(
     progress: Callable[[str, int, int], None] | None = None,
     make_room: Callable[[int], None] | None = None,
     phase: float = 0.0,
+    also_phase: float = 0.0,
+    clocks: dict[str, float] | None = None,
+    hold: Callable[[], None] | None = None,
 ) -> list[FrameRead]:
     """Đọc ảnh và video theo đúng thứ tự đưa vào. Thứ tự này dùng để biết hồ sơ mở sau danh bạ nào.
 
@@ -1060,7 +1312,7 @@ def read_inputs(
             for path in paths:
                 suffix = path.suffix.lower()
                 if suffix in IMAGE_SUFFIXES:
-                    jobs.append((str(path), -1.0))
+                    jobs.append((str(path), image_clock(path, clocks)))
                     prescan.append(None)
                 elif suffix in VIDEO_SUFFIXES:
                     if extracting is not None:
@@ -1084,6 +1336,8 @@ def read_inputs(
                         make_room,
                         keep if submit is not None else None,
                         phase,
+                        also_phase,
+                        hold,
                     )
                     jobs.extend((str(frame), at) for frame, at in frames)
                     if submit is None:

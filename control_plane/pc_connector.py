@@ -26,7 +26,7 @@ import urllib.request
 import zipfile
 from pathlib import Path
 
-CONNECTOR_VERSION = 8
+CONNECTOR_VERSION = 9
 # Trần tài nguyên của PC. Máy chủ không đặt biến này nên máy chủ vẫn dùng hết nhân.
 PC_HEADROOM = 0.8
 # Video chờ đọc nằm trên đĩa PC, tối đa 50 GB. Video đang đọc không tính vào mức này.
@@ -873,8 +873,40 @@ def _read(video: Path, progress=None):
     return read_video([video])
 
 
-def _payload(result) -> dict:
-    return {
+def _sights(frames) -> list[dict]:
+    """Một mốc cho mỗi số và mỗi @id. Giây 0 vẫn được gửi. PC cũ không gửi thì máy chủ vẫn nhận kết quả."""
+    found: list[dict] = []
+    seen: set[str] = set()
+    for frame in frames or []:
+        raw = getattr(frame, "at", None)
+        if raw is None or raw == "":
+            continue
+        try:
+            at = float(raw)
+        except (TypeError, ValueError):
+            continue
+        if at < 0:
+            continue
+        handle = str(getattr(frame, "handle", "") or "").strip()
+        phones = [str(getattr(item, "phone", "") or "").strip() for item in getattr(frame, "contacts", [])]
+        tapped = str(getattr(frame, "tapped", "") or "").strip()
+        if tapped:
+            phones.append(tapped)
+        if handle and handle not in seen:
+            seen.add(handle)
+            found.append({"phone": "", "at": at, "handle": handle})
+        for phone in phones:
+            if not phone or phone in seen:
+                continue
+            seen.add(phone)
+            found.append({"phone": phone, "at": at, "handle": ""})
+            if len(found) >= 2000:
+                return found
+    return found
+
+
+def _payload(result, frames=None) -> dict:
+    body = {
         "rows": [{"phone": row.phone, "name": row.name, "username": row.handle} for row in result.rows],
         "review": [
             {
@@ -888,6 +920,9 @@ def _payload(result) -> dict:
         ],
         "unopened": [{"phone": phone, "name": name} for phone, name in result.unopened],
     }
+    if frames:
+        body["sights"] = _sights(frames)
+    return body
 
 
 def _beat(video_id: int, lease: str, stop: threading.Event, progress: dict) -> None:
@@ -1605,7 +1640,7 @@ def _read_one(job: dict, on_ready=None) -> str:
         status, body = _json(
             "POST",
             f"/v1/pc/videos/{video_id}/result",
-            {"lease": lease, **_payload(result), "download_s": round(download_s, 1), "read_s": round(read_s, 1)},
+            {"lease": lease, **_payload(result, frames), "download_s": round(download_s, 1), "read_s": round(read_s, 1)},
             timeout=120,
         )
         if status == 409:
