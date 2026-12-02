@@ -21,6 +21,8 @@ os.environ["CONTROL_PROXY_CHECK_SEC"] = "86400"
 os.environ["KHACH_AUTO_RESUME"] = "0"
 os.environ["KHACH_CLEAN_VN_PHONES"] = "0"
 os.environ["KHACH_CLEAN_SHORT_ADDRESSES"] = "0"
+os.environ["KHACH_REFRESH_PHONE_FILES"] = "0"
+os.environ["KHACH_TIKTOK_KEYS"] = "0"
 Path(_TMP, "proxies.txt").write_text("", encoding="utf-8")
 
 from fastapi.testclient import TestClient  # noqa: E402
@@ -112,7 +114,7 @@ class AccountApiTests(unittest.TestCase):
         self.assertIn("Hạn mức tra cứu", home.text)
         self.assertIn("boot()", home.text)
         self.assertIn('var serverToken = "";', home.text)
-        self.assertIn("20261201a", home.text)
+        self.assertIn("20261202a", home.text)
         self.assertIn("ID TikTok", home.text)
         self.assertIn("Copy số điện thoại - ID TikTok - địa chỉ", home.text)
         self.assertIn("Tải danh sách số .txt", home.text)
@@ -373,8 +375,7 @@ class AccountApiTests(unittest.TestCase):
         wrong = self.token_client.get("/v1/customers/phones.txt?token=sai")
         self.assertEqual(wrong.status_code, 401)
         linked = self.token_client.get("/v1/customers/phones.txt?token=link-rieng-thu")
-        self.assertEqual(linked.status_code, 200, linked.text)
-        self.assertEqual(linked.content, staff.content)
+        self.assertEqual(linked.status_code, 401, linked.text)
 
     def test_manager_sets_limit_and_is_not_charged(self) -> None:
         manager = self._setup()

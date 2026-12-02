@@ -422,15 +422,23 @@ def _accept_tiktok_handle(handle: str) -> str:
     text = collapse(handle).strip(".,/")
     if not text or len(text) < 2 or len(text) > 80 or text.casefold() in _TIKTOK_SKIP:
         return ""
-    if _is_vn_phone_value(text) or is_facebook_id_digits(text):
+    if _is_vn_phone_value(text):
         return ""
+    if text.isdigit():
+        if text.startswith("0") or (text.startswith("84") and len(text) >= 10):
+            return ""
+        return text if 5 <= len(text) <= 32 else ""
     if not _TIKTOK_HANDLE.fullmatch(text):
         return ""
     return text
 
 
 def extract_tiktok_id(value: Any) -> str:
-    """Lấy một ID TikTok từ ô: @tên, tên thuần, hoặc link tiktok.com. Không lấy SĐT hay UID Facebook."""
+    """Lấy một ID TikTok từ ô. Nạp và tra dùng cùng hàm này.
+
+    Nhận @tên, tên thuần, link có @tên, link /t/mã và link rút gọn vm.tiktok.com.
+    ID số dài vẫn nhận khi không phải số điện thoại Việt Nam.
+    """
     text = collapse(value)
     if not text or text.startswith("#"):
         return ""
@@ -438,13 +446,20 @@ def extract_tiktok_id(value: Any) -> str:
     if "tiktok.com" in lowered:
         parsed = urlparse(text if "://" in text else "https://" + text)
         parts = [part for part in parsed.path.split("/") if part and part not in (".", "..")]
+        host = (parsed.netloc or "").casefold().split(":", 1)[0]
         chosen = ""
         for part in parts:
             if part.startswith("@"):
                 chosen = part[1:]
                 break
         if not chosen and parts:
-            chosen = parts[0].lstrip("@")
+            head = parts[0].casefold()
+            if head in {"t", "video"} and len(parts) > 1:
+                chosen = parts[1]
+            elif host.startswith("vm.") or host.startswith("vt."):
+                chosen = parts[-1]
+            elif head not in _TIKTOK_SKIP:
+                chosen = parts[0].lstrip("@")
         return _accept_tiktok_handle(chosen)
     token = text.lstrip("@").split()[0] if text else ""
     return _accept_tiktok_handle(token)
@@ -869,17 +884,7 @@ def facebook_key(value: str) -> str:
 
 
 def _clean_one_tiktok_id(value: Any) -> str:
-    text = expand_scientific(collapse(value))
-    if not text:
-        return ""
-    lowered = text.casefold()
-    if "tiktok.com" in lowered:
-        parsed = urlparse(text if "://" in text else "https://" + text)
-        parts = [part for part in parsed.path.split("/") if part]
-        if parts:
-            text = parts[0]
-    text = text.lstrip("@")
-    return text[:80]
+    return extract_tiktok_id(value)
 
 
 def clean_tiktok_id(value: Any) -> str:
@@ -888,6 +893,23 @@ def clean_tiktok_id(value: Any) -> str:
 
 def tiktok_key(value: str) -> str:
     return clean_tiktok_id(value).casefold()
+
+
+def tiktok_storage_keys(value: Any) -> list[str]:
+    """Mỗi ID trong ô, đã hạ chữ, để đối chiếu không phân biệt hoa thường."""
+    text = str(value or "").replace("\r\n", "\n").replace("\r", "\n")
+    keys: list[str] = []
+    seen: set[str] = set()
+    for raw in text.split("\n"):
+        item = extract_tiktok_id(raw)
+        if not item:
+            continue
+        key = item.casefold()
+        if key in seen:
+            continue
+        seen.add(key)
+        keys.append(key)
+    return keys
 
 
 def clean_phone_field(value: Any) -> str:
@@ -1610,10 +1632,10 @@ def tiktok_groups_from_text(text: str, limit: int = MAX_LOOKUP) -> tuple[list[li
 
 
 def has_lookup_address(customer: dict[str, Any] | None) -> bool:
-    """Có kết quả khi còn địa chỉ hoặc địa chỉ hành chính. Thiếu một cột vẫn là có địa chỉ."""
+    """Có kết quả khi còn địa chỉ hoặc địa chỉ hành chính đã lưu."""
     if not customer:
         return False
-    return bool(str(customer.get("address") or "").strip()) or bool(str(customer.get("adminAddress") or "").strip())
+    return bool(str(customer.get("address") or "").strip() or str(customer.get("adminAddress") or "").strip())
 
 
 def lookup_by_phones(
@@ -1949,6 +1971,7 @@ def lookup_phone_groups(
     batch: int = LOOKUP_BATCH,
     progress: Callable[[dict[str, int]], None] | None = None,
     by: str = "phone",
+    offset: int = 0,
 ) -> tuple[list[dict[str, Any]], dict[str, int]]:
     """Tra cứu theo dòng danh sách. Số không có địa chỉ vẫn có một dòng, ô địa chỉ là dấu chấm."""
     shown: list[dict[str, Any]] = []
@@ -1956,12 +1979,19 @@ def lookup_phone_groups(
     missing = 0
     queried = 0
     rows = 0
+    pending_skip = max(0, int(offset))
     flat_total = sum(len(real_lookup_phones(group)) for group in groups)
     for chunk_rows, stats in _grouped_from_batches(db_path, groups, batch, by=by):
         found += stats["found"]
         missing += stats["missing"]
         queried += stats["queried"]
         rows += len(chunk_rows)
+        if pending_skip:
+            if pending_skip >= len(chunk_rows):
+                pending_skip -= len(chunk_rows)
+                continue
+            chunk_rows = chunk_rows[pending_skip:]
+            pending_skip = 0
         if len(shown) < keep:
             shown.extend(chunk_rows[: keep - len(shown)])
         if progress is not None:

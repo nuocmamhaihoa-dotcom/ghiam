@@ -6,7 +6,6 @@ import asyncio
 import ctypes
 import gc
 import hashlib
-import hmac
 import json
 import logging
 import os
@@ -110,6 +109,7 @@ def _remember(summary: str, detail: str | None = None, at: str | None = None) ->
 
 LIST_LIMIT = 2000
 LOOKUP_RETURN_LIMIT = 2000
+MAX_FULL_EXPORT_ROWS = 100_000
 
 
 def _mapped(spec: dict[str, Any]) -> bool:
@@ -1482,6 +1482,14 @@ def _lookup_result(
     rows = int(stats.pop("rows", len(shown)))
     stats.update(parsed)
     stats["by"] = by
+    if by == "tiktokId":
+        try:
+            with db.connect(settings.db_path) as conn:
+                has_tiktok = conn.execute("SELECT 1 FROM customer_tiktok_keys LIMIT 1").fetchone()
+        except Exception:
+            has_tiktok = None
+        if has_tiktok is None:
+            stats["warehouseEmpty"] = 1
     if rows > len(shown):
         stats["shown"] = len(shown)
         stats["hidden"] = rows - len(shown)
@@ -1780,10 +1788,44 @@ def customers_lookup_job_copy(
     )
 
 
+@router.get("/v1/customers/lookup/jobs/{job_id}/items")
+def customers_lookup_job_items(
+    job_id: str,
+    request: Request,
+    offset: int = Query(default=0, ge=0),
+    limit: int = Query(default=LOOKUP_RETURN_LIMIT, ge=1, le=LOOKUP_RETURN_LIMIT),
+    authorization: str | None = Header(default=None),
+) -> dict[str, Any]:
+    """Trang kết quả tiếp theo của một lần tra cứu. Không trừ hạn mức thêm."""
+    actor = _actor(request)
+    db.init_db(settings.db_path)
+    groups, by = _lookup_job_groups(actor, job_id)
+    shown, stats = lookup_phone_groups(
+        settings.db_path,
+        groups,
+        keep=limit,
+        offset=offset,
+        by=by,
+    )
+    return {"items": shown, "offset": offset, "rows": int(stats.get("rows") or 0), "by": by}
+
+
 @router.get("/v1/customers/export")
 def customers_export(request: Request, authorization: str | None = Header(default=None)) -> FileResponse:
     _actor(request)
     db.init_db(settings.db_path)
+    with db.connect(settings.db_path) as conn:
+        total = db._read_customer_total(conn)
+    if total is None:
+        total = db.customer_count(settings.db_path)
+    if int(total) > MAX_FULL_EXPORT_ROWS:
+        raise HTTPException(
+            status_code=409,
+            detail=(
+                "Kho quá lớn để tải một file mọi cột. "
+                "Hãy dùng Tải Excel số điện thoại hoặc Tải danh sách số .txt."
+            ),
+        )
     headers = [FIELD_LABELS[field] for field in FIELDS]
     dest = _new_xlsx_path("kho-khach-")
     try:
@@ -1798,56 +1840,55 @@ def customers_export(request: Request, authorization: str | None = Header(defaul
     return _xlsx_file_response(dest, "kho-khach.xlsx")
 
 
-def phone_workbook_path() -> Path:
-    return settings.data_dir / "exports" / "so-dien-thoai-kho.xlsx"
+def _phone_file_response(request: Request, kind: str, probe: int) -> FileResponse | JSONResponse:
+    """File số điện thoại đúng với số khách hiện tại. Chỉ tài khoản đã đăng nhập."""
+    from control_plane.phone_list import phone_export_paths, phone_file_state
 
-
-@router.get("/v1/customers/phones.xlsx")
-def customers_phones_export(request: Request, authorization: str | None = Header(default=None)) -> FileResponse:
-    """File Excel mọi số điện thoại đang có trong kho. Quản lý và nhân viên đều tải được."""
     _actor(request)
-    dest = phone_workbook_path()
-    if not dest.is_file() or dest.stat().st_size <= 0:
+    db.init_db(settings.db_path)
+    state = phone_file_state(settings.db_path, settings.data_dir, kind)
+    if state == "missing":
         raise HTTPException(status_code=404, detail="File số điện thoại đang được tạo. Hãy tải lại sau ít phút.")
-    filename = quote("so-dien-thoai-kho.xlsx")
-    return FileResponse(
-        path=dest,
-        media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-        filename="so-dien-thoai-kho.xlsx",
-        headers={"Content-Disposition": f"attachment; filename*=UTF-8''{filename}"},
-    )
-
-
-def phone_text_path() -> Path:
-    return settings.data_dir / "exports" / "so-dien-thoai-kho.txt"
-
-
-def phone_text_token_path() -> Path:
-    return settings.data_dir / "exports" / "so-dien-thoai-kho.token"
-
-
-def _phone_download_allowed(request: Request) -> None:
-    """Phiên đăng nhập hoặc đường dẫn riêng đã cấp cho quản lý."""
-    supplied = str(request.query_params.get("token") or "")
-    token_path = phone_text_token_path()
-    if supplied and token_path.is_file():
-        expected = token_path.read_text(encoding="utf-8").strip()
-        if expected and hmac.compare_digest(supplied, expected):
-            return
-    _actor(request)
-
-
-@router.get("/v1/customers/phones.txt")
-def customers_phones_text(request: Request, authorization: str | None = Header(default=None)) -> FileResponse:
-    """Danh sách mọi số điện thoại, mỗi số một dòng. Quản lý và nhân viên đều tải được."""
-    _phone_download_allowed(request)
-    dest = phone_text_path()
-    if not dest.is_file() or dest.stat().st_size <= 0:
-        raise HTTPException(status_code=404, detail="Danh sách số điện thoại đang được tạo. Hãy tải lại sau ít phút.")
+    if state == "building":
+        raise HTTPException(
+            status_code=409,
+            detail="Danh sách số đang được tạo lại theo kho hiện tại. Hãy bấm lại sau vài phút.",
+        )
+    if probe:
+        return JSONResponse({"ready": True})
+    txt_path, xlsx_path = phone_export_paths(settings.data_dir)
+    if kind == "xlsx":
+        filename = quote("so-dien-thoai-kho.xlsx")
+        return FileResponse(
+            path=xlsx_path,
+            media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+            filename="so-dien-thoai-kho.xlsx",
+            headers={"Content-Disposition": f"attachment; filename*=UTF-8''{filename}"},
+        )
     filename = quote("so-dien-thoai-kho.txt")
     return FileResponse(
-        path=dest,
+        path=txt_path,
         media_type="text/plain; charset=utf-8",
         filename="so-dien-thoai-kho.txt",
         headers={"Content-Disposition": f"attachment; filename*=UTF-8''{filename}"},
     )
+
+
+@router.get("/v1/customers/phones.xlsx", response_model=None)
+def customers_phones_export(
+    request: Request,
+    probe: int = Query(default=0, ge=0, le=1),
+    authorization: str | None = Header(default=None),
+) -> FileResponse | JSONResponse:
+    """File Excel mọi số điện thoại đang có trong kho. Quản lý và nhân viên đều tải được."""
+    return _phone_file_response(request, "xlsx", probe)
+
+
+@router.get("/v1/customers/phones.txt", response_model=None)
+def customers_phones_text(
+    request: Request,
+    probe: int = Query(default=0, ge=0, le=1),
+    authorization: str | None = Header(default=None),
+) -> FileResponse | JSONResponse:
+    """Danh sách mọi số điện thoại, mỗi số một dòng. Chỉ tài khoản đã đăng nhập."""
+    return _phone_file_response(request, "txt", probe)
