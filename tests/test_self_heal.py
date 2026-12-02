@@ -281,21 +281,23 @@ class SelfHealTests(unittest.TestCase):
         notes = self._heal()
         with connect(self.db) as conn:
             second_row = conn.execute(
-                "SELECT status, error, check_pass, second_done FROM videos WHERE id = ?",
+                "SELECT status, error, check_pass, second_done, second_absent FROM videos WHERE id = ?",
                 (second,),
             ).fetchone()
             third_row = conn.execute(
-                "SELECT status, error, check_pass, third_done FROM videos WHERE id = ?",
+                "SELECT status, error, check_pass, third_done, third_absent FROM videos WHERE id = ?",
                 (third,),
             ).fetchone()
             kept = conn.execute("SELECT name FROM results WHERE video_id = ?", (third,)).fetchone()
         self.assertEqual(str(second_row["status"]), "done")
         self.assertEqual(str(second_row["error"]), "")
         self.assertEqual(int(second_row["check_pass"]), 0)
-        self.assertEqual(int(second_row["second_done"]), 1)
+        self.assertEqual(int(second_row["second_done"]), 0)
+        self.assertEqual(int(second_row["second_absent"]), 1)
         self.assertEqual(str(third_row["status"]), "done")
         self.assertEqual(str(third_row["error"]), "")
-        self.assertEqual(int(third_row["third_done"]), 1)
+        self.assertEqual(int(third_row["third_done"]), 0)
+        self.assertEqual(int(third_row["third_absent"]), 1)
         self.assertEqual(str(kept["name"]), "An")
         self.assertEqual(self._status(fresh), "error")
         self.assertTrue(any("hướng 3" in line for line in notes))

@@ -144,11 +144,15 @@ class SecondPassTests(unittest.TestCase):
             conn.execute("UPDATE videos SET lease = 'phieu' WHERE id = ?", (video_id,))
         self.assertTrue(abandon_second_pass(self.db, video_id, "phieu"))
         with connect(self.db) as conn:
-            video = conn.execute("SELECT status, error, second_done FROM videos WHERE id = ?", (video_id,)).fetchone()
+            video = conn.execute(
+                "SELECT status, error, second_done, second_tries FROM videos WHERE id = ?",
+                (video_id,),
+            ).fetchone()
             kept = conn.execute("SELECT name FROM results WHERE video_id = ?", (video_id,)).fetchone()
         self.assertEqual(str(video["status"]), "done")
         self.assertEqual(str(video["error"]), "")
-        self.assertEqual(int(video["second_done"]), 1)
+        self.assertEqual(int(video["second_done"]), 0)
+        self.assertEqual(int(video["second_tries"]), 1)
         self.assertEqual(str(kept["name"]), "Nguyễn An")
 
     def _id(self, name: str) -> int:

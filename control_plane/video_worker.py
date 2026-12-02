@@ -35,6 +35,7 @@ from control_plane.video_store import (
     abandon_third_pass,
     claim,
     confirm_open_profiles,
+    offer_catchup_retry,
     offer_second_pass,
     offer_third_pass,
     park_third_pass,
@@ -335,8 +336,8 @@ def _feed(db_path: Path, pool: ProcessPoolExecutor, work_dir: Path, stop: thread
             current = claim(db_path, os.getpid())
             if current is None:
                 try:
-                    if offer_second_pass(db_path) is None:
-                        offer_third_pass(db_path)
+                    if offer_second_pass(db_path) is None and offer_third_pass(db_path) is None:
+                        offer_catchup_retry(db_path)
                 except Exception as exc:
                     print(f"Chưa xếp được lượt đọc sau: {type(exc).__name__}", flush=True)
                 stop.wait(1.0)

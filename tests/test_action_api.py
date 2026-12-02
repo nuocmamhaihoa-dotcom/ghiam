@@ -192,6 +192,8 @@ class ActionApiTests(unittest.TestCase):
         self.assertIn('id="passReads"', response.text)
         self.assertIn("Tải đủ 3 hướng", response.text)
         self.assertIn("Ba hướng tự chạy lần lượt", response.text)
+        self.assertIn('id="passCover"', response.text)
+        self.assertIn("Mỗi video còn file được đọc đủ ba hướng", response.text)
         self.assertIn("Thêm video", response.text)
         self.assertIn("Tải bản sao lưu về PC", response.text)
         self.assertIn(">Nhân viên<", response.text)

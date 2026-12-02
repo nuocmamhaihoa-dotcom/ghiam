@@ -6,23 +6,27 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from doc_video.video import THIRD_PHASE, _ffmpeg_command, catchup_phase
+from doc_video.video import SECOND_PHASE, THIRD_PHASE, _ffmpeg_command, _mid_targets, catchup_phase
 from control_plane.screen_table import Review, Row, Table, Unopened
 from control_plane.video_store import (
     PASS_SECOND,
     PASS_THIRD,
+    abandon_second_pass,
     abandon_third_pass,
     claim,
     claim_pc,
     connect,
     defer_for_disk,
+    CATCHUP_TRIES,
     finish,
     init_db,
+    offer_catchup_retry,
     offer_second_pass,
     offer_third_pass,
     park_third_pass,
     pc_queue_ready,
     queue_order,
+    stats,
     video_pass_reads,
 )
 
@@ -46,6 +50,13 @@ class FramePhaseTests(unittest.TestCase):
         self.assertIn("fps=2.0", joined)
         self.assertEqual(command[command.index("-q:v") + 1], "2")
         self.assertNotIn("trim=start=0.250", joined)
+
+    def test_direction_one_keeps_the_fast_scroll_midpoint(self) -> None:
+        self.assertEqual(_mid_targets([(0.4, 1.1)]), [0.75])
+
+    def test_later_directions_sample_the_uncovered_fast_scroll_moment(self) -> None:
+        self.assertEqual(_mid_targets([(0.4, 1.1)], SECOND_PHASE), [0.875])
+        self.assertEqual(_mid_targets([(0.4, 1.1)], THIRD_PHASE), [0.875])
 
 
 class ThirdPassTests(unittest.TestCase):
@@ -170,7 +181,10 @@ class ThirdPassTests(unittest.TestCase):
         kept = self._video("con.mp4", "done", second_done=1)
         Path(self._tmp.name, "mat.mp4").unlink()
         self.assertEqual(offer_third_pass(self.db), kept)
-        self.assertEqual(self._flags(gone), ("done", 0, 1, 1, ""))
+        self.assertEqual(self._flags(gone), ("done", 0, 1, 0, ""))
+        with connect(self.db) as conn:
+            absent = conn.execute("SELECT third_absent FROM videos WHERE id = ?", (gone,)).fetchone()
+        self.assertEqual(int(absent["third_absent"]), 1)
         self.assertEqual(self._flags(kept)[:2], ("queued", PASS_THIRD))
 
     def test_a_pc_does_not_take_a_third_pass_video(self) -> None:
@@ -266,7 +280,11 @@ class ThirdPassTests(unittest.TestCase):
         self.assertFalse(abandon_third_pass(self.db, video_id, "phieu-sai"))
         self.assertEqual(self._flags(video_id)[:2], ("running", PASS_THIRD))
         self.assertTrue(abandon_third_pass(self.db, video_id, "phieu"))
-        self.assertEqual(self._flags(video_id), ("done", 0, 1, 1, ""))
+        self.assertEqual(self._flags(video_id), ("done", 0, 1, 0, ""))
+        with connect(self.db) as conn:
+            tries = conn.execute("SELECT third_tries FROM videos WHERE id = ?", (video_id,)).fetchone()
+        self.assertEqual(int(tries["third_tries"]), 1)
+        self.assertEqual(offer_third_pass(self.db), video_id)
         with connect(self.db) as conn:
             kept = conn.execute("SELECT name FROM results WHERE video_id = ?", (video_id,)).fetchone()
         self.assertEqual(str(kept["name"]), "Nguyễn An")
@@ -333,6 +351,62 @@ class ThirdPassTests(unittest.TestCase):
         self.assertEqual(found["0913333444"], ("Mới", ""))
         self.assertEqual(found["0977000111"], ("Ba", "@ba.id"))
         self.assertEqual(found["0902222333"], ("Chưa", ""))
+
+    def test_a_failed_second_pass_lets_the_next_video_go_first(self) -> None:
+        failed = self._video("loi.mp4", "running", check_pass=PASS_SECOND)
+        waiting = self._video("cho.mp4", "done")
+        with connect(self.db) as conn:
+            conn.execute("UPDATE videos SET lease = 'phieu' WHERE id = ?", (failed,))
+        self.assertFalse(abandon_third_pass(self.db, failed, "phieu"))
+        self.assertTrue(abandon_second_pass(self.db, failed, "phieu"))
+        self.assertEqual(offer_second_pass(self.db), waiting)
+        with connect(self.db) as conn:
+            row = conn.execute(
+                "SELECT second_done, second_tries FROM videos WHERE id = ?",
+                (failed,),
+            ).fetchone()
+        self.assertEqual((int(row["second_done"]), int(row["second_tries"])), (0, 1))
+
+    def test_direction_three_starts_after_direction_two_has_been_tried(self) -> None:
+        ready = self._video("xong2.mp4", "done", second_done=1)
+        stubborn = self._video("kho.mp4", "done")
+        with connect(self.db) as conn:
+            conn.execute(
+                "UPDATE videos SET second_tries = ? WHERE id = ?",
+                (CATCHUP_TRIES, stubborn),
+            )
+        self.assertEqual(offer_second_pass(self.db), None)
+        self.assertEqual(offer_third_pass(self.db), ready)
+        self.assertEqual(offer_catchup_retry(self.db), None)
+        with connect(self.db) as conn:
+            conn.execute(
+                "UPDATE videos SET status = 'done', check_pass = 0, third_done = 1 WHERE id = ?",
+                (ready,),
+            )
+        self.assertEqual(offer_catchup_retry(self.db), stubborn)
+        self.assertEqual(self._flags(stubborn)[:2], ("queued", PASS_SECOND))
+
+    def test_a_missing_second_pass_file_is_read_when_it_returns(self) -> None:
+        gone = self._video("mat2.mp4", "done")
+        Path(self._tmp.name, "mat2.mp4").unlink()
+        self.assertIsNone(offer_second_pass(self.db))
+        with connect(self.db) as conn:
+            row = conn.execute(
+                "SELECT second_done, second_absent FROM videos WHERE id = ?",
+                (gone,),
+            ).fetchone()
+        self.assertEqual((int(row["second_done"]), int(row["second_absent"])), (0, 1))
+        Path(self._tmp.name, "mat2.mp4").write_bytes(b"video")
+        self.assertEqual(offer_second_pass(self.db), gone)
+        counted = stats(self.db)
+        self.assertEqual(counted["need_second"], 0)
+        self.assertGreaterEqual(counted["both_passes"], 0)
+
+    def test_the_page_says_every_video_is_read_three_ways(self) -> None:
+        page = Path("control_plane/static/video.html").read_text(encoding="utf-8")
+        self.assertIn('id="passCover"', page)
+        self.assertIn("Mỗi video còn file được đọc đủ ba hướng", page)
+        self.assertIn("0,375", page)
 
 
 if __name__ == "__main__":
