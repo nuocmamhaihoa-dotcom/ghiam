@@ -410,7 +410,11 @@
       <p id="error"></p>
       <div id="chips">
         <button type="button" data-q="làm cho tôi bức ảnh tam dương khai thái">Vẽ tam dương</button>
+        <button type="button" data-q="vẽ ảnh núi">Vẽ núi</button>
+        <button type="button" data-q="vẽ ảnh biển">Vẽ biển</button>
+        <button type="button" data-q="thư viện ảnh">Ảnh đã vẽ</button>
         <button type="button" data-q="tạo giao diện cho tôi demo">Giao diện demo</button>
+        <button type="button" data-q="tạo giao diện cửa hàng">Cửa hàng</button>
         <button type="button" data-q="xem những file đã đổi">File đã đổi</button>
         <button type="button" data-q="/map">Bản đồ repo</button>
         <button type="button" data-q="/plan xem những file đã đổi">Kế hoạch</button>
@@ -425,6 +429,9 @@
       </div>
       <form class="composer" id="send-form">
         <textarea id="composer" rows="1" placeholder="Nói việc cần làm bằng tiếng Việt"></textarea>
+        <button id="mic" type="button" aria-label="Nói">🎤</button>
+        <input id="pick" type="file" hidden>
+        <button id="up" type="button" aria-label="Tải file">Tệp</button>
         <button id="stop" type="button" aria-label="Dừng">■</button>
         <button id="send" type="submit" aria-label="Gửi">↑</button>
       </form>
@@ -845,6 +852,39 @@ document.querySelector("#fork-session").onclick = async () => {
   setMenu(false);
   await refreshAll();
   composer.focus();
+};
+
+document.querySelector("#mic").onclick = () => {
+  const Rec = window.SpeechRecognition || window.webkitSpeechRecognition;
+  if (!Rec) {
+    showError("Trình duyệt này không nhận giọng.");
+    return;
+  }
+  const rec = new Rec();
+  rec.lang = "vi-VN";
+  rec.onresult = (event) => {
+    composer.value = event.results[0][0].transcript;
+    fitComposer();
+    document.querySelector("#send-form").requestSubmit();
+  };
+  rec.onerror = () => showError("Không nghe được.");
+  rec.start();
+};
+
+document.querySelector("#up").onclick = () => document.querySelector("#pick").click();
+document.querySelector("#pick").onchange = async () => {
+  const file = document.querySelector("#pick").files[0];
+  if (!file) return;
+  const headers = {};
+  const token = localStorage.getItem("coderd.token");
+  if (token) headers.Authorization = "Bearer " + token;
+  const response = await fetch("/v1/upload?name=" + encodeURIComponent(file.name), {
+    method: "POST",
+    headers,
+    body: file
+  });
+  showError(response.ok ? "Đã lưu uploads/" + (await response.json()).name : "không tải được tệp");
+  document.querySelector("#pick").value = "";
 };
 
 document.querySelector("#chips").onclick = (event) => {

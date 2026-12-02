@@ -118,6 +118,26 @@ def create_app() -> FastAPI:
             raise HTTPException(status_code=404, detail="không có trang")
         return FileResponse(path, media_type="text/html; charset=utf-8")
 
+    @application.post("/v1/upload")
+    async def upload(name: str, request: Request) -> dict[str, str]:
+        require_user(request)
+        cleaned = re.sub(r"[^A-Za-z0-9._-]+", "-", name)[:80].strip(".-") or "tep"
+        data = await request.body()
+        if not data:
+            raise HTTPException(status_code=400, detail="tệp trống")
+        if len(data) > 2_000_000:
+            raise HTTPException(status_code=413, detail="tệp quá lớn")
+        hub: Hub = application.state.hub
+        if hub.workspace is None:
+            attach_workspace(hub, ROOT)
+        workspace = hub.workspace
+        if workspace is None:
+            raise HTTPException(status_code=500, detail="chưa có workspace")
+        folder = workspace.root / "uploads"
+        folder.mkdir(parents=True, exist_ok=True)
+        (folder / cleaned).write_bytes(data)
+        return {"name": cleaned, "path": f"uploads/{cleaned}"}
+
     @application.get("/health")
     async def health() -> dict[str, bool | str]:
         hub: Hub = application.state.hub

@@ -176,6 +176,16 @@ class ExtrasTests(unittest.TestCase):
             self.assertNotIn("quyền sở hữu", texts)
             svg = next((root / "images").glob("*.svg")).read_text(encoding="utf-8")
             self.assertIn("Núi", svg)
+            from worker.picture import make_picture as draw
+            from worker.page import edit_last_page, make_demo
+
+            _name, sea_caption = draw(root, "vẽ ảnh biển")
+            self.assertIn("biển", sea_caption)
+            page_name, _cap = make_demo(root, "tạo giao diện cửa hàng")
+            self.assertIn("Cửa hàng", (root / "pages" / page_name).read_text(encoding="utf-8"))
+            edited = edit_last_page(root, "đổi nút màu xanh")
+            assert edited is not None
+            self.assertIn("#1d4ed8", (root / "pages" / edited[0]).read_text(encoding="utf-8"))
 
     def test_demo_page_is_written_without_the_model(self) -> None:
         called = {"n": 0}

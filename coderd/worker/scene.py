@@ -92,12 +92,12 @@ _CHAINS = (
         "Xem phiên bản Python",
     ),
     (
-        ("dung lượng đĩa", "còn trống đĩa", "df -h"),
+        ("dung lượng đĩa", "còn trống đĩa", "xem đĩa", "df -h"),
         ("df -h",),
         "Xem dung lượng đĩa",
     ),
     (
-        ("bộ nhớ ram", "còn ram", "free -h"),
+        ("bộ nhớ ram", "còn ram", "xem ram", "free -h"),
         ("free -h",),
         "Xem bộ nhớ",
     ),
@@ -309,6 +309,8 @@ def _plan_core(root: Path, question: str) -> Scene | None:
     from worker.page import wants_demo
     from worker.picture import wants_picture
 
+    if re.search(r"^/kho\b|kho đã học|những gói đã học", text, re.I):
+        return _count_scene(root)
     if wants_demo(text):
         return Scene(title="Tạo giao diện", steps=[], extra=text, kind="page")
     if wants_picture(text):

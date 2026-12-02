@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import hashlib
 import html
+import math
 import re
 from pathlib import Path
 
@@ -21,10 +22,22 @@ _DODGE = re.compile(
     re.I,
 )
 _NUI = re.compile(r"\bnúi\b|\bnui\b", re.I)
+_BIEN = re.compile(r"\bbiển\b|\bbien\b", re.I)
+_NHA = re.compile(r"\bnhà\b|\bnha\b", re.I)
+_HOA = re.compile(r"\bhoa\b", re.I)
 _TAM = re.compile(r"tam\s*dương|tam\s*duong|khai\s*thái|khai\s*thai", re.I)
 
 
+_GALLERY = re.compile(r"thư viện ảnh|thu vien anh|/anh-da-ve", re.I)
+
+
+def wants_gallery(text: str) -> bool:
+    return bool(_GALLERY.search(text or ""))
+
+
 def wants_picture(text: str) -> bool:
+    if wants_gallery(text):
+        return False
     return bool(_IMAGE.search(text or ""))
 
 
@@ -72,6 +85,61 @@ def _poster(title: str, subtitle: str) -> str:
   <text x="480" y="570" text-anchor="middle" font-family="Georgia, serif" font-size="22" fill="#fff8e8">{safe_sub}</text>
 </svg>
 """
+
+
+def _scene(sky_top: str, sky_bottom: str, ground: str, shapes: str, label: str) -> str:
+    safe = html.escape(label[:40])
+    return f"""<svg xmlns="http://www.w3.org/2000/svg" width="960" height="640" viewBox="0 0 960 640">
+  <defs>
+    <linearGradient id="sky" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="{sky_top}"/>
+      <stop offset="1" stop-color="{sky_bottom}"/>
+    </linearGradient>
+  </defs>
+  <rect width="960" height="640" fill="url(#sky)"/>
+  {shapes}
+  <text x="480" y="600" text-anchor="middle" font-family="Georgia, serif" font-size="36" fill="#143024">{safe}</text>
+</svg>
+"""
+
+
+def _sea() -> str:
+    return _scene(
+        "#7ec8e3",
+        "#e8f4f8",
+        "",
+        '<circle cx="760" cy="110" r="48" fill="#ffe08a"/>'
+        '<path d="M0 360 Q120 320 240 360 T480 360 T720 360 T960 360 V640 H0 Z" fill="#1d4e89"/>'
+        '<path d="M0 420 Q140 390 280 420 T560 420 T960 420 V640 H0 Z" fill="#163a66"/>',
+        "Biển",
+    )
+
+
+def _house() -> str:
+    return _scene(
+        "#f6d7a7",
+        "#fff6e8",
+        "",
+        '<rect x="0" y="470" width="960" height="170" fill="#7d9a6a"/>'
+        '<rect x="360" y="280" width="240" height="190" fill="#f4e1c1"/>'
+        '<path d="M330 280 L480 160 L630 280 Z" fill="#9a3412"/>'
+        '<rect x="450" y="360" width="60" height="110" fill="#6b3f2a"/>',
+        "Nhà",
+    )
+
+
+def _flower() -> str:
+    petals = "".join(
+        f'<circle cx="{480 + int(70 * math.cos(i))}" cy="{300 + int(70 * math.sin(i))}" r="48" fill="#e11d48"/>'
+        for i in (0, 1.05, 2.1, 3.15, 4.2, 5.25)
+    )
+    return _scene(
+        "#d9f2d9",
+        "#fff",
+        "",
+        f'<rect x="470" y="330" width="20" height="220" fill="#15803d"/>{petals}<circle cx="480" cy="300" r="36" fill="#facc15"/>',
+        "Hoa",
+    )
 
 
 def _mountain(title: str) -> str:
@@ -130,9 +198,26 @@ def make_picture(root: Path, prompt: str) -> tuple[str, str]:
     elif _NUI.search(text):
         body = _mountain("Núi")
         caption = "Đã vẽ núi trên máy này."
+    elif _BIEN.search(text):
+        body = _sea()
+        caption = "Đã vẽ biển trên máy này."
+    elif _NHA.search(text):
+        body = _house()
+        caption = "Đã vẽ nhà trên máy này."
+    elif _HOA.search(text):
+        body = _flower()
+        caption = "Đã vẽ hoa trên máy này."
     else:
         title = re.sub(r"\s+", " ", text)[:48] or "Coderd"
         body = _poster(title, "Hình vector do coderd vẽ trên máy")
         caption = "Đã vẽ một hình vector theo câu bạn gửi."
     (folder / name).write_text(body, encoding="utf-8")
     return name, caption
+
+
+def list_pictures(root: Path, limit: int = 8) -> list[str]:
+    folder = root / "images"
+    if not folder.is_dir():
+        return []
+    files = sorted(folder.glob("*.svg"), key=lambda path: path.stat().st_mtime, reverse=True)
+    return [path.name for path in files[:limit]]

@@ -106,6 +106,30 @@ def search_files(root: Path, query: str, limit: int = 12) -> list[tuple[str, int
     return hits
 
 
+_ROW_CACHE: dict[str, tuple[float, list[tuple[str, str, str]]]] = {}
+
+
+def _command_rows(root: Path) -> list[tuple[str, str, str]]:
+    folder = root / "learn" / "lenh"
+    stamp = 0.0
+    if folder.is_dir():
+        for path in folder.glob("*.md"):
+            try:
+                stamp = max(stamp, path.stat().st_mtime)
+            except OSError:
+                continue
+    key = str(folder)
+    hit = _ROW_CACHE.get(key)
+    if hit and hit[0] == stamp:
+        return hit[1]
+    rows: list[tuple[str, str, str]] = []
+    for name, _title in GROUPS:
+        for command, meaning, _src in _read_group(folder / f"{name}.md"):
+            rows.append((name, command, meaning))
+    _ROW_CACHE[key] = (stamp, rows)
+    return rows
+
+
 def search_commands(root: Path, query: str, limit: int = 8) -> list[tuple[int, str, str, str]]:
     needle = (query or "").strip().lower()
     if len(needle) < 2:
@@ -113,22 +137,20 @@ def search_commands(root: Path, query: str, limit: int = 8) -> list[tuple[int, s
     _ensure_store(root)
     words = [word for word in re.findall(r"[a-z0-9à-ỹ]{3,}", needle) if word not in {"làm", "sao", "để", "lệnh", "tim"}]
     scored: list[tuple[int, str, str, str]] = []
-    folder = root / "learn" / "lenh"
-    for name, _title in GROUPS:
-        for command, meaning, _src in _read_group(folder / f"{name}.md"):
-            blob = f"{command} {meaning}".lower()
-            score = 0
-            if needle and needle in blob:
-                score += 10
-            if command.lower().startswith(needle):
-                score += 8
-            for word in words:
-                if word in blob:
-                    score += 2
-            if any(ch in command for ch in ";|&`$<>()\n"):
-                score -= 40
-            if score > 0:
-                scored.append((score, command, meaning, name))
+    for name, command, meaning in _command_rows(root):
+        blob = f"{command} {meaning}".lower()
+        score = 0
+        if needle and needle in blob:
+            score += 10
+        if command.lower().startswith(needle):
+            score += 8
+        for word in words:
+            if word in blob:
+                score += 2
+        if any(ch in command for ch in ";|&`$<>()\n"):
+            score -= 40
+        if score > 0:
+            scored.append((score, command, meaning, name))
     scored.sort(key=lambda item: (-item[0], len(item[1]), item[1]))
     seen: set[str] = set()
     rows: list[tuple[int, str, str, str]] = []

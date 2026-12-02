@@ -18,8 +18,8 @@ from worker.adopt import (
 )
 from worker.scene import needs_model_tools, plan_scene, render_scene
 from worker.extras import active_model
-from worker.page import make_demo, wants_demo
-from worker.picture import dodges_picture, make_picture, wants_picture
+from worker.page import edit_last_page, make_demo, wants_demo, wants_edit
+from worker.picture import dodges_picture, list_pictures, make_picture, wants_gallery, wants_picture
 from worker.tools import run_cmd, run_tool, schemas
 from worker.use import use_context, vietnamese_lessons
 from worker.workspace import Workspace
@@ -264,6 +264,24 @@ def run_turn(
         emit(kind, payload)
 
     scene = plan_scene(workspace.root, text)
+    if wants_gallery(text) and (scene is None or scene.kind != "plan"):
+        names = list_pictures(workspace.root)
+        if not names:
+            emit("text", "Chưa có ảnh. Nói «vẽ ảnh núi» hoặc bấm Vẽ tam dương.")
+        else:
+            lines = "\n".join(f"ẢNH: /v1/media/{name}" for name in names)
+            emit("text", f"Thư viện ảnh ({len(names)}).\n{lines}")
+        finish("done", "")
+        return
+    if wants_edit(text) and not wants_demo(text) and (scene is None or scene.kind != "plan"):
+        edited = edit_last_page(workspace.root, text)
+        if edited is None:
+            emit("text", "Chưa có trang để sửa. Nói «tạo giao diện cho tôi demo» trước.")
+        else:
+            name, caption = edited
+            emit("text", caption + f"\nTRANG: /v1/pages/{name}")
+        finish("done", "")
+        return
     if wants_demo(text) and (scene is None or scene.kind != "plan"):
         name, caption = make_demo(workspace.root, text)
         emit("text", caption + f"\nTRANG: /v1/pages/{name}")
