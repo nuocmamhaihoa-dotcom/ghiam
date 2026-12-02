@@ -6,8 +6,18 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from doc_video.video import SECOND_PHASE, THIRD_PHASE, _ffmpeg_command, _mid_targets, catchup_phase
-from control_plane.screen_table import Review, Row, Table, Unopened
+from doc_video.frame import Contact, FrameRead
+from doc_video.video import (
+    SECOND_EXTRA_PHASE,
+    SECOND_PHASE,
+    THIRD_PHASE,
+    _ffmpeg_command,
+    _mid_targets,
+    catchup_phase,
+    still_command,
+    still_moments,
+)
+from control_plane.screen_table import Review, Row, Table, Unopened, merge_tables
 from control_plane.video_store import (
     PASS_SECOND,
     PASS_THIRD,
@@ -19,6 +29,7 @@ from control_plane.video_store import (
     defer_for_disk,
     CATCHUP_TRIES,
     finish,
+    gap_times,
     init_db,
     offer_catchup_retry,
     offer_second_pass,
@@ -26,6 +37,8 @@ from control_plane.video_store import (
     park_third_pass,
     pc_queue_ready,
     queue_order,
+    save_phone_times,
+    set_priority,
     stats,
     video_pass_reads,
 )
@@ -407,6 +420,109 @@ class ThirdPassTests(unittest.TestCase):
         self.assertIn('id="passCover"', page)
         self.assertIn("Mỗi video còn file được đọc đủ ba hướng", page)
         self.assertIn("0,375", page)
+        self.assertIn("Sau mỗi ba video mới", page)
+
+    def test_direction_one_frame_command_stays_free_of_the_extra_lattice(self) -> None:
+        command = _ffmpeg_command(Path("a.mp4"), Path("f_%06d.jpg"), 2.0)
+        self.assertNotIn("0.375", " ".join(command))
+        still = still_command(Path("a.mp4"), Path("gap.jpg"), 1.25)
+        self.assertEqual(still[still.index("-q:v") + 1], "2")
+        self.assertIn("-frames:v", still)
+        self.assertEqual(still_moments(1.0), [0.875, 1.0, 1.125])
+        self.assertEqual(still_moments(0.05), [0.05, 0.175])
+        self.assertEqual(SECOND_EXTRA_PHASE, 0.375)
+
+    def test_merged_reads_keep_the_fuller_row(self) -> None:
+        merged = merge_tables(
+            Table(rows=[Row("0901111222", "An", "")], unopened=[Unopened("0902222333", "B")]),
+            Table(rows=[Row("0901111222", "An Nguyễn", "@an")], unopened=[Unopened("0902222333", "B")]),
+        )
+        self.assertEqual(merged.rows, [Row("0901111222", "An Nguyễn", "@an")])
+        self.assertEqual(merged.unopened, [Unopened("0902222333", "B")])
+
+    def test_a_longer_name_is_kept_and_a_different_name_is_not(self) -> None:
+        video_id = self._video("a.mp4", "running")
+        self.assertTrue(
+            finish(
+                self.db,
+                video_id,
+                Table(rows=[Row("0901111222", "Nguyễn An", "@an"), Row("0912000000", "An", "")]),
+            )
+        )
+        with connect(self.db) as conn:
+            conn.execute(
+                "UPDATE videos SET status = 'running', check_pass = ? WHERE id = ?",
+                (PASS_SECOND, video_id),
+            )
+        self.assertTrue(
+            finish(
+                self.db,
+                video_id,
+                Table(
+                    rows=[
+                        Row("0901111222", "Nguyễn An Thị", "@khac"),
+                        Row("0912000000", "Anh", ""),
+                    ]
+                ),
+            )
+        )
+        with connect(self.db) as conn:
+            rows = conn.execute("SELECT phone, name, username FROM results ORDER BY phone").fetchall()
+        found = {str(row["phone"]): (str(row["name"]), str(row["username"])) for row in rows}
+        self.assertEqual(found["0901111222"], ("Nguyễn An Thị", "@an"))
+        self.assertEqual(found["0912000000"], ("An", ""))
+
+    def test_recent_reads_are_counted_as_new_filled_or_same(self) -> None:
+        video_id = self._video("a.mp4", "done", second_done=1)
+        with connect(self.db) as conn:
+            conn.execute(
+                """
+                INSERT INTO pass_reads (
+                  video_id, read_pass, phone, name, username, username_key, bucket, reason, created_at
+                ) VALUES
+                  (?, 1, '0901111222', 'An', '', '', 1, '', '2026-12-02T00:00:00+00:00'),
+                  (?, 1, '0902222333', '', '', '', 1, '', '2026-12-02T00:00:00+00:00'),
+                  (?, 2, '0901111222', 'An Nguyễn', '', '', 1, '', '2026-12-02T00:00:00+00:00'),
+                  (?, 2, '0902222333', 'Bình', '@binh', '@binh', 1, '', '2026-12-02T00:00:00+00:00'),
+                  (?, 2, '0913333444', 'Mới', '', '', 1, '', '2026-12-02T00:00:00+00:00'),
+                  (?, 2, '0901111222', 'An', '', '', 1, '', '2026-12-02T00:00:00+00:00')
+                """,
+                (video_id, video_id, video_id, video_id, video_id, video_id),
+            )
+        counted = stats(self.db)
+        self.assertEqual(counted["pass2_fill"], 1)
+        self.assertEqual(counted["pass2_longer"], 1)
+        self.assertEqual(counted["pass2_new"], 1)
+        self.assertEqual(counted["pass2_same"], 1)
+
+    def test_direction_three_can_return_to_a_saved_moment(self) -> None:
+        video_id = self._video("a.mp4", "done")
+        save_phone_times(
+            self.db,
+            video_id,
+            [FrameRead(kind="list", contacts=[Contact("0901111222", "")], at=2.0)],
+            Table(rows=[Row("0901111222", "", "")]),
+        )
+        self.assertEqual(gap_times(self.db, video_id), [2.0])
+
+    def test_every_third_new_video_lets_one_direction_two_go_first(self) -> None:
+        for index in range(3):
+            video_id = self._video(f"n{index}.mp4", "running")
+            self.assertTrue(finish(self.db, video_id, Table(rows=[Row(f"090000000{index}", "A", "")])))
+        fresh = self._video("moi.mp4", "queued")
+        second = self._video("hai.mp4", "queued", check_pass=PASS_SECOND, second_done=0)
+        urgent = self._video("gap.mp4", "queued")
+        self.assertTrue(set_priority(self.db, urgent, True))
+        first = claim(self.db, 4)
+        assert first is not None
+        self.assertEqual(int(first["id"]), urgent)
+        taken = claim(self.db, 5)
+        assert taken is not None
+        self.assertEqual(int(taken["id"]), second)
+        self.assertEqual(int(taken["check"]), PASS_SECOND)
+        nxt = claim(self.db, 6)
+        assert nxt is not None
+        self.assertEqual(int(nxt["id"]), fresh)
 
 
 if __name__ == "__main__":

@@ -82,6 +82,11 @@ PASS_SECOND = 2
 PASS_THIRD = 3
 # Một video lỗi vài lần thì nhường video khác. Hết lượt này vẫn được đọc lại khi hàng đã trống.
 CATCHUP_TRIES = 3
+# Sau từng này video hướng 1, một video hướng 2 được đọc trước video mới thường. Video gấp vẫn trước.
+SLOT_EVERY = 3
+NEW_READS_KEY = "new_reads"
+# Hướng 3 chỉ đọc lại từng này số thiếu ô, mỗi số ba khung.
+GAP_PHONE_CAP = 60
 
 
 def utcnow() -> str:
@@ -445,6 +450,18 @@ def _ensure_pass_reads(conn: sqlite3.Connection) -> None:
     )
     conn.execute(
         "CREATE INDEX IF NOT EXISTS idx_pass_reads_video ON pass_reads(video_id, read_pass, id)"
+    )
+    conn.execute(
+        """
+        CREATE TABLE IF NOT EXISTS phone_times (
+          video_id INTEGER NOT NULL,
+          phone TEXT NOT NULL,
+          at REAL NOT NULL,
+          name TEXT NOT NULL DEFAULT '',
+          username TEXT NOT NULL DEFAULT '',
+          PRIMARY KEY (video_id, phone)
+        )
+        """
     )
 
 
@@ -1107,6 +1124,7 @@ def stats(db_path: Path, *, readonly: bool = False) -> dict[str, int]:
             """,
             (CATCHUP_TRIES, CATCHUP_TRIES, CATCHUP_TRIES),
         ).fetchone()
+        yield_counts = _recent_pass_yield(conn)
     counts.update(buckets)
     counts["matched"] = int(matched["n"])
     counts["differed"] = int(differed["n"])
@@ -1115,7 +1133,66 @@ def stats(db_path: Path, *, readonly: bool = False) -> dict[str, int]:
     counts["need_third"] = int(cover["need_third"] or 0)
     counts["both_passes"] = int(cover["both_passes"] or 0)
     counts["pass_held"] = int(cover["pass_held"] or 0)
+    counts.update(yield_counts)
     counts["results"] = buckets["saved"] + buckets["review"] + buckets["unopened"]
+    return counts
+
+
+def _recent_pass_yield(conn: sqlite3.Connection) -> dict[str, int]:
+    """Đếm dòng hướng 2 và hướng 3 của 30 video đọc xong gần nhất. Không quét cả bảng kết quả."""
+    counts = {
+        "pass2_new": 0,
+        "pass2_fill": 0,
+        "pass2_longer": 0,
+        "pass2_same": 0,
+        "pass3_new": 0,
+        "pass3_fill": 0,
+        "pass3_longer": 0,
+        "pass3_same": 0,
+    }
+    ids = [
+        int(row["id"])
+        for row in conn.execute("SELECT id FROM videos WHERE status = 'done' ORDER BY id DESC LIMIT 30")
+    ]
+    if not ids:
+        return counts
+    marks = ",".join("?" * len(ids))
+    rows = conn.execute(
+        f"""
+        SELECT video_id, read_pass, phone, name, username
+        FROM pass_reads
+        WHERE video_id IN ({marks}) AND phone != ''
+        """,
+        ids,
+    ).fetchall()
+    grouped: dict[int, list[sqlite3.Row]] = {}
+    for row in rows:
+        grouped.setdefault(int(row["video_id"]), []).append(row)
+    for items in grouped.values():
+        first = {
+            str(row["phone"]): (str(row["name"] or ""), str(row["username"] or ""))
+            for row in items
+            if int(row["read_pass"]) == 1
+        }
+        for row in items:
+            passed = int(row["read_pass"])
+            if passed not in (2, 3):
+                continue
+            phone = str(row["phone"] or "")
+            known = first.get(phone)
+            name = str(row["name"] or "")
+            username = str(row["username"] or "")
+            if known is None:
+                kind = "new"
+            else:
+                saved_name, saved_user = known
+                if (not saved_name.strip() and name.strip()) or (not saved_user.strip() and username.strip()):
+                    kind = "fill"
+                elif saved_name.strip() and name.startswith(saved_name.strip() + " ") and name.strip() != saved_name.strip():
+                    kind = "longer"
+                else:
+                    kind = "same"
+            counts[f"pass{passed}_{kind}"] += 1
     return counts
 
 
@@ -1417,36 +1494,99 @@ def set_priority(db_path: Path, video_id: int, urgent: bool) -> bool:
         return cur.rowcount == 1
 
 
+def _meta_int(conn: sqlite3.Connection, key: str) -> int:
+    row = conn.execute("SELECT value FROM meta WHERE key = ?", (key,)).fetchone()
+    if row is None:
+        return 0
+    try:
+        return int(row["value"])
+    except (TypeError, ValueError):
+        return 0
+
+
+def _set_meta(conn: sqlite3.Connection, key: str, value: str) -> None:
+    conn.execute(
+        """
+        INSERT INTO meta (key, value) VALUES (?, ?)
+        ON CONFLICT(key) DO UPDATE SET value = excluded.value
+        """,
+        (key, value),
+    )
+
+
+def catchup_slot_due(db_path: Path) -> bool:
+    """Đủ video hướng 1 để xen một video hướng 2."""
+    init_db(db_path)
+    with connect(db_path) as conn:
+        return _meta_int(conn, NEW_READS_KEY) >= SLOT_EVERY
+
+
+def _claim_queued(conn: sqlite3.Connection, row: sqlite3.Row, pid: int) -> dict[str, object] | None:
+    lease = secrets.token_hex(16)
+    cur = conn.execute(
+        """
+        UPDATE videos
+        SET status = 'running', pid = ?, started_at = ?, error = '',
+            helper = '', lease = ?, lease_at = NULL,
+            progress_stage = '', progress_done = 0, progress_total = 0, progress_at = NULL
+        WHERE id = ? AND status = 'queued'
+        """,
+        (pid, utcnow(), lease, row["id"]),
+    )
+    if cur.rowcount != 1:
+        return None
+    return {
+        "id": int(row["id"]),
+        "name": row["name"],
+        "path": row["path"],
+        "check": int(row["check_pass"]),
+        "lease": lease,
+    }
+
+
 def claim(db_path: Path, pid: int) -> dict[str, object] | None:
-    """Nhận video đang chờ. Video PC mất nhịp hoặc đọc xong mà không gửi kết quả thì trả về hàng chờ."""
+    """Nhận video đang chờ. Video PC mất nhịp hoặc đọc xong mà không gửi kết quả thì trả về hàng chờ.
+
+    Sau mỗi ba video hướng 1, một video hướng 2 đang chờ được nhận trước video mới thường.
+    Video bấm đọc gấp vẫn được nhận trước.
+    """
     with connect(db_path) as conn:
         conn.execute("BEGIN IMMEDIATE")
         _release_stale_pc(conn)
-        row = conn.execute(_waiting_sql()).fetchone()
+        row = None
+        if _meta_int(conn, NEW_READS_KEY) >= SLOT_EVERY:
+            urgent = conn.execute(
+                """
+                SELECT 1 FROM videos
+                WHERE status = 'queued' AND path != ''
+                  AND COALESCE(priority, 0) > 0
+                  AND COALESCE(check_pass, 0) < ?
+                LIMIT 1
+                """,
+                (PASS_SECOND,),
+            ).fetchone()
+            if urgent is None:
+                slotted = conn.execute(
+                    """
+                    SELECT id, name, path, COALESCE(check_pass, 0) AS check_pass
+                    FROM videos
+                    WHERE status = 'queued' AND path != '' AND COALESCE(check_pass, 0) = ?
+                    ORDER BY id
+                    LIMIT 1
+                    """,
+                    (PASS_SECOND,),
+                ).fetchone()
+                if slotted is not None:
+                    row = slotted
+                _set_meta(conn, NEW_READS_KEY, "0")
+        if row is None:
+            row = conn.execute(_waiting_sql()).fetchone()
         if row is None:
             conn.execute("COMMIT")
             return None
-        lease = secrets.token_hex(16)
-        cur = conn.execute(
-            """
-            UPDATE videos
-            SET status = 'running', pid = ?, started_at = ?, error = '',
-                helper = '', lease = ?, lease_at = NULL,
-                progress_stage = '', progress_done = 0, progress_total = 0, progress_at = NULL
-            WHERE id = ? AND status = 'queued'
-            """,
-            (pid, utcnow(), lease, row["id"]),
-        )
+        taken = _claim_queued(conn, row, pid)
         conn.execute("COMMIT")
-        if cur.rowcount != 1:
-            return None
-        return {
-            "id": int(row["id"]),
-            "name": row["name"],
-            "path": row["path"],
-            "check": int(row["check_pass"]),
-            "lease": lease,
-        }
+        return taken
 
 
 def _return_pc_videos(conn: sqlite3.Connection, rows: list[sqlite3.Row], note: str) -> int:
@@ -2189,11 +2329,80 @@ def _archive_pass(conn: sqlite3.Connection, video_id: int, read_pass: int, table
     return saved
 
 
+def save_phone_times(db_path: Path, video_id: int, frames: list[object], table: Table) -> None:
+    """Nhớ giây hướng 1 thấy từng số. Hướng 3 dùng mốc này để đọc lại số thiếu ô."""
+    times: dict[str, float] = {}
+    for frame in frames:
+        at = float(getattr(frame, "at", -1.0) or -1.0)
+        if at < 0:
+            continue
+        phones = [str(getattr(item, "phone", "") or "") for item in getattr(frame, "contacts", [])]
+        tapped = str(getattr(frame, "tapped", "") or "")
+        if tapped:
+            phones.append(tapped)
+        for phone in phones:
+            phone = _cell(phone)
+            if phone and phone not in times:
+                times[phone] = at
+    info: dict[str, tuple[str, str]] = {}
+    for row in table.rows:
+        info[_cell(row.phone)] = (_cell(row.name), _cell(row.username))
+    for item in table.review:
+        phone = _cell(item.phone)
+        info.setdefault(phone, (_cell(item.contact_name or item.profile_name), _cell(item.username)))
+    for item in table.unopened:
+        phone = _cell(item.phone)
+        info.setdefault(phone, (_cell(item.name), ""))
+    init_db(db_path)
+    with connect(db_path) as conn:
+        conn.execute("BEGIN IMMEDIATE")
+        conn.execute("DELETE FROM phone_times WHERE video_id = ?", (video_id,))
+        for phone, at in times.items():
+            name, username = info.get(phone, ("", ""))
+            conn.execute(
+                """
+                INSERT INTO phone_times (video_id, phone, at, name, username)
+                VALUES (?, ?, ?, ?, ?)
+                """,
+                (video_id, phone, at, name, username),
+            )
+        conn.execute("COMMIT")
+
+
+def gap_times(db_path: Path, video_id: int, limit: int = GAP_PHONE_CAP) -> list[float]:
+    """Mốc của các số hướng 1 còn thiếu tên hoặc @id. Không đọc video khác."""
+    init_db(db_path)
+    with connect(db_path) as conn:
+        rows = conn.execute(
+            """
+            SELECT at FROM phone_times
+            WHERE video_id = ? AND phone != '' AND (name = '' OR username = '')
+            ORDER BY at
+            LIMIT ?
+            """,
+            (video_id, max(1, int(limit))),
+        ).fetchall()
+    return [float(row["at"]) for row in rows]
+
+
+def _name_extends(saved: str, fresh: str) -> bool:
+    """Tên đã lưu là phần đầu của tên mới, ngăn bằng dấu cách. «An» không thành «Anh»."""
+    saved_name = _cell(saved)
+    fresh_name = _cell(fresh)
+    if not saved_name or not fresh_name or saved_name == fresh_name:
+        return False
+    return fresh_name.startswith(saved_name + " ")
+
+
 def _fill_blank(conn: sqlite3.Connection, row: sqlite3.Row, name: str, username: str) -> None:
-    """Điền ô đang trống. Tên hoặc @id đã có thì giữ nguyên."""
+    """Điền ô đang trống. Tên đã có chỉ dài thêm khi tên mới bắt đầu bằng tên cũ."""
     sets: list[str] = []
     params: list[object] = []
-    if not str(row["name"] or "").strip() and name:
+    saved_name = str(row["name"] or "").strip()
+    if name and not saved_name:
+        sets.append("name = ?")
+        params.append(name)
+    elif name and _name_extends(saved_name, name):
         sets.append("name = ?")
         params.append(name)
     current = str(row["username"] or "").strip()
@@ -2424,17 +2633,18 @@ def _offer_ready_pass(
     return None
 
 
-def offer_second_pass(db_path: Path) -> int | None:
+def offer_second_pass(db_path: Path, force: bool = False) -> int | None:
     """Xếp một video hướng 1 đã đọc xong vào hướng 2 khi không còn video mới.
 
     Video đang tải, đang chờ, đang đọc hoặc PC đang giữ của hướng 1 và lần kiểm
-    tay thì không xếp. Hướng 3 đang chờ không chặn hướng 2. Một lúc chỉ có một
-    video hướng 2. File không còn thì chưa tính là đã đọc hướng 2.
+    tay thì không xếp. force=True dùng sau mỗi ba video hướng 1: vẫn một lúc một
+    video hướng 2, và vẫn không chen video đang đọc gấp. File không còn thì chưa
+    tính là đã đọc hướng 2.
     """
     init_db(db_path)
     with connect(db_path) as conn:
         conn.execute("BEGIN IMMEDIATE")
-        if _direction_one_busy(conn):
+        if not force and _direction_one_busy(conn):
             conn.execute("ROLLBACK")
             return None
         queued = conn.execute(
@@ -2719,6 +2929,7 @@ def finish(db_path: Path, video_id: int, table: Table, lease: str | None = None)
                     """,
                     (video_id,),
                 )
+                _set_meta(conn, NEW_READS_KEY, str(_meta_int(conn, NEW_READS_KEY) + 1))
         if not saved:
             conn.execute("ROLLBACK")
             return False

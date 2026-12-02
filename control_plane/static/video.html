@@ -210,14 +210,14 @@
 
   <section id="huong-2">
     <h2>Hướng 2</h2>
-    <p>Khi không còn video mới đang tải hoặc đang chờ, máy chủ tự đọc lại từng video hướng 1 đã đọc xong. Lần này lấy các khung nằm giữa các khung hướng 1 đã xem, vẫn 2 khung mỗi giây và cùng chất lượng ảnh. Mọi dòng hướng 2 đọc được đều được lưu.</p>
-    <p class="note">Video mới luôn được đọc trước. Hướng 2 không xóa dòng đã lưu và không đổi tên hoặc @id đã có. Ô đang trống thì được điền. @id đã quét thì không hiện lại ở bảng kết quả. PC không nhận video hướng 2. Hướng 3 chỉ bắt đầu sau khi hướng 2 đã đọc xong.</p>
+    <p>Hướng 2 đọc hai lần trên cả video, vẫn 2 khung mỗi giây và cùng chất lượng ảnh. Lần một lấy giây 0,25 và 0,75. Lần hai lấy giây 0,375 và 0,875. Mọi dòng hai lần đọc được đều được lưu. Sau mỗi ba video mới, một video hướng 2 được đọc trước video mới thường. Video bấm Đọc gấp vẫn đi trước.</p>
+    <p class="note">Hướng 2 không xóa dòng đã lưu và không đổi @id đã có. Ô đang trống thì được điền. Tên đã lưu được nối dài khi tên mới bắt đầu bằng đúng tên đó. @id đã quét thì không hiện lại ở bảng kết quả. PC không nhận video hướng 2. Hướng 3 chỉ bắt đầu sau khi hướng 2 đã đọc xong.</p>
   </section>
 
   <section id="huong-3">
     <h2>Hướng 3</h2>
-    <p>Ba hướng tự chạy lần lượt. Hướng 1 đọc video mới. Khi hướng 1 rảnh, hướng 2 tự đọc video đã xong. Khi hướng 2 cũng xong, hướng 3 tự đọc tiếp. Hướng 3 lấy khung nằm giữa hai hướng trước, vẫn 2 khung mỗi giây và cùng chất lượng ảnh. Hướng 1 lấy giây 0 và 0,5. Hướng 2 lấy giây 0,25 và 0,75. Hướng 3 lấy giây 0,125 và 0,625. Mọi dòng hướng 3 đọc được đều được lưu.</p>
-    <p class="note">Video mới và hướng 2 luôn được đọc trước. Hướng 3 đang chờ thì nhường ngay khi có video mới hoặc còn video hướng 2 chưa đọc. Mỗi video còn file được đọc đủ ba hướng. File mất thì chưa tính là đã đọc, file có lại thì đọc tiếp. Lần đọc lỗi được thử lại sau các video khác. Ở nhịp vuốt nhanh, hướng 2 và hướng 3 lấy thêm khung giây 0,375 và 0,875. Hướng 1 vẫn lấy khung giây 0,25 như trước. Hướng 3 không xóa dòng đã lưu và không đổi tên hoặc @id đã có. Ô đang trống thì được điền. PC không nhận video hướng 3.</p>
+    <p>Hướng 3 đọc cả video ở giây 0,125 và 0,625, vẫn 2 khung mỗi giây và cùng chất lượng ảnh. Với số hướng 1 đã thấy nhưng còn thiếu tên hoặc @id, hướng 3 đọc thêm đúng giây đó và hai giây kề cách 0,125 giây. Mọi dòng đọc được đều được lưu.</p>
+    <p class="note">Video bấm Đọc gấp vẫn đi trước. Sau mỗi ba video mới thì một video hướng 2 được xen vào. Hướng 3 đang chờ thì nhường khi còn video hướng 2 chưa đọc. Mỗi video còn file được đọc đủ ba hướng. File mất thì chưa tính là đã đọc, file có lại thì đọc tiếp. Lần đọc lỗi được thử lại sau các video khác. Hướng 3 không xóa dòng đã lưu và không đổi @id đã có. PC không nhận video hướng 3.</p>
     <p id="passCover" class="note">Đang đếm video chưa đọc đủ ba hướng.</p>
   </section>
 
@@ -758,7 +758,7 @@
     var cover = document.getElementById("passCover");
     if (cover) {
       var held = body.pass_held || 0;
-      cover.textContent = "Đã đọc đủ ba hướng: " + (body.both_passes || 0) + " video. Còn " + (body.need_second || 0) + " video chờ hướng 2, " + (body.need_third || 0) + " video chờ hướng 3." + (held ? " " + held + " video chưa có file, sẽ đọc khi file có lại." : "");
+      cover.textContent = "Đã đọc đủ ba hướng: " + (body.both_passes || 0) + " video. Còn " + (body.need_second || 0) + " video chờ hướng 2, " + (body.need_third || 0) + " video chờ hướng 3." + (held ? " " + held + " video chưa có file, sẽ đọc khi file có lại." : "") + " 30 video gần nhất: hướng 2 có " + (body.pass2_new || 0) + " số mới, " + (body.pass2_fill || 0) + " ô được điền, " + (body.pass2_longer || 0) + " tên dài hơn, " + (body.pass2_same || 0) + " dòng trùng. Hướng 3 có " + (body.pass3_new || 0) + " số mới, " + (body.pass3_fill || 0) + " ô được điền, " + (body.pass3_longer || 0) + " tên dài hơn, " + (body.pass3_same || 0) + " dòng trùng.";
     }
     queuedNow = body.queued || 0;
     var reader = document.getElementById("reader");

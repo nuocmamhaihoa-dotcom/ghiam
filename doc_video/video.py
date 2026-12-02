@@ -320,6 +320,60 @@ def _ffmpeg_frames(cmd: list[str], folder: Path, pattern: str) -> tuple[subproce
 SECOND_PHASE = 0.25
 # Hướng 3 nằm giữa hướng 1 và hướng 2: 0.125, 0.625, 1.125 giây. Vẫn 2 khung mỗi giây.
 THIRD_PHASE = 0.125
+# Hướng 2 đọc thêm cả video ở lỗ 0,375 giây: 0.375, 0.875, 1.375. Hướng 1 không dùng mốc này.
+SECOND_EXTRA_PHASE = 0.375
+# Hướng 3 đọc lại một số đã thấy: đúng mốc đó và hai mốc cách 0,125 giây.
+GAP_STILL = 0.125
+
+
+def still_moments(at: float) -> list[float]:
+    """Ba mốc quanh một số đã thấy. Mốc âm bị bỏ."""
+    moments: list[float] = []
+    for delta in (-GAP_STILL, 0.0, GAP_STILL):
+        moment = at + delta
+        if moment >= 0:
+            moments.append(moment)
+    return moments
+
+
+def still_command(video: Path, dest: Path, at: float) -> list[str]:
+    """Một khung tại đúng giây. Cùng chất lượng -q:v 2. Không đổi lệnh fps của hướng 1."""
+    return [
+        "ffmpeg",
+        "-hide_banner",
+        "-loglevel",
+        "error",
+        "-ss",
+        f"{max(0.0, at):.3f}",
+        "-i",
+        str(video),
+        "-frames:v",
+        "1",
+        "-q:v",
+        "2",
+        str(dest),
+    ]
+
+
+def extract_gap_stills(video: Path, folder: Path, times: list[float]) -> list[Path]:
+    """Tách các khung quanh các mốc. Khung lỗi thì bỏ mốc đó, các mốc khác vẫn lấy."""
+    if shutil.which("ffmpeg") is None:
+        return []
+    folder.mkdir(parents=True, exist_ok=True)
+    saved: list[Path] = []
+    for index, at in enumerate(times):
+        for moment in still_moments(at):
+            dest = folder / f"gap_{index:04d}_{int(moment * 1000):07d}.jpg"
+            try:
+                done = subprocess.run(still_command(video, dest, moment), capture_output=True, text=True, errors="replace")
+            except OSError:
+                continue
+            if done.returncode != 0 or not dest.is_file() or dest.stat().st_size <= 0:
+                if dest.exists():
+                    dest.unlink(missing_ok=True)
+                continue
+            saved.append(dest)
+    return saved
 
 
 def catchup_phase(check: int) -> float:
