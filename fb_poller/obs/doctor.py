@@ -75,10 +75,10 @@ def run_doctor() -> None:
         if disk.level == "ok":
             hint = "đủ chỗ cho poller và trình duyệt"
         elif disk.level == "low":
-            hint = "nên chạy fb-poller clean"
+            hint = "fb-poller clean --when-low --apply --yes"
             disk_warn = stability_advice(disk, 0)
         elif disk.level == "critical":
-            hint = "sắp đầy — fb-poller clean --apply --yes"
+            hint = "nguy kịch — fb-poller clean --when-low --apply --yes"
             disk_warn = stability_advice(disk, 0)
         else:
             hint = "xem fb-poller clean"

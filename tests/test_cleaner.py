@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import os
 import tempfile
 import unittest
@@ -9,6 +10,7 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 from fb_poller.cleaner import (
+    CATEGORIES,
     CLEAN_ROOT_NAMES,
     Action,
     CleanPlan,
@@ -20,8 +22,11 @@ from fb_poller.cleaner import (
     default_targets,
     disk_level,
     format_bytes,
+    purge_quarantine,
+    quarantine_dir_for,
     reclaimable,
     report_dict,
+    restore_quarantine,
     root_is_safe,
     run_clean,
     stability_advice,
@@ -332,11 +337,18 @@ class CleanerSafetyTests(unittest.TestCase):
         self.assertFalse(payload["applied"])
         self.assertGreater(int(payload["files"]), 0)
 
-        done = run_clean(apply=True, **common)
+        done = run_clean(
+            apply=True,
+            disk_override=DiskStatus(path=project, total=200 * GIB, free=80 * GIB),
+            **common,
+        )
         assert done.applied is not None
         self.assertFalse((temp / "old.tmp").exists())
         self.assertTrue((temp / "fresh.tmp").exists())
-        self.assertGreater(done.applied.bytes_freed, 0)
+        self.assertGreater(done.applied.quarantined_files, 0)
+        self.assertEqual(done.applied.bytes_freed, 0)
+        blobs = list((project / "data" / "clean-quarantine" / "blobs").glob("*"))
+        self.assertTrue(any(path.suffix != ".json" for path in blobs))
         self.assertTrue((project / ".env").exists())
         self.assertTrue((project / "data" / "fb_poller.db").exists())
         self.assertEqual(
@@ -345,7 +357,8 @@ class CleanerSafetyTests(unittest.TestCase):
         )
         applied = report_dict(done)
         self.assertTrue(applied["applied"])
-        self.assertGreater(int(applied["bytes_freed"]), 0)
+        self.assertGreater(int(applied["bytes_quarantined"]), 0)
+        self.assertEqual(int(applied["bytes_freed"]), 0)
 
     def _assert_layout(self, platform: str) -> None:
         if platform == "nt":
@@ -475,6 +488,238 @@ class CleanerSafetyTests(unittest.TestCase):
         _write(project / "data" / "fb_poller.db", self.old, b"sqlite")
         _write(project / "data" / "posts.txt", self.old, b"https://example.test/post")
         (project / "logs").mkdir(parents=True, exist_ok=True)
+
+
+class ExpertCleanerTests(CleanerSafetyTests):
+    def test_only_and_skip_and_unknown_group(self) -> None:
+        home, project, temp = self._posix_tree()
+        logs = project / "logs"
+        _write(logs / "rotated.log", self.now - timedelta(days=10), b"rotated-log")
+        common = dict(
+            home=home,
+            project_root=project,
+            temp_dir=temp,
+            platform="posix",
+            include_system_locations=False,
+            now=self.now,
+        )
+        logs_only = run_clean(only={"logs"}, **common)
+        self.assertTrue(logs_only.plan.items)
+        self.assertTrue(all(item.category == "logs" for item in logs_only.plan.items))
+        skipped = run_clean(skip={"temp"}, **common)
+        self.assertNotIn(temp / "old.tmp", _paths(skipped.plan))
+        with self.assertRaises(ValueError):
+            run_clean(only={"registry"}, **common)
+
+    def test_exclusions_hold_on_scan_and_apply(self) -> None:
+        home, project, temp = self._posix_tree()
+        nested = temp / "nested"
+        _write(nested / "old.tmp", self.old, b"nested")
+        _write(temp / "keep.tmp", self.old, b"keep")
+        _write(temp / "note.skip", self.old, b"skip")
+        exclude_file = project / "data" / "clean-exclude.txt"
+        exclude_file.write_text("keep.tmp\n# comment\n*.skip\n", encoding="utf-8")
+        report = run_clean(
+            home=home,
+            project_root=project,
+            temp_dir=temp,
+            platform="posix",
+            include_system_locations=False,
+            now=self.now,
+            exclude_file=exclude_file,
+            extra_excludes=(str(nested),),
+        )
+        paths = _paths(report.plan)
+        self.assertIn(temp / "old.tmp", paths)
+        self.assertNotIn(temp / "keep.tmp", paths)
+        self.assertNotIn(temp / "note.skip", paths)
+        self.assertNotIn(nested / "old.tmp", paths)
+        target = next(item for item in default_targets(
+            home=home, project_root=project, temp_dir=temp, platform="posix", include_system_locations=False,
+        ) if item.root == temp)
+        plan = build_plan([target], now=self.now)
+        kept = temp / "keep.tmp"
+        plan.items.append(
+            JunkFile(
+                target_id=target.id,
+                title=target.title,
+                root=target.root,
+                path=kept,
+                size=kept.stat().st_size,
+                action="delete",
+            )
+        )
+        plan.exclusions = report.plan.exclusions
+        result = apply_plan(plan)
+        self.assertTrue((temp / "keep.tmp").exists())
+        self.assertTrue(result.skipped_excluded)
+        self.assertFalse((temp / "old.tmp").exists())
+
+    def test_age_override_cannot_go_below_floor(self) -> None:
+        home, project, temp = self._posix_tree()
+        common = dict(
+            home=home,
+            project_root=project,
+            temp_dir=temp,
+            platform="posix",
+            include_system_locations=False,
+            now=self.now,
+        )
+        lowered = run_clean(min_age_hours={"temp": 1}, **common)
+        self.assertNotIn(temp / "fresh.tmp", _paths(lowered.plan))
+        raised = run_clean(min_age_hours={"temp": 1000}, **common)
+        self.assertNotIn(temp / "old.tmp", _paths(raised.plan))
+
+    def test_when_low_gates_and_critical_deletes_regenerable(self) -> None:
+        home, project, temp = self._posix_tree()
+        logs = project / "logs"
+        _write(logs / "rotated.log", self.now - timedelta(days=10), b"rotated-log")
+        common = dict(
+            home=home,
+            project_root=project,
+            temp_dir=temp,
+            platform="posix",
+            include_system_locations=False,
+            now=self.now,
+        )
+        healthy = DiskStatus(path=project, total=200 * GIB, free=80 * GIB)
+        held = run_clean(apply=True, when_low=True, disk_override=healthy, **common)
+        self.assertIsNone(held.applied)
+        self.assertIn("đủ chỗ", held.skipped_reason or "")
+        self.assertTrue((temp / "old.tmp").exists())
+        critical = DiskStatus(path=project, total=100 * GIB, free=4 * GIB)
+        done = run_clean(apply=True, when_low=True, disk_override=critical, **common)
+        assert done.applied is not None
+        self.assertFalse((temp / "old.tmp").exists())
+        self.assertFalse((logs / "rotated.log").exists())
+        self.assertGreater(done.applied.deleted_files, 0)
+        self.assertGreater(done.applied.quarantined_files, 0)
+        blobs = project / "data" / "clean-quarantine" / "blobs"
+        names = {path.name for path in blobs.iterdir()}
+        self.assertTrue(any(not name.endswith(".json") for name in names))
+
+    def test_locked_file_is_not_counted_as_freed(self) -> None:
+        if os.name == "nt":
+            self.skipTest("chmod không khoá file trên Windows")
+        if hasattr(os, "geteuid") and os.geteuid() == 0:
+            self.skipTest("root bỏ qua quyền thư mục")
+        temp = self.sandbox / "Temp"
+        temp.mkdir()
+        old = temp / "old.tmp"
+        _write(old, self.old, b"locked")
+        plan = build_plan(
+            [JunkTarget(id="temp", title="temp", root=temp, min_age=timedelta(hours=24), mode="delete")],
+            now=self.now,
+        )
+        temp.chmod(0o555)
+        try:
+            result = apply_plan(plan)
+            self.assertEqual(result.deleted_files, 0)
+            self.assertEqual(result.bytes_freed, 0)
+            self.assertTrue(result.skipped_locked)
+            self.assertTrue(old.exists())
+        finally:
+            temp.chmod(0o755)
+
+    def test_quarantine_restore_and_unsafe_dir(self) -> None:
+        home, project, temp = self._posix_tree()
+        common = dict(
+            home=home,
+            project_root=project,
+            temp_dir=temp,
+            platform="posix",
+            include_system_locations=False,
+            now=self.now,
+            disk_override=DiskStatus(path=project, total=200 * GIB, free=80 * GIB),
+        )
+        done = run_clean(apply=True, **common)
+        assert done.applied is not None
+        self.assertFalse((temp / "old.tmp").exists())
+        restored = restore_quarantine(quarantine_dir_for(project), project_root=project)
+        self.assertGreater(restored.restored, 0)
+        self.assertEqual((temp / "old.tmp").read_bytes(), b"temp-old")
+        self.assertEqual(
+            (home / ".config" / "google-chrome" / "Default" / "Login Data").read_bytes(),
+            b"secret-login",
+        )
+        again = self._posix_tree()
+        home2, project2, temp2 = again
+        target = next(item for item in default_targets(
+            home=home2, project_root=project2, temp_dir=temp2, platform="posix", include_system_locations=False,
+        ) if item.root == temp2)
+        plan = build_plan([target], now=self.now)
+        unsafe = apply_plan(
+            plan,
+            quarantine_dir=project2 / "logs" / "clean-quarantine",
+            project_root=project2,
+        )
+        self.assertEqual(unsafe.deleted_files, 0)
+        self.assertTrue((temp2 / "old.tmp").exists())
+        self.assertTrue(unsafe.errors)
+        immediate = run_clean(apply=True, quarantine=False, home=home2, project_root=project2, temp_dir=temp2, platform="posix", include_system_locations=False, now=self.now)
+        assert immediate.applied is not None
+        self.assertGreater(immediate.applied.deleted_files, 0)
+        self.assertEqual(immediate.applied.quarantined_files, 0)
+        self.assertFalse((temp2 / "old.tmp").exists())
+
+    def test_purge_drops_expired_quarantine(self) -> None:
+        home, project, temp = self._posix_tree()
+        done = run_clean(
+            apply=True,
+            home=home,
+            project_root=project,
+            temp_dir=temp,
+            platform="posix",
+            include_system_locations=False,
+            now=self.now,
+            disk_override=DiskStatus(path=project, total=200 * GIB, free=80 * GIB),
+        )
+        assert done.applied is not None
+        qdir = quarantine_dir_for(project)
+        blobs = qdir / "blobs"
+        metas = list(blobs.glob("*.json"))
+        self.assertTrue(metas)
+        for meta in metas:
+            payload = json.loads(meta.read_text(encoding="utf-8"))
+            payload["quarantined_at"] = "2020-01-01T00:00:00Z"
+            meta.write_text(json.dumps(payload), encoding="utf-8")
+        removed, freed = purge_quarantine(qdir, project_root=project, now=self.now, retention_days=3)
+        self.assertGreater(removed, 0)
+        self.assertGreater(freed, 0)
+        self.assertEqual(list(blobs.iterdir()), [])
+
+    def test_largest_keeps_database_and_skips_symlink(self) -> None:
+        home, project, temp = self._posix_tree()
+        outside = self.sandbox / "secret.bin"
+        outside.write_bytes(b"x" * 5000)
+        (temp / "escape").symlink_to(outside)
+        report = run_clean(
+            home=home,
+            project_root=project,
+            temp_dir=temp,
+            platform="posix",
+            include_system_locations=False,
+            now=self.now,
+            top=100,
+        )
+        paths = {item.path.resolve() for item in report.largest}
+        self.assertNotIn(outside.resolve(), paths)
+        kept = [item for item in report.largest if item.path.name == "fb_poller.db"]
+        self.assertEqual(kept[0].disposition, "giữ")
+
+    def test_every_target_has_a_known_category(self) -> None:
+        home, project, temp = self._posix_tree()
+        targets = default_targets(
+            home=home,
+            project_root=project,
+            temp_dir=temp,
+            platform="posix",
+            include_system_locations=True,
+        )
+        self.assertTrue(targets)
+        self.assertTrue(all(target.category in CATEGORIES for target in targets))
+        self.assertTrue(all(target.description for target in targets))
+        self.assertTrue(any(target.category == "browser-cache" for target in targets))
 
 
 if __name__ == "__main__":

@@ -109,10 +109,22 @@ Trình duyệt của poller, file tạm và `logs/fb-poller.out` phình lên s�
 
 ```bash
 ./scripts/fb-poller-ctl.sh clean
-fb-poller clean --apply --yes
+fb-poller clean --when-low --apply --yes
 ```
 
-Lệnh chỉ xoá rác đã biết: file tạm cũ hơn 24 giờ, cache trình duyệt, thùng rác, và log đã xoay cũ hơn 7 ngày. `fb-poller.out` (và log agent/service) không bị xoá vì poller đang ghi; nếu file lớn hơn 128 MB thì chỉ cắt, giữ 8 MB cuối. Cookie, mật khẩu, database, `.env`, URL, proxy, mã nguồn và bộ cài Playwright được giữ.
+Cron mỗi giờ, không dọn khi ổ còn đủ chỗ:
+
+```cron
+0 * * * * cd /đường/dẫn/ghiam && fb-poller clean --when-low --apply --yes
+```
+
+Lệnh chỉ đụng rác đã biết. `fb-poller clean --list-rules` in từng nhóm và câu mô tả. `--only temp,logs` hoặc `--skip browser-cache` chọn nhóm. File loại trừ thêm nằm ở `data/clean-exclude.txt` (một tên file, `*.đuôi`, hoặc đường dẫn mỗi dòng); luật `data/clean-rules.json` chỉ được tắt nhóm, tăng tuổi, hoặc thêm loại trừ.
+
+`--when-low` không xoá gì khi ổ còn trên ngưỡng. Mặc định file bị chuyển vào `data/clean-quarantine` trong 3 ngày (`fb-poller clean --restore` trả lại, `--purge-quarantine` xoá bản quá hạn). Khi ổ ở mức nguy kịch, file tạo lại được bị xoá hẳn để lấy chỗ ngay; log thì vẫn được cách ly nếu còn chỗ. `--no-quarantine` xoá hẳn.
+
+`fb-poller.out` (và log agent/service) không bị xoá vì poller đang ghi; nếu file lớn hơn 128 MB thì chỉ cắt, giữ 8 MB cuối. File đang bị khoá được bỏ qua và ghi vào báo cáo, không tính là đã giải phóng. Bảng file lớn nhất in trước khi xoá. `--startup` chỉ liệt kê mục tự chạy, không tắt mục nào.
+
+`--vacuum` thu nhỏ SQLite trong `data/` và `control_data/` khi poller không giữ file và còn chỗ trống. `--system` xoá các file `.deb` đã tải trong apt và gọi `journalctl --vacuum-size`; không gọi sudo, không gỡ phần mềm. Cookie, mật khẩu, database, `.env`, URL, proxy, mã nguồn và bộ cài Playwright được giữ.
 
 ## Luồng sử dụng hàng ngày
 

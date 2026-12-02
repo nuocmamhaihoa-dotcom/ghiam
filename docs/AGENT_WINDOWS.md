@@ -120,10 +120,10 @@ File tạm, cache Chrome/Edge và log poller đầy ổ sẽ làm máy đơ ho�
 
 ```powershell
 .\pc_agent\windows\Clean-Pc.ps1
-.\pc_agent\windows\Clean-Pc.ps1 -Apply -Yes
+.\pc_agent\windows\Clean-Pc.ps1 -Apply -Yes -WhenLow
 ```
 
-Mặc định giữ file tạm mới hơn 24 giờ và log đã xoay mới hơn 7 ngày. `fb-poller.out` không bị xoá. Nếu file đó lớn hơn 128 MB thì chỉ cắt, giữ 8 MB cuối, để poller không bị ngắt.
+Mặc định giữ file tạm mới hơn 24 giờ và log đã xoay mới hơn 7 ngày. `fb-poller.out` không bị xoá. Nếu file đó lớn hơn 128 MB thì chỉ cắt, giữ 8 MB cuối, để poller không bị ngắt. `-WhenLow` chỉ dọn khi ổ thấp hoặc nguy kịch. File xoá được chuyển vào `data\clean-quarantine` trong 3 ngày; `-NoQuarantine` xoá hẳn. Cookie, mật khẩu, `data\` (trừ kho cách ly), `.env` và bộ cài Playwright không bị xoá.
 
 ## Gỡ agent
 
@@ -145,7 +145,7 @@ Dữ liệu `data/` được giữ.
 | PC đã lên server | `GET http://server:8088/v1/agents` |
 | Stats truyền tải | `GET http://server:8088/v1/server/stats` |
 | Dọn rác (xem trước) | `.\pc_agent\windows\Clean-Pc.ps1` |
-| Dọn rác thật | `.\pc_agent\windows\Clean-Pc.ps1 -Apply -Yes` |
+| Dọn rác thật | `.\pc_agent\windows\Clean-Pc.ps1 -Apply -Yes -WhenLow` |
 
 ## Nhiều PC
 

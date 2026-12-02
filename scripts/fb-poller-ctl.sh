@@ -214,7 +214,7 @@ Commands:
   import            Import posts.txt + proxies + rebalance-hot
   probe [n] [w]     Probe n bài với w workers
   doctor            Kiểm tra tài nguyên PC + cấu hình
-  clean [args]      Xem rác (thêm --apply --yes để dọn thật)
+  clean [args]      Xem rác (thêm --when-low --apply --yes để dọn khi ổ đầy)
   install-service   Cài systemd user service (tự chạy)
   uninstall-service Gỡ systemd service
   help              Trợ giúp
