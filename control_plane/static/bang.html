@@ -94,7 +94,8 @@
     var html = "";
     for (var i = 0; i < shown.length; i++) {
       var item = shown[i];
-      html += "<tr><td class='phone'>" + escapeHtml(item.phone) + "</td><td>" + escapeHtml(item.username) + "</td><td>" + escapeHtml(item.name) + "</td></tr>";
+      var note = item.note ? "<div class='note'>" + escapeHtml(item.note) + "</div>" : "";
+      html += "<tr><td class='phone'>" + escapeHtml(item.phone) + "</td><td>" + escapeHtml(item.username) + note + "</td><td>" + escapeHtml(item.name) + "</td></tr>";
     }
     document.getElementById("boardTable").innerHTML = html || "<tr><td colspan='3'>Chưa có khách nào.</td></tr>";
     document.getElementById("count").textContent = shown.length

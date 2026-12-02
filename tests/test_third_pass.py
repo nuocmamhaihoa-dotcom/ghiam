@@ -908,6 +908,17 @@ class ThirdPassTests(unittest.TestCase):
             else:
                 os.environ["CONTROL_VIDEO_FEEDERS"] = previous
 
+    def test_a_reread_keeps_the_previous_pass(self) -> None:
+        video_id = self._video("giu.mp4", "running")
+        self.assertTrue(finish(self.db, video_id, Table(rows=[Row("0901111222", "An", "@an")])))
+        with connect(self.db) as conn:
+            conn.execute("UPDATE videos SET status = 'running', check_pass = 0 WHERE id = ?", (video_id,))
+        self.assertTrue(finish(self.db, video_id, Table(rows=[Row("0901111222", "An Bình", "@an")])))
+        saved = video_pass_reads(self.db, video_id)
+        self.assertEqual(saved["counts"]["1"], 1)
+        earlier = [item for item in saved["items"] if item["earlier"]]
+        self.assertEqual([item["name"] for item in earlier], ["An"])
+
     def test_a_reread_drops_saved_rows_this_video_no_longer_sees(self) -> None:
         video_id = self._video("lai.mp4", "running")
         self.assertTrue(

@@ -278,11 +278,12 @@ class VideoStoreTests(unittest.TestCase):
         second = self._add("b.mp4", "b")
         finish(self.db, second, Table(rows=[Row("0900000022", "Mot lai", "@dangtam")]))
         page = result_page(self.db, limit=10)
-        self.assertEqual([item["phone"] for item in page["items"]], ["0900000021"])
-        self.assertEqual(page["total"], 1)
+        self.assertEqual([item["phone"] for item in page["items"]], ["0900000022", "0900000021"])
+        self.assertEqual(page["total"], 2)
+        self.assertTrue(all(item["shared"] for item in page["items"]))
         for query in ("@dangtam", "@DangTam", "@DANGTAM", "dangtam"):
             found = search_results(self.db, query)
-            self.assertEqual([item["phone"] for item in found], ["0900000021"], query)
+            self.assertEqual([item["phone"] for item in found], ["0900000022", "0900000021"], query)
         with connect(self.db) as conn:
             conn.execute(
                 """
@@ -300,8 +301,11 @@ class VideoStoreTests(unittest.TestCase):
             )
         self.assertEqual([item["phone"] for item in search_results(self.db, "@haitu")], ["0900000024"])
         self.assertEqual(fill_username_keys(self.db), 2)
-        self.assertEqual([item["phone"] for item in result_page(self.db, limit=10)["items"]], ["0900000023", "0900000021"])
-        self.assertEqual([item["phone"] for item in search_results(self.db, "@HAITU")], ["0900000023"])
+        self.assertEqual(
+            [item["phone"] for item in result_page(self.db, limit=10)["items"]],
+            ["0900000024", "0900000023", "0900000022", "0900000021"],
+        )
+        self.assertEqual([item["phone"] for item in search_results(self.db, "@HAITU")], ["0900000024", "0900000023"])
 
     def test_result_page_lists_every_row_newest_first(self) -> None:
         first = self._add("a.mp4", "a")
@@ -361,32 +365,32 @@ class VideoStoreTests(unittest.TestCase):
         self.assertEqual((stats(self.db)["saved"], stats(self.db)["unopened"]), (4, 1))
         page = result_page(self.db, limit=2)
         self.assertEqual([item["phone"] for item in page["items"]], ["0900000005", "0900000004"])
-        self.assertEqual(page["total"], 4)
+        self.assertEqual(page["total"], 5)
         older = result_page(self.db, limit=2, before=int(page["before"]))
-        self.assertEqual([item["phone"] for item in older["items"]], ["0900000002", "0900000001"])
-        self.assertEqual(older["total"], 4)
+        self.assertEqual([item["phone"] for item in older["items"]], ["0900000003", "0900000002"])
+        self.assertEqual(older["total"], 5)
         tail = result_page(self.db, limit=2, before=int(older["before"]))
-        self.assertEqual(tail["items"], [])
-        self.assertEqual(tail["before"], 0)
+        self.assertEqual([item["phone"] for item in tail["items"]], ["0900000001"])
         newest = int(page["items"][0]["id"])
         self.assertEqual(result_page(self.db, limit=10, after=newest)["items"], [])
-        self.assertEqual([item["phone"] for item in search_results(self.db, "@mot")], ["0900000001"])
-        self.assertEqual(search_results(self.db, "0900000003"), [])
+        self.assertEqual([item["phone"] for item in search_results(self.db, "@mot")], ["0900000003", "0900000001"])
+        self.assertTrue(all(item["shared"] for item in search_results(self.db, "@mot")))
+        self.assertEqual([item["phone"] for item in search_results(self.db, "0900000003")], ["0900000003"])
         today = result_page(
             self.db,
             limit=10,
             filters=ResultFilter(day_from="2026-10-19", day_to="2026-10-19"),
         )
-        self.assertEqual([item["phone"] for item in today["items"]], ["0900000005", "0900000004"])
-        self.assertEqual(today["total"], 2)
+        self.assertEqual([item["phone"] for item in today["items"]], ["0900000005", "0900000004", "0900000003"])
+        self.assertEqual(today["total"], 3)
         self.assertEqual(
             [item["phone"] for item in iter_results(self.db, ResultFilter())],
-            ["0900000001", "0900000002", "0900000004", "0900000005"],
+            ["0900000001", "0900000002", "0900000003", "0900000004", "0900000005"],
         )
-        self.assertEqual(result_summary(self.db, ResultFilter())["total"], 4)
+        self.assertEqual(result_summary(self.db, ResultFilter())["total"], 5)
         self.assertEqual(
             [item["phone"] for item in saved_rows_after(self.db, 0, 10)],
-            ["0900000001", "0900000002", "0900000004"],
+            ["0900000001", "0900000002", "0900000003", "0900000004"],
         )
 
     def test_rewriting_a_username_updates_the_visible_total_immediately(self) -> None:
@@ -401,15 +405,16 @@ class VideoStoreTests(unittest.TestCase):
             conn.execute(
                 """
                 UPDATE results
-                SET username = '@mot', updated_at = '2026-10-19T08:00:00+00:00'
+                SET username = '@mot', username_key = '@mot', updated_at = '2026-10-19T08:00:00+00:00'
                 WHERE phone = '0900000012'
                 """
             )
         page = result_page(self.db, limit=10)
-        self.assertEqual([item["phone"] for item in page["items"]], ["0900000011"])
-        self.assertEqual(page["total"], 1)
-        self.assertTrue(str(page["revision"]).startswith("1|"))
-        self.assertEqual(result_page(self.db, limit=10)["total"], 1)
+        self.assertEqual([item["phone"] for item in page["items"]], ["0900000012", "0900000011"])
+        self.assertEqual(page["total"], 2)
+        self.assertTrue(all(item["shared"] for item in page["items"]))
+        self.assertTrue(str(page["revision"]).startswith("2|"))
+        self.assertEqual(result_page(self.db, limit=10)["total"], 2)
 
     def test_finished_video_counts_phones_and_complete_rows(self) -> None:
         video_id = self._add("a.mp4", "a")
@@ -555,6 +560,9 @@ class VideoStoreTests(unittest.TestCase):
         self.assertEqual(employee_name("An"), "An")
         self.assertEqual(employee_name("2"), "2")
         self.assertEqual(employee_name(""), "")
+        self.assertEqual(employee_name("iPhone 15"), "iPhone 15")
+        self.assertEqual(employee_name("iPhone 14"), "iPhone 14")
+        self.assertIsNone(employee_machine("iPhone 15"))
         self.assertEqual(employee_machine("Ly14"), 14)
         self.assertIsNone(employee_machine("An"))
         rows = employee_rows(
@@ -571,6 +579,7 @@ class VideoStoreTests(unittest.TestCase):
             [
                 ("Ly", 4, 23, ["ly2", "Ly14"]),
                 ("nghĩa", 4, 9, ["nghĩa 1"]),
+                ("An", 0, 0, ["An"]),
             ],
         )
         now = datetime(2026, 10, 19, 8, 0, tzinfo=timezone.utc)
@@ -653,14 +662,14 @@ class VideoStoreTests(unittest.TestCase):
         self.assertEqual(day["span"], "today")
         self.assertEqual(day["day_from"], "2026-10-19")
         self.assertEqual(people["Ly"]["uploaded"], 2)
-        self.assertEqual(people["Ly"]["results"], 2)
+        self.assertEqual(people["Ly"]["results"], 4)
         self.assertEqual(people["nghĩa"]["uploaded"], 1)
         self.assertEqual(people["nghĩa"]["results"], 0)
         whole = employee_report(self.db, now=now, span="all")
         everyone = {row["name"]: row for row in whole["employees"]}
         self.assertEqual(whole["span"], "all")
         self.assertEqual(everyone["Ly"]["uploaded"], 3)
-        self.assertEqual(everyone["Ly"]["results"], 3)
+        self.assertEqual(everyone["Ly"]["results"], 5)
         self.assertEqual(everyone["nghĩa"]["uploaded"], 1)
         earlier = employee_report(self.db, day_from="2026-10-18", day_to="2026-10-18")
         before = {row["name"]: row for row in earlier["employees"]}

@@ -286,7 +286,7 @@ class ActionApiTests(unittest.TestCase):
         self.assertEqual(body["sure"] + body["weak"] + body["thin"], body["sample"])
         self.assertIn('data-span="all"', response.text)
         self.assertIn('data-span="today"', response.text)
-        self.assertIn("Mỗi @id chỉ hiện một lần, là lần quét đầu trong toàn bộ thời gian.", response.text)
+        self.assertIn("Cùng @id và cùng số chỉ hiện lần quét đầu.", response.text)
         self.assertIn("Không giới hạn số video", response.text)
         self.assertIn('id="ket-qua-da-luu"', response.text)
         self.assertIn("data-results", response.text)
@@ -1368,6 +1368,44 @@ class PcReaderApiTests(unittest.TestCase):
         self.assertEqual([(item["phone"], item["name"]) for item in narrowed.json()["items"]], [("0913333444", "Trần Bình")])
         self.client.post("/v1/bang/logout")
         self.assertEqual(self.client.get("/v1/bang/rows").status_code, 401)
+
+    def test_a_shared_id_stays_visible_and_can_be_chosen(self) -> None:
+        init_db(settings.video_db_path)
+        with connect(settings.video_db_path) as conn:
+            conn.execute(
+                """
+                INSERT INTO results (phone, name, username, username_key, bucket, reason, video_id, created_at, updated_at)
+                VALUES
+                  ('0901111001', 'Một', '@trung', '@trung', 2, 'nhiều số cùng tên', 0, '2026-12-01T00:00:00+00:00', '2026-12-01T00:00:00+00:00'),
+                  ('0901111002', 'Hai', '@trung', '@trung', 2, 'nhiều số cùng tên', 0, '2026-12-01T00:00:01+00:00', '2026-12-01T00:00:01+00:00')
+                """
+            )
+            chosen = int(conn.execute("SELECT id FROM results WHERE phone = '0901111002'").fetchone()["id"])
+        os.environ["BOARD_PASSWORD"] = "123456"
+        self.addCleanup(os.environ.pop, "BOARD_PASSWORD", None)
+        self.assertEqual(self.client.post("/v1/bang/login", json={"password": "123456"}).status_code, 200)
+        rows = self.client.get("/v1/bang/rows", params={"q": "@trung"}).json()
+        self.assertEqual(sorted(item["phone"] for item in rows["items"]), ["0901111001", "0901111002"])
+        self.assertTrue(all(item.get("note") == "@id này gắn với nhiều số" for item in rows["items"]))
+        saved = self.client.post(f"/v1/results/{chosen}/choose", headers=self.headers)
+        self.assertEqual(saved.status_code, 200, saved.text)
+        with connect(settings.video_db_path) as conn:
+            row = conn.execute("SELECT bucket, reason FROM results WHERE id = ?", (chosen,)).fetchone()
+        self.assertEqual((int(row["bucket"]), str(row["reason"])), (1, ""))
+        with connect(settings.video_db_path) as conn:
+            conn.execute("DELETE FROM results WHERE phone IN ('0901111001', '0901111002')")
+        self.client.post("/v1/bang/logout")
+
+    def test_wrong_tokens_stay_locked_after_a_new_client(self) -> None:
+        forwarded = {"X-Forwarded-For": "203.0.113.44"}
+        for _ in range(8):
+            denied = self.client.post("/v1/phien", json={"token": "sai"}, headers=forwarded)
+            self.assertEqual(denied.status_code, 401)
+        locked = self.client.post("/v1/phien", json={"token": "test-token"}, headers=forwarded)
+        self.assertEqual(locked.status_code, 429)
+        other = TestClient(app)
+        again = other.post("/v1/phien", json={"token": "test-token"}, headers=forwarded)
+        self.assertEqual(again.status_code, 429)
 
     def test_result_board_filters_downloads_and_import(self) -> None:
         self._enter()

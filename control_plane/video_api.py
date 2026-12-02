@@ -23,14 +23,11 @@ from starlette.concurrency import run_in_threadpool
 from control_plane.board_link import (
     apply_cookie,
     clear_cookie,
-    clear_tries,
     client_key,
     customer_page,
-    note_failure,
     password_ok,
     reject_password,
     require_board,
-    too_many_tries,
 )
 from control_plane.settings import derive_secret, settings
 from control_plane.upload_parts import (
@@ -90,7 +87,10 @@ from control_plane.video_store import (
     BUCKET_UNOPENED,
     ResultFilter,
     abort_upload,
+    auth_is_limited,
     begin_upload,
+    choose_review_pair,
+    clear_auth_failures,
     claim_pc,
     clean_device,
     commit_upload,
@@ -107,6 +107,7 @@ from control_plane.video_store import (
     iter_backup,
     list_videos,
     missing_text,
+    note_auth_failure,
     missing_videos,
     pc_holding,
     pc_queue_ready,
@@ -161,8 +162,8 @@ def _auth(authorization: str | None) -> None:
 
 
 PAGE_COOKIE = "ghiam_phien"
-PAGE_SECONDS = 7 * 24 * 3600
-_PAGE_TRIES: dict[str, list[float]] = {}
+# Phiên trang hết trong một ngày. Đổi mã máy chủ thì cookie cũ hết hiệu lực ngay.
+PAGE_SECONDS = 24 * 3600
 
 
 def _page_secret() -> bytes:
@@ -805,6 +806,16 @@ def video_reads(video_id: int, authorization: str | None = Header(default=None))
     return video_pass_reads(settings.video_db_path, video_id)
 
 
+@router.post("/v1/results/{result_id}/choose")
+def choose_result(result_id: int, authorization: str | None = Header(default=None)) -> dict[str, bool]:
+    """Chọn một cặp số và @id đang cần xem vì nhiều số cùng tên."""
+    _auth(authorization)
+    init_db(settings.video_db_path)
+    if not choose_review_pair(settings.video_db_path, result_id):
+        raise HTTPException(status_code=404, detail="Không chọn được cặp này.")
+    return {"ok": True}
+
+
 @router.post("/v1/videos/{video_id}/retry")
 def retry_video(video_id: int, authorization: str | None = Header(default=None)) -> dict[str, bool]:
     _auth(authorization)
@@ -1011,30 +1022,16 @@ class SessionBody(BaseModel):
     token: str = Field(min_length=1, max_length=200)
 
 
-def _page_locked(key: str) -> bool:
-    moment = time.time()
-    recent = [item for item in _PAGE_TRIES.get(key, []) if moment - item < 600]
-    _PAGE_TRIES[key] = recent[-8:]
-    return len(recent) >= 8
-
-
-def _page_failed(key: str) -> None:
-    moment = time.time()
-    recent = [item for item in _PAGE_TRIES.get(key, []) if moment - item < 600]
-    recent.append(moment)
-    _PAGE_TRIES[key] = recent[-8:]
-
-
 @router.post("/v1/phien")
 def open_session(body: SessionBody, response: Response, request: Request) -> dict[str, bool]:
     """Vào trang điều khiển. Cookie không đưa mã trang cho trang web khác."""
     key = client_key(request)
-    if _page_locked(key):
+    if auth_is_limited(settings.video_db_path, "page", key):
         raise HTTPException(status_code=429, detail="Thử lại sau vài phút.")
     if not _bearer_matches(f"Bearer {body.token}"):
-        _page_failed(key)
+        note_auth_failure(settings.video_db_path, "page", key)
         raise HTTPException(status_code=401, detail="Mã trang không đúng.")
-    _PAGE_TRIES.pop(key, None)
+    clear_auth_failures(settings.video_db_path, "page", key)
     apply_page_cookie(response, request)
     return {"ok": True}
 
@@ -1049,12 +1046,12 @@ def close_session(response: Response) -> dict[str, bool]:
 def board_login(body: BoardLogin, response: Response, request: Request) -> dict[str, bool]:
     """Đăng nhập link bảng khách. Cookie chỉ mở ba cột, không mở trang điều khiển."""
     key = client_key(request)
-    if too_many_tries(key):
+    if auth_is_limited(settings.video_db_path, "board", key):
         raise HTTPException(status_code=429, detail="Thử lại sau vài phút.")
     if not password_ok(body.password):
-        note_failure(key)
+        note_auth_failure(settings.video_db_path, "board", key)
         reject_password()
-    clear_tries(key)
+    clear_auth_failures(settings.video_db_path, "board", key)
     apply_cookie(response, request)
     return {"ok": True}
 
