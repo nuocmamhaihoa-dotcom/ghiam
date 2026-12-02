@@ -78,6 +78,12 @@
     #employeeSpan input { padding: 0.4rem 0.5rem; font: inherit; font-size: 0.9rem; border: 1px solid #cfd5dc; border-radius: 8px; }
     /* iPhone hủy sự kiện change nếu input bị display:none và khung chọn ảnh mở lâu (vài chục video). */
     #file { position: fixed; top: -9999px; left: -9999px; width: 48px; height: 48px; }
+    .frames { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 0.6rem; }
+    .frame { border: 1px solid var(--line); border-radius: 12px; padding: 0.7rem 0.75rem; background: #f7f9fb; }
+    .frame b { display: block; margin-bottom: 0.25rem; }
+    .frame a { display: block; padding: 0.28rem 0; color: var(--blue); font-weight: 650; text-decoration: none; }
+    tr.grade { cursor: pointer; }
+    tr.grade:hover td { background: #f3f7fb; }
   </style>
 </head>
 <body>
@@ -85,7 +91,41 @@
   <h1>Đọc video danh bạ</h1>
   <p class="lead">Nhiều điện thoại mở trang này cùng lúc. Mỗi máy chọn một tên, rồi chọn bao nhiêu video cũng được. Nhiều danh sách trên một máy cũng tải lên cùng lúc. Video đã vào hàng chờ thì máy chủ đọc từng video một, kể cả khi tắt trang.</p>
 
-  <section>
+  <section id="khung-tinh-nang">
+    <h2>Các tính năng</h2>
+    <div class="frames">
+      <div class="frame">
+        <b>Đọc video</b>
+        <a href="#them-video">Thêm video</a>
+        <a href="#hang-doi">Hàng đợi</a>
+      </div>
+      <div class="frame">
+        <b>Kết quả</b>
+        <a href="#do-chac">Độ chắc dòng mới</a>
+        <a href="#ket-qua-da-luu">Kết quả đã lưu</a>
+        <a href="/bang">Bảng khách</a>
+        <a href="/ket-qua">Bảng thống kê</a>
+        <a href="#kiem-ba-o">Kiểm dòng đủ 3 ô</a>
+        <a href="#chua-mo">Số chưa mở hồ sơ</a>
+      </div>
+      <div class="frame">
+        <b>Nhân viên</b>
+        <a href="#nhan-vien">Thống kê nhân viên</a>
+        <a href="#bao-cao">Báo cáo nhanh</a>
+        <a href="#dien-thoai">Chi tiết theo điện thoại</a>
+        <a href="#may-nay">Điện thoại này</a>
+      </div>
+      <div class="frame">
+        <b>Máy và gửi đi</b>
+        <a href="#pc-cung-doc">PC cùng đọc</a>
+        <a href="#sao-luu">Sao lưu về PC</a>
+        <a href="#gui-di">Gửi dòng mới</a>
+        <a href="#khoa-doc">Khoá đọc kết quả</a>
+      </div>
+    </div>
+  </section>
+
+  <section id="nhan-vien">
     <h2>Nhân viên</h2>
     <div class="row" id="employeeSpan" style="margin-bottom:0.7rem">
       <button type="button" class="primary" data-employee-span="today" id="employeeToday">Hôm nay</button>
@@ -97,7 +137,7 @@
     <div id="employees"></div>
   </section>
 
-  <section>
+  <section id="bao-cao">
     <h2>Báo cáo nhanh</h2>
     <a class="report" href="/ket-qua?span=today">Thống kê hôm nay</a>
     <div class="stats" id="statsToday"></div>
@@ -109,7 +149,19 @@
     <p id="reader" class="note"></p>
   </section>
 
-  <section>
+  <section id="do-chac">
+    <h2>Độ chắc dòng mới</h2>
+    <p class="note">Nhìn 200 dòng đọc gần nhất. Dòng chắc có đủ số 10 số, @id đúng dạng và tên có chữ. Dòng lệch là ô có nhưng đọc sai. Bấm một dòng lệch để tìm trong bảng kết quả. Việc này không đổi cách đọc video.</p>
+    <div class="stats">
+      <div class="stat"><b id="gradeSure">…</b><span>Dòng chắc</span></div>
+      <div class="stat"><b id="gradeWeak">…</b><span>Dòng lệch</span></div>
+      <div class="stat"><b id="gradeThin">…</b><span>Dòng thiếu ô</span></div>
+    </div>
+    <p id="gradeAdvice" class="note">Đang soát các dòng mới.</p>
+    <div id="gradeRows"></div>
+  </section>
+
+  <section id="dien-thoai">
     <h2 id="phoneHeading">Chi tiết theo điện thoại</h2>
     <div class="row spanpick" id="statSpan" style="margin-bottom:0.7rem">
       <button type="button" class="ghost" data-span="today" id="spanToday">Hôm nay</button>
@@ -119,13 +171,13 @@
     <div id="phoneBoard"></div>
   </section>
 
-  <section>
+  <section id="may-nay">
     <h2>Điện thoại này</h2>
     <p class="note">Chọn tên một lần. Mọi video tải từ máy này mang tên đó. Xóa dữ liệu trình duyệt thì chọn lại đúng tên cũ để số liệu vẫn vào máy đó. Đặt chữ đầu là tên nhân viên và số cuối là số máy, ví dụ Ly14.</p>
     <div id="thisPhone"></div>
   </section>
 
-  <section>
+  <section id="them-video">
     <h2>Thêm video</h2>
     <div class="drop" id="drop">
       <p>Kéo nhiều video vào đây</p>
@@ -153,7 +205,7 @@
     <div id="queue"></div>
   </section>
 
-  <section>
+  <section id="kiem-ba-o">
     <h2>Kiểm lại dòng đủ 3 ô</h2>
     <p>Bấm <b>Bắt đầu</b> để đọc lại mọi video còn file, chỉ để đối chiếu các dòng đã đủ số điện thoại, tên và id. Hai lần đọc ra cùng một bộ ba ô thì ghi <b>Khớp</b>. Lệch thì giữ nguyên bộ ba đã lưu và hiện lần đọc sau. Không xóa dòng chỉ vì lần đọc sau không thấy lại.</p>
     <p class="note">Bấm <b>Kết thúc</b> để dừng các video chưa bắt đầu kiểm. Video đang đọc vẫn kiểm nốt. Video mới tải lên được đọc trước hàng kiểm.</p>
@@ -164,7 +216,7 @@
     <p id="checkNote" class="note"></p>
   </section>
 
-  <section>
+  <section id="chua-mo">
     <h2>Số chưa mở hồ sơ</h2>
     <p class="note">Số đã thấy trong video nhưng chưa có @id. Bấm đưa sang Danh bạ để trang Danh bạ nhận đúng các số đó, mỗi dòng một tên và một số. Trang này chỉ hiện số đếm, không hiện từng số.</p>
     <p id="coverage" class="note"></p>
@@ -219,7 +271,7 @@
     <div id="results"></div>
   </section>
 
-  <section>
+  <section id="pc-cung-doc">
     <h2>PC cùng đọc</h2>
     <p>Nhiều PC có thể mở cùng lúc. Mỗi PC lấy một video đang chờ khác nhau, đọc bằng đúng bộ đọc trên máy chủ, rồi gửi kết quả lên. VPS vẫn đọc một video. Đường truyền không bị giới hạn tốc độ.</p>
     <p class="note">Máy chủ đổi cách đọc hoặc cách tải thì PC đang mở tự lấy bản mới. Không cần tải lại, không cần cài lại kết nối.</p>
@@ -240,7 +292,7 @@
     <div id="inviteList"></div>
   </section>
 
-  <section>
+  <section id="sao-luu">
     <h2>Sao lưu về PC</h2>
     <p>File nén này là bản sao các kết quả đã lưu. Tải về và giữ trên máy tính. Đó là bản dự phòng ngoài VPS.</p>
     <p class="note">Bấm một lần. Trình duyệt sẽ tải file .csv.gz.</p>
@@ -248,7 +300,7 @@
     <p id="backupNote" class="note"></p>
   </section>
 
-  <section>
+  <section id="gui-di">
     <h2>Gửi dòng mới đi</h2>
     <p class="note">Mỗi dòng đã lưu đủ số, tên và @id được gửi một lần tới địa chỉ bạn nhập, dạng JSON. Dùng được cho Google Apps Script hoặc một bảng tính. Để trống địa chỉ rồi bấm Lưu để ngừng gửi. Mặc định chỉ gửi dòng mới kể từ lúc lưu. Bật «Gửi cả dòng đã có» khi muốn gửi lại từ đầu.</p>
     <input id="webhookUrl" type="url" placeholder="https://script.google.com/..." style="margin-top:0.55rem" />
@@ -260,7 +312,7 @@
     <p id="webhookNote" class="note"></p>
   </section>
 
-  <section>
+  <section id="khoa-doc">
     <h2>Khoá đọc kết quả</h2>
     <p class="note">Khoá này chỉ đọc dòng đã lưu đủ 3 ô và số liệu tổng, qua <b>/v1/api/results</b> và <b>/v1/api/stats</b>. Không mở trang, không tải video, không sửa gì. Khoá đầy đủ chỉ hiện một lần lúc tạo. Thu hồi thì khoá ngừng dùng ngay.</p>
     <div class="row" style="margin-top:0.55rem">
@@ -670,6 +722,7 @@
         : "Đang hiện video của hôm nay, cùng video máy chủ hoặc PC đang đọc.";
     }
     applySpanDates(phones.day || "");
+    queuedNow = body.queued || 0;
     var reader = document.getElementById("reader");
     if (!body.reader_alive) {
       reader.textContent = body.queued > 0
@@ -803,6 +856,63 @@
     if (queueResponse.ok) renderQueue((await queueResponse.json()).items || []);
     loadPcs();
     if (!sendingNow()) loadResults();
+    await loadGrade();
+  }
+
+  var queuedNow = 0;
+
+  async function loadGrade() {
+    var response = await api("/v1/results/grade");
+    if (!response.ok) return;
+    paintGrade(await response.json());
+  }
+
+  function paintGrade(body) {
+    document.getElementById("gradeSure").textContent = String(body.sure || 0);
+    document.getElementById("gradeWeak").textContent = String(body.weak || 0);
+    document.getElementById("gradeThin").textContent = String(body.thin || 0);
+    var advice = body.advice || "";
+    if (queuedNow > 0) advice = "Còn " + queuedNow + " video trong hàng chờ. " + advice;
+    var note = document.getElementById("gradeAdvice");
+    note.textContent = advice;
+    note.className = (body.weak || 0) > 0 ? "note warn" : "note";
+    var box = document.getElementById("gradeRows");
+    var rows = body.weak_rows || [];
+    var clashes = body.clashes || [];
+    if (!rows.length && !clashes.length) {
+      box.innerHTML = "";
+      return;
+    }
+    var html = "";
+    if (rows.length) {
+      html += "<table><tr><th>Số</th><th>@id</th><th>Tên</th><th>Lệch</th></tr>";
+      rows.forEach(function (row) {
+        var find = String(row.username || "").charAt(0) === "@" ? row.username : row.phone;
+        html += "<tr class=\"grade\" data-q=\"" + escapeHtml(find) + "\"><td>" +
+          escapeHtml(row.phone) + "</td><td>" + escapeHtml(row.username) + "</td><td>" +
+          escapeHtml(row.name) + "</td><td>" + escapeHtml(row.reason) + "</td></tr>";
+      });
+      html += "</table>";
+    }
+    if (clashes.length) {
+      html += "<p class=\"note warn\">Số gắn hai @id: " + clashes.map(function (item) {
+        return escapeHtml(item.phone) + " (" + (item.usernames || []).map(escapeHtml).join(", ") + ")";
+      }).join("; ") + "</p>";
+    }
+    box.innerHTML = html;
+    box.querySelectorAll("tr.grade").forEach(function (row) {
+      row.addEventListener("click", function () {
+        followSpanDates = false;
+        document.getElementById("dayFrom").value = "";
+        document.getElementById("dayTo").value = "";
+        document.getElementById("resultVideo").value = "";
+        resultVideoFocus = 0;
+        var query = document.getElementById("query");
+        query.value = row.getAttribute("data-q") || "";
+        query.dispatchEvent(new Event("input"));
+        document.getElementById("ket-qua-da-luu").scrollIntoView();
+      });
+    });
   }
 
   var missingSig = "";

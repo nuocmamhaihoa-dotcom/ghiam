@@ -66,6 +66,7 @@ from control_plane.pc_reader import (
     weights_file,
     weights_info,
 )
+from control_plane.row_grade import recent_grades
 from control_plane.results_out import (
     api_key_ok,
     create_api_key,
@@ -838,6 +839,17 @@ def results(
     items = page["items"]
     page["count"] = len(items) if isinstance(items, list) else 0
     return page
+
+
+@router.get("/v1/results/grade")
+def results_grade(
+    authorization: str | None = Header(default=None),
+    limit: int = Query(default=200, ge=1, le=500),
+) -> dict[str, object]:
+    """Độ chắc của các dòng mới nhất. Không quét cả bảng."""
+    _auth(authorization)
+    init_db(settings.video_db_path)
+    return recent_grades(settings.video_db_path, limit)
 
 
 @router.get("/v1/results/summary")
