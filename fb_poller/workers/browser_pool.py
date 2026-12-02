@@ -78,6 +78,23 @@ class BrowserPool:
                 await self._open_worker(worker)
             return worker.page is not None
 
+    async def retarget(self, worker: WorkerBrowser, proxy) -> None:
+        async with self._lock:
+            if worker.slot in self._busy:
+                return
+            current = worker.proxy
+            if current is proxy:
+                return
+            if (
+                current is not None
+                and proxy is not None
+                and current.server == proxy.server
+                and current.username == proxy.username
+            ):
+                return
+            worker.proxy = proxy
+            await self._replace_context(worker)
+
     async def drop_page(self, worker: WorkerBrowser) -> None:
         async with self._lock:
             await self._close_page(worker)

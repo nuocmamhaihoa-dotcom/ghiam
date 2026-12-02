@@ -72,6 +72,18 @@ def parse_proxy_line(line: str) -> ProxyConfig | None:
     return None
 
 
+def _mobile_proxies(settings: Settings) -> list[ProxyConfig]:
+    path = getattr(settings, "proxies_4g_file", None)
+    if not isinstance(path, Path):
+        return []
+    found: list[ProxyConfig] = []
+    for line in load_proxy_file(path):
+        parsed = parse_proxy_line(line)
+        if parsed is not None:
+            found.append(parsed)
+    return found
+
+
 def load_proxy_file(path: Path) -> list[str]:
     if not path.exists():
         return []
@@ -107,6 +119,7 @@ class ProxyManager:
         self.fail_limit = max(1, fail_limit)
         self._fails: dict[int, int] = {}
         self._rest_until: dict[int, float] = {}
+        self._mobile: list[ProxyConfig] = []
 
     async def load_for_worker(self, count: int) -> int:
         async with session_scope() as session:
@@ -120,6 +133,7 @@ class ProxyManager:
                 parsed.id = p.id
                 configs.append(parsed)
             self._configs = configs
+        self._mobile = _mobile_proxies(self.settings)
         return len(self._configs)
 
     def next(self) -> ProxyConfig | None:
@@ -133,6 +147,15 @@ class ProxyManager:
         if not self._configs:
             return None
         return self._configs[slot % len(self._configs)]
+
+    def proxy_for_slot(self, slot: int) -> ProxyConfig | None:
+        """Proxy đang dùng. Static nghỉ thì chuyển sang proxy 4G nếu có."""
+        static = self.for_slot(slot)
+        if static is not None and static.id is not None and self.resting(static.id):
+            if self._mobile:
+                return self._mobile[slot % len(self._mobile)]
+            return None
+        return static
 
     def note_failure(self, proxy_id: int | None) -> bool:
         """Đếm lỗi. Đủ ngưỡng thì nghỉ, không mở trang mới cho proxy đó."""

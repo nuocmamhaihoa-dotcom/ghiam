@@ -71,7 +71,12 @@ class CleanUITests(unittest.TestCase):
         self.assertFalse(off["on"])
         self.assertTrue(self.old.exists())
 
-        status, on, _header = self._call("POST", "/api/state", {"on": True})
+        status, denied, _header = self._call("POST", "/api/state", {"on": True})
+        self.assertEqual(status, 400)
+        self.assertIn("xác nhận", denied["error"].casefold())
+        self.assertTrue(self.old.exists())
+
+        status, on, _header = self._call("POST", "/api/state", {"on": True, "confirm": True})
         self.assertEqual(status, 200)
         self.assertTrue(on["on"])
         self.assertFalse(self.old.exists())
@@ -89,6 +94,27 @@ class CleanUITests(unittest.TestCase):
         self.assertIn("Bật để dọn và giữ máy chạy đều", html)
         self.assertNotIn("Mã vào cửa", html)
         self.assertNotIn("Chọn nhóm", html)
+
+    def test_posts_and_outside_network(self) -> None:
+        status, added, _header = self._call(
+            "POST",
+            "/api/posts",
+            {"url": "https://www.facebook.com/groups/1/posts/2"},
+        )
+        self.assertEqual(status, 200)
+        self.assertEqual(added["inserted"], 1)
+        status, paused, _header = self._call("POST", "/api/posts/pause", {"id": 1, "paused": True})
+        self.assertEqual(status, 200)
+        self.assertTrue(paused["ok"])
+        status, listed, _header = self._call("GET", "/api/posts")
+        self.assertEqual(listed["posts"][0]["status"], "paused")
+        status, exported, _header = self._call("GET", "/api/comments?post=1")
+        self.assertEqual(exported["comments"], [])
+
+        request = urllib.request.Request(self.base + "/api/state", headers={"X-Forwarded-For": "8.8.8.8"})
+        with self.assertRaises(urllib.error.HTTPError) as raised:
+            urllib.request.urlopen(request, timeout=10)
+        self.assertEqual(raised.exception.code, 403)
 
 
 if __name__ == "__main__":

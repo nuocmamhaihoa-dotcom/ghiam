@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import os
 from dataclasses import dataclass
 from datetime import datetime
 
@@ -9,6 +10,7 @@ from fb_poller.config import Settings
 from fb_poller.storage.db import session_scope
 from fb_poller.storage.models import PollRun, Post
 from fb_poller.storage.repo import CommentRepo, PollRunRepo, PostRepo, ensure_utc, utcnow
+from fb_poller.desk import deliver_comments, save_shot
 from fb_poller.stability import browser_closed
 from fb_poller.workers.browser_pool import BrowserPool, WorkerBrowser
 from fb_poller.workers.extractor import ExtractResult, NetworkCommentSniffer, extract_comments
@@ -27,6 +29,24 @@ class JobOutcome:
     retries: int = 0
     blocked: bool = False
     browser_dead: bool = False
+
+
+def _worth_shot(result: ExtractResult) -> bool:
+    detail = (result.error_detail or "").casefold()
+    code = (result.error_code or "").casefold()
+    return "login" in detail or code in {"empty", "nav"} or result.error_detail == "login_wall_or_empty"
+
+
+async def _capture(worker: WorkerBrowser, data_dir, post_id: int) -> None:
+    page = worker.page
+    if page is None:
+        return
+    try:
+        blob = await page.screenshot(type="png", timeout=2000)
+    except Exception:
+        return
+    if isinstance(blob, bytes):
+        save_shot(data_dir, post_id, blob)
 
 
 async def _fetch_once(
@@ -112,6 +132,8 @@ async def poll_post(
         retries = 1
         await asyncio.sleep(0.4)
         result = await _fetch_once(settings=settings, pool=pool, worker=worker, url=job.url)
+    if not result.ok and _worth_shot(result):
+        await _capture(worker, settings.data_dir, job.id)
 
     comments = [c.as_dict() for c in result.comments]
     inserted = 0
@@ -136,6 +158,10 @@ async def poll_post(
         new_ids: list[str] = []
         if result.ok:
             inserted, new_ids = await CommentRepo(session).insert_new(job.id, filtered)
+            fresh = [item for item in filtered if item.get("comment_id") in new_ids]
+            hook = os.environ.get("WEBHOOK_URL", "").strip()
+            if fresh and hook:
+                deliver_comments(hook, fresh)
 
         newest_time: datetime | None = None
         for c in filtered:

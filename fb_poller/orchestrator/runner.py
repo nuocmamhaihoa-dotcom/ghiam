@@ -1,14 +1,18 @@
 from __future__ import annotations
 
 import asyncio
+import json
+import os
 import signal
 
+import httpx
 from rich.console import Console
 from rich.table import Table
 
 from fb_poller.config import Settings
 from fb_poller.speed import read_worker_cap
-from fb_poller.stability import ram_bytes, record_browser_sample, workers_for_memory
+from fb_poller.desk import kpi_interval, layout_warning, read_tail_json, saved_interval
+from fb_poller.stability import poller_chrome_stats, ram_bytes, record_browser_sample, workers_for_memory
 from fb_poller.obs.metrics import Metrics
 from fb_poller.orchestrator.scheduler import LocalJobQueue, scheduler_loop
 from fb_poller.storage.db import init_db, session_scope
@@ -19,6 +23,65 @@ from fb_poller.workers.job_hot import poll_post
 from fb_poller.workers.proxy_manager import ProxyManager
 
 console = Console()
+
+
+def _apply_interval(settings: Settings) -> None:
+    path = settings.data_dir / "metrics" / f"{settings.worker_id}.jsonl"
+    rows = read_tail_json(path, limit=200)
+    nxt = kpi_interval(rows, current=settings.hot_interval_sec)
+    if nxt != settings.hot_interval_sec:
+        console.log(f"[runner] chu kỳ Hot {settings.hot_interval_sec}s → {nxt}s")
+        settings.hot_interval_sec = nxt
+    target = settings.data_dir / "hot-interval.json"
+    if target.is_symlink():
+        return
+    target.parent.mkdir(parents=True, exist_ok=True)
+    target.write_text(json.dumps({"seconds": settings.hot_interval_sec}), encoding="utf-8")
+
+
+def _write_layout_alert(settings: Settings) -> None:
+    path = settings.data_dir / "metrics" / f"{settings.worker_id}.jsonl"
+    warning = layout_warning(read_tail_json(path, limit=40))
+    target = settings.data_dir / "layout-alert.json"
+    if target.is_symlink():
+        return
+    target.write_text(json.dumps({"message": warning}), encoding="utf-8")
+
+
+def _write_machine(settings: Settings, pool: BrowserPool, proxy_manager: ProxyManager) -> None:
+    chrome_bytes, chrome_processes = poller_chrome_stats()
+    resting = 0
+    for slot in range(pool.ceiling):
+        static = proxy_manager.for_slot(slot)
+        if static is not None and static.id is not None and proxy_manager.resting(static.id):
+            resting += 1
+    payload = {
+        "machine_id": settings.worker_id,
+        "poller_running": True,
+        "workers": pool.active_limit,
+        "ceiling": pool.ceiling,
+        "hot_interval_sec": settings.hot_interval_sec,
+        "chrome_processes": chrome_processes,
+        "chrome_bytes": chrome_bytes,
+        "proxies_resting": resting,
+    }
+    target = settings.data_dir / "machine-status.json"
+    if target.is_symlink():
+        return
+    target.write_text(json.dumps(payload, ensure_ascii=False), encoding="utf-8")
+    url = os.environ.get("CONTROL_URL", "").strip()
+    token = os.environ.get("CONTROL_TOKEN", "").strip()
+    if not url or not token:
+        return
+    try:
+        httpx.post(
+            url.rstrip("/") + "/v1/agents/heartbeat",
+            json=payload,
+            headers={"Authorization": f"Bearer {token}"},
+            timeout=3.0,
+        )
+    except Exception:
+        return
 
 
 async def _worker_loop(
@@ -45,10 +108,13 @@ async def _worker_loop(
             await queue.put(job)
             await asyncio.sleep(1)
             continue
-        if worker.proxy is not None and proxy_manager.resting(worker.proxy.id):
+        chosen = proxy_manager.proxy_for_slot(slot)
+        if chosen is None and worker.proxy is not None and proxy_manager.resting(worker.proxy.id):
             await queue.put(job)
             await asyncio.sleep(2)
             continue
+        if chosen is not None:
+            await pool.retarget(worker, chosen)
 
         need_sem = job.tier != Tier.hot.value
         if need_sem:
@@ -116,6 +182,7 @@ async def _pace(stop: asyncio.Event, seconds: float) -> bool:
 
 
 async def run_poller(settings: Settings) -> None:
+    settings.hot_interval_sec = saved_interval(settings.data_dir, settings.hot_interval_sec)
     requested = max(1, settings.workers)
     total, available = ram_bytes()
     ceiling = workers_for_memory(requested=requested, total_bytes=total, available_bytes=available)
@@ -180,11 +247,17 @@ async def run_poller(settings: Settings) -> None:
             if desired != pool.active_limit:
                 console.log(f"[runner] trần worker {pool.active_limit} → {desired}")
                 await pool.set_active(desired)
+            _apply_interval(settings)
+            _write_layout_alert(settings)
+            _write_machine(settings, pool, proxy_manager)
 
     async def _browser_log() -> None:
         while not stop.is_set():
             try:
                 record_browser_sample(settings.data_dir)
+                _apply_interval(settings)
+                _write_layout_alert(settings)
+                _write_machine(settings, pool, proxy_manager)
             except OSError:
                 pass
             if await _pace(stop, 3600):

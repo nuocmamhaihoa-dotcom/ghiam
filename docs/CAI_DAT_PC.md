@@ -139,7 +139,9 @@ Chạy bằng root thì không dọn `/tmp` và `/var/tmp`. `TEMP`/`TMP`/`TMPDIR
 
 `fb-poller.out` (và log agent/service) không bị xoá vì poller đang ghi; nếu file lớn hơn 128 MB thì chỉ cắt, giữ 8 MB cuối, cùng inode, sau khi đã fsync bản đuôi. File đang bị khoá được bỏ qua và không tính là đã giải phóng. Bảng file lớn nhất in trước khi xoá và không liệt kê file của user khác trong thư mục tạm dùng chung. `--startup` mới đọc crontab, và giá trị token trong lệnh được che. Cookie, mật khẩu, database, `.env`, URL, proxy, mã nguồn và bộ cài Playwright được giữ.
 
-Giao diện web nằm ở `/clean/` trên máy đã cài `fb-poller-clean-ui`. Trang mở thẳng công tắc, không có mã vào cửa. Bật là dọn mọi nhóm an toàn, thu database, dọn cache gói và journal, rồi giữ tốc độ PC: poller nhường CPU khi máy nặng và lần chạy sau dùng ít worker hơn. Máy rảnh thì poller chạy đủ tốc độ. Tắt thì dừng và trả ưu tiên cũ. Không xả RAM, không dọn registry. Không gõ đường dẫn để xoá.
+Giao diện web nằm ở `/clean/` trên máy đã cài `fb-poller-clean-ui`. Trang mở thẳng công tắc, không có mã vào cửa. Bật công tắc phải xác nhận. Chỉ máy nội bộ và địa chỉ trong `data/clean-allow.txt` vào được. Trang cũng thêm bài, tạm dừng, xem comment, trả file trong kho, và bật tắt poller.
+
+`fb-poller pause ID` và `fb-poller resume ID` ngừng hoặc cho quét lại một bài. `fb-poller export ID --format csv` in comment. `fb-poller self-update --apply` tải mã mới khi có `UPDATE_MANIFEST_URL`, không đụng data hay `.env`. Timer `fb-poller-update.timer` làm việc đó mỗi ngày sau khi được bật. Bật là dọn mọi nhóm an toàn, thu database, dọn cache gói và journal, rồi giữ tốc độ PC: poller nhường CPU khi máy nặng và lần chạy sau dùng ít worker hơn. Máy rảnh thì poller chạy đủ tốc độ. Tắt thì dừng và trả ưu tiên cũ. Không xả RAM, không dọn registry. Không gõ đường dẫn để xoá.
 
 ## Luồng sử dụng hàng ngày
 

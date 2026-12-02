@@ -4,7 +4,7 @@ import json
 from datetime import datetime, timedelta, timezone
 from typing import Any
 
-from sqlalchemy import func, select, update
+from sqlalchemy import delete, func, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from fb_poller.config import Settings
@@ -91,6 +91,13 @@ class PostRepo:
             )
             .limit(limit)
         )
+        bind = None
+        try:
+            bind = self.session.get_bind()
+        except Exception:
+            bind = None
+        if bind is not None and bind.dialect.name == "postgresql":
+            stmt = stmt.with_for_update(skip_locked=True)
         result = await self.session.scalars(stmt)
         return list(result.all())
 
@@ -219,6 +226,15 @@ class PostRepo:
 
     async def set_tier(self, post_id: int, tier: str) -> None:
         await self.session.execute(update(Post).where(Post.id == post_id).values(tier=tier))
+
+    async def set_running(self, post_id: int, paused: bool) -> bool:
+        status = PostStatus.paused.value if paused else PostStatus.active.value
+        result = await self.session.execute(update(Post).where(Post.id == post_id).values(status=status))
+        return bool(result.rowcount)
+
+    async def remove_post(self, post_id: int) -> bool:
+        result = await self.session.execute(delete(Post).where(Post.id == post_id))
+        return bool(result.rowcount)
 
     async def mark_guest_hidden(self, post_id: int) -> None:
         await self.session.execute(

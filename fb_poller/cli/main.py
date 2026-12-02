@@ -8,6 +8,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Optional
 
+import httpx
 import typer
 from rich.console import Console
 from rich.table import Table
@@ -47,6 +48,7 @@ from fb_poller.pc_maintenance import (
     vacuum_payload,
 )
 from fb_poller.config import ROOT, get_settings
+from fb_poller.desk import apply_update_zip, comments_csv, list_comments_sync, newer_version, set_paused_sync
 from fb_poller.journal import list_local, remember, remember_quietly
 from fb_poller.orchestrator.runner import run_poller
 from fb_poller.storage.db import init_db, session_scope
@@ -144,6 +146,69 @@ def set_tier(
         console.print(f"post {post_id} -> {tier}")
 
     asyncio.run(_run())
+
+
+@app.command("pause")
+def pause_cmd(post_id: int) -> None:
+    """Ngừng quét một bài. Comment đã lưu vẫn còn."""
+    if not set_paused_sync(ROOT, post_id, True):
+        raise typer.Exit(code=1)
+    console.print(f"post {post_id} đã tạm dừng")
+
+
+@app.command("resume")
+def resume_cmd(post_id: int) -> None:
+    """Cho một bài đã tạm dừng vào lại vòng quét."""
+    if not set_paused_sync(ROOT, post_id, False):
+        raise typer.Exit(code=1)
+    console.print(f"post {post_id} quét lại")
+
+
+@app.command("export")
+def export_cmd(
+    post_id: int,
+    kind: str = typer.Option("json", "--format", help="json hoặc csv"),
+) -> None:
+    """In comment của một bài ra JSON hoặc CSV."""
+    rows = list_comments_sync(ROOT, post_id)
+    if kind == "csv":
+        console.print(comments_csv(rows))
+        return
+    if kind != "json":
+        raise typer.BadParameter("format là json hoặc csv")
+    console.print(json.dumps(rows, ensure_ascii=False, indent=2))
+
+
+@app.command("self-update")
+def self_update_cmd(
+    manifest_url: str = typer.Option("", "--manifest", envvar="UPDATE_MANIFEST_URL"),
+    apply: bool = typer.Option(False, "--apply", help="Tải và giải nén mã mới"),
+) -> None:
+    """So phiên bản với manifest. --apply mới ghi đè mã, không đụng data hay .env."""
+    current = (ROOT / "VERSION").read_text(encoding="utf-8").strip() if (ROOT / "VERSION").is_file() else "0"
+    if not manifest_url:
+        console.print(f"Phiên bản hiện tại {current}. Chưa có UPDATE_MANIFEST_URL.")
+        return
+    response = httpx.get(manifest_url, timeout=10.0)
+    response.raise_for_status()
+    payload = response.json()
+    remote = str((payload.get("poller") or {}).get("version") or "")
+    if not newer_version(remote, current):
+        console.print(f"Đang ở {current}, manifest là {remote or 'trống'}. Không cập nhật.")
+        return
+    console.print(f"Có bản {remote}, máy đang {current}.")
+    if not apply:
+        return
+    package = str((payload.get("agent") or {}).get("package_url") or "")
+    if not package.startswith(("https://", "http://")):
+        raise typer.BadParameter("manifest không có địa chỉ gói")
+    blob = httpx.get(package, timeout=60.0)
+    blob.raise_for_status()
+    archive = ROOT / "data" / "update.zip"
+    archive.write_bytes(blob.content)
+    copied = apply_update_zip(archive, ROOT)
+    archive.unlink(missing_ok=True)
+    console.print(f"Đã giải nén {copied} file. Khởi động lại poller để dùng bản mới.")
 
 
 @app.command("status")
