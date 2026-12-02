@@ -53,7 +53,7 @@ def _with_usage(actor: Actor) -> dict[str, Any]:
     return accounts.public_account(actor, used)
 
 
-def _session_response(actor: Actor, token: str) -> JSONResponse:
+def _session_response(request: Request, actor: Actor, token: str) -> JSONResponse:
     response = JSONResponse({"account": _with_usage(actor)})
     response.set_cookie(
         accounts.SESSION_COOKIE,
@@ -62,6 +62,7 @@ def _session_response(actor: Actor, token: str) -> JSONResponse:
         httponly=True,
         samesite="lax",
         path="/",
+        secure=request.url.scheme == "https",
     )
     return response
 
@@ -93,7 +94,7 @@ async def account_setup(request: Request) -> JSONResponse:
         _actor_row, token = accounts.login(settings.db_path, actor.username, str(payload.get("password") or ""))
     except accounts.AccountError as exc:
         _raise_account(exc)
-    return _session_response(_actor_row, token)
+    return _session_response(request, _actor_row, token)
 
 
 @router.post("/v1/accounts/login")
@@ -104,7 +105,7 @@ async def account_login(request: Request) -> JSONResponse:
         actor, token = accounts.login(settings.db_path, payload.get("username"), str(payload.get("password") or ""))
     except accounts.AccountError as exc:
         _raise_account(exc)
-    return _session_response(actor, token)
+    return _session_response(request, actor, token)
 
 
 @router.post("/v1/accounts/logout")

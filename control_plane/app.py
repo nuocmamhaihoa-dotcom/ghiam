@@ -199,6 +199,10 @@ async def _startup() -> None:
         threading.Thread(target=_clean_phones_matching_uids, name="khach-phone-uid", daemon=True).start()
     if os.environ.get("KHACH_CLEAN_SHORT_ADDRESSES", "1") != "0":
         threading.Thread(target=_clean_short_addresses, name="khach-short-addr", daemon=True).start()
+    if os.environ.get("KHACH_REFRESH_PHONE_FILES", "1") != "0":
+        from control_plane.phone_list import phone_file_state
+
+        phone_file_state(settings.db_path, settings.data_dir, "txt")
 
 
 def _auth(authorization: str | None) -> None:
@@ -277,7 +281,7 @@ def _html(name: str) -> HTMLResponse:
     text = text.replace("__CONTROL_TOKEN__", baked)
     headers = {"Cache-Control": "no-cache"}
     if name == "khach.html":
-        text = text.replace("__KHACH_BUILD__", "20261201a")
+        text = text.replace("__KHACH_BUILD__", "20261202a")
         headers = {
             "Cache-Control": "no-cache, no-store, must-revalidate, max-age=0",
             "Pragma": "no-cache",

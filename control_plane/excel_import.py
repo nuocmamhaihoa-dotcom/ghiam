@@ -38,6 +38,7 @@ from control_plane.customers import (
     expand_scientific,
     extract_facebook_uid,
     extract_phone,
+    LOOKUP_LINE_MARK,
     extract_tiktok_id,
     facebook_uids_in_text,
     has_data,
@@ -1991,13 +1992,15 @@ def uid_groups_from_files(
             try:
                 sample = _head_rows(stream, DETECT_ROWS)
                 columns = _uid_columns(sample)
+                header = bool(sample) and looks_like_label_row(sample[0])
 
-                def take(row: list[str]) -> None:
+                def take(row: list[str], skip: bool = False) -> None:
                     nonlocal rows_seen
                     rows_seen += 1
+                    if skip:
+                        return
                     found = uids_in_row(row, columns)
-                    if found:
-                        file_groups.append(found)
+                    file_groups.append(found if found else [LOOKUP_LINE_MARK])
                     if progress is not None and rows_seen % 50000 == 0:
                         progress(
                             {
@@ -2008,8 +2011,8 @@ def uid_groups_from_files(
                             }
                         )
 
-                for row in sample:
-                    take(row)
+                for index, row in enumerate(sample):
+                    take(row, skip=index == 0 and header)
                 for row in stream:
                     take(row)
             finally:
@@ -2082,13 +2085,15 @@ def tiktok_groups_from_files(
             try:
                 sample = _head_rows(stream, DETECT_ROWS)
                 columns = _tiktok_columns(sample)
+                header = bool(sample) and looks_like_label_row(sample[0])
 
-                def take(row: list[str]) -> None:
+                def take(row: list[str], skip: bool = False) -> None:
                     nonlocal rows_seen
                     rows_seen += 1
+                    if skip:
+                        return
                     found = tiktoks_in_row(row, columns)
-                    if found:
-                        file_groups.append(found)
+                    file_groups.append(found if found else [LOOKUP_LINE_MARK])
                     if progress is not None and rows_seen % 50000 == 0:
                         progress(
                             {
@@ -2098,8 +2103,8 @@ def tiktok_groups_from_files(
                             }
                         )
 
-                for row in sample:
-                    take(row)
+                for index, row in enumerate(sample):
+                    take(row, skip=index == 0 and header)
                 for row in stream:
                     take(row)
             finally:

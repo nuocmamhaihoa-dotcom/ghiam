@@ -21,6 +21,8 @@ os.environ["CONTROL_PROXY_CHECK_SEC"] = "86400"
 os.environ["KHACH_AUTO_RESUME"] = "0"
 os.environ["KHACH_CLEAN_VN_PHONES"] = "0"
 os.environ["KHACH_CLEAN_SHORT_ADDRESSES"] = "0"
+os.environ["KHACH_REFRESH_PHONE_FILES"] = "0"
+os.environ["KHACH_TIKTOK_KEYS"] = "0"
 Path(_TMP, "proxies.txt").write_text("", encoding="utf-8")
 
 from fastapi.testclient import TestClient  # noqa: E402
@@ -873,6 +875,116 @@ class CustomerApiTests(unittest.TestCase):
         self.assertEqual(phone.status_code, 200, phone.text)
         self.assertEqual(phone.json()["stats"]["by"], "phone")
         self.assertEqual(phone.json()["items"][0]["customer"]["name"], "Hoa")
+
+    def test_tiktok_short_links_numbers_and_lines_match(self) -> None:
+        from control_plane.customers import extract_tiktok_id
+
+        self.assertEqual(extract_tiktok_id("https://www.tiktok.com/t/ZAbc12/"), "ZAbc12")
+        self.assertEqual(extract_tiktok_id("https://vm.tiktok.com/ZAbc12/"), "ZAbc12")
+        self.assertEqual(extract_tiktok_id("https://vt.tiktok.com/ZAbc12/"), "ZAbc12")
+        self.assertEqual(extract_tiktok_id("7123456789012345678"), "7123456789012345678")
+        self.assertEqual(extract_tiktok_id("0901222333"), "")
+        now = "2026-01-01T00:00:00+00:00"
+        db.replace_customers(
+            settings.db_path,
+            [
+                {
+                    "id": "gop",
+                    "name": "Gộp",
+                    "phone": "0901333444",
+                    "address": "12 Lê Lợi, phường Phú Hội, thành phố Huế",
+                    "tiktokId": "Hoa.Le\nMinh_99",
+                    "createdAt": now,
+                    "updatedAt": now,
+                }
+            ],
+            [],
+        )
+        looked = self.client.post(
+            "/v1/customers/lookup",
+            headers=self.headers,
+            json={"text": "https://www.tiktok.com/t/Minh_99/\n7123456789012345678", "by": "tiktokId"},
+        )
+        self.assertEqual(looked.status_code, 200, looked.text)
+        items = looked.json()["items"]
+        self.assertEqual(items[0]["customer"]["name"], "Gộp")
+        self.assertEqual(items[0]["customer"]["phone"], "0901333444")
+        self.assertEqual(items[1]["customer"]["phone"], ".")
+        page = self.client.get("/khach")
+        self.assertIn("Không có địa chỉ", page.text)
+        self.assertIn("Xem tiếp kết quả", page.text)
+        self.assertIn("Tên khách", page.text)
+
+    def test_lookup_items_page_does_not_charge_again(self) -> None:
+        now = "2026-01-01T00:00:00+00:00"
+        db.replace_customers(
+            settings.db_path,
+            [
+                {
+                    "id": "a",
+                    "name": "An",
+                    "phone": "0901000001",
+                    "address": "12 Lê Lợi, phường Phú Hội, thành phố Huế",
+                    "createdAt": now,
+                    "updatedAt": now,
+                },
+                {
+                    "id": "b",
+                    "name": "Bình",
+                    "phone": "0901000002",
+                    "address": "45 Trần Phú, quận Hải Châu, thành phố Đà Nẵng",
+                    "createdAt": now,
+                    "updatedAt": now,
+                },
+            ],
+            [],
+        )
+        previous = api.LOOKUP_RETURN_LIMIT
+        api.LOOKUP_RETURN_LIMIT = 1
+        try:
+            started = self.client.post(
+                "/v1/customers/lookup",
+                headers=self.headers,
+                json={"text": "0901000001\n0901000002", "requestId": "req-page-0001"},
+            )
+            self.assertEqual(started.status_code, 200, started.text)
+            job = self._wait_job(started.json()["job"])
+        finally:
+            api.LOOKUP_RETURN_LIMIT = previous
+        self.assertEqual(job["status"], "done", job)
+        self.assertEqual(len(job["result"]["items"]), 1)
+        page = self.client.get(
+            f"/v1/customers/lookup/jobs/{job['id']}/items",
+            headers=self.headers,
+            params={"offset": 1, "limit": 1},
+        )
+        self.assertEqual(page.status_code, 200, page.text)
+        self.assertEqual(page.json()["items"][0]["customer"]["name"], "Bình")
+        self.assertEqual(page.json()["rows"], 2)
+
+    def test_full_export_refuses_a_warehouse_over_the_guard(self) -> None:
+        db.replace_customers(
+            settings.db_path,
+            [
+                {
+                    "id": "c1",
+                    "name": "Hoa",
+                    "phone": "0901888777",
+                    "address": "",
+                    "createdAt": "2026-01-01T00:00:00+00:00",
+                    "updatedAt": "2026-01-01T00:00:00+00:00",
+                }
+            ],
+            [],
+        )
+        previous = api.MAX_FULL_EXPORT_ROWS
+        api.MAX_FULL_EXPORT_ROWS = 0
+        try:
+            blocked = self.client.get("/v1/customers/export", headers=self.headers)
+        finally:
+            api.MAX_FULL_EXPORT_ROWS = previous
+        self.assertEqual(blocked.status_code, 409, blocked.text)
+        self.assertIn("Tải Excel số điện thoại", blocked.text)
 
     def test_one_thousand_uid_lines_keep_a_row_and_dot_empty_cells(self) -> None:
         now = "2026-01-01T00:00:00+00:00"

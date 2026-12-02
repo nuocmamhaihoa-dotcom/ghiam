@@ -2116,14 +2116,14 @@
     var used = account.usedToday || 0;
     var limit = account.dailyLookupLimit;
     var remaining = account.remainingToday != null ? account.remainingToday : Math.max(0, limit - used);
-    return "Hạn mức hôm nay: đã dùng " + vnNum(used) + "/" + vnNum(limit) + " số, còn " + vnNum(remaining) + " số.";
+    return "Hạn mức hôm nay: đã dùng " + vnNum(used) + "/" + vnNum(limit) + " mục, còn " + vnNum(remaining) + " mục.";
   }
 
   function quotaExtra(body) {
     var quota = body && body.quota;
     if (!quota || quota.limit == null) return "";
-    if (quota.charged) return " Đã trừ " + vnNum(quota.charged) + " số mới.";
-    return " Không trừ thêm số đã tra hôm nay.";
+    if (quota.charged) return " Đã trừ " + vnNum(quota.charged) + " mục mới.";
+    return " Không trừ thêm mục đã tra hôm nay.";
   }
 
   function renderQuotaFromLookup(body) {
@@ -2136,33 +2136,36 @@
     if (note) note.textContent = quotaSentence(currentAccount);
   }
 
-  function renderLookup(body) {
-    lastLookup = body;
+  function renderLookup(body, append) {
+    if (!append || !lastLookup) {
+      lastLookup = body;
+      lastLookup.items = (body.items || []).slice();
+      lastLookup.totalRows = lastLookup.items.length + ((body.stats || {}).hidden || 0);
+    }
     renderQuotaFromLookup(body);
-    var stats = body.stats || {};
+    var stats = (lastLookup && lastLookup.stats) || body.stats || {};
     var by = lookupKind(stats.by || lookupBy);
     document.getElementById("lookupStats").innerHTML =
       stat(stats.queried || 0, by === "facebookUid" ? "UID đã tra" : (by === "tiktokId" ? "ID TikTok đã tra" : "Số đã tra")) +
       stat(stats.found || 0, "Có địa chỉ") +
-      stat(stats.missing || 0, "Không có") +
+      stat(stats.missing || 0, "Không có địa chỉ") +
       stat(stats.invalid || 0, by === "facebookUid" ? "Dòng không có UID" : (by === "tiktokId" ? "Dòng không có ID TikTok" : "Dòng không có số"));
     padSpaces(document.getElementById("lookupStats"));
-    var items = body.items || [];
-    var shown = items.slice(0, 2000);
+    var shown = (lastLookup && lastLookup.items) || [];
     if (!shown.length) {
       document.getElementById("lookupPeople").innerHTML = "";
       setNote("lookupNote", (by === "facebookUid" ? "Không có UID nào trong danh sách." : (by === "tiktokId" ? "Không có ID TikTok nào trong danh sách." : "Không có số nào trong danh sách.")) + quotaExtra(body), "warn");
       document.getElementById("lookupActions").hidden = true;
       return;
     }
-    var queried = stats.queried || items.length;
+    var queried = stats.queried || shown.length;
     var html;
     if (by === "facebookUid" || by === "tiktokId") {
       var idTitle = by === "tiktokId" ? "ID TikTok" : "UID Facebook";
-      html = "<table class='sheet'><thead><tr><th>Số điện thoại</th><th>" + idTitle + "</th><th>Địa chỉ</th></tr></thead><tbody>";
+      html = "<table class='sheet'><thead><tr><th>Số điện thoại</th><th>" + idTitle + "</th><th>Tên khách</th><th>Địa chỉ</th></tr></thead><tbody>";
       shown.forEach(function (item) {
         var customer = item.customer || {};
-        html += "<tr><td>" + escapeHtml(customer.phone || ".") + "</td><td>" + escapeHtml(item.query || ".") + "</td><td class='addr'>" + escapeHtml(item.resultAddress || ".") + "</td></tr>";
+        html += "<tr><td>" + escapeHtml(customer.phone || ".") + "</td><td>" + escapeHtml(item.query || ".") + "</td><td>" + escapeHtml(customer.name || ".") + "</td><td class='addr'>" + escapeHtml(item.resultAddress || ".") + "</td></tr>";
       });
       html += "</tbody></table>";
     } else {
@@ -2173,11 +2176,16 @@
       });
       html += "</tbody></table>";
     }
+    var totalRows = lastLookup.totalRows || shown.length;
+    if (totalRows > shown.length && lastLookup.jobId) {
+      html += "<p class='actions'><button class='ghost' type='button' id='lookupMore'>Xem tiếp kết quả</button></p>";
+    }
     document.getElementById("lookupPeople").innerHTML = html;
+    var more = document.getElementById("lookupMore");
+    if (more) more.addEventListener("click", loadMoreLookup);
     padSpaces(document.getElementById("lookupPeople"));
     document.getElementById("lookupActions").hidden = false;
     var unit = lookupUnit(by);
-    var totalRows = Math.max(items.length, shown.length + (stats.hidden || 0));
     var note;
     if (by === "facebookUid" || by === "tiktokId") {
       var idLabel = by === "tiktokId" ? "ID TikTok" : "UID Facebook";
@@ -2191,11 +2199,38 @@
         note += " Đang hiện " + vnNum(shown.length) + "/" + vnNum(totalRows) + " dòng. Tải Excel để xem hết — không phải gửi lại file.";
       }
     }
+    if (by === "tiktokId" && stats.warehouseEmpty) {
+      note = "Kho chưa có ID TikTok. Hãy nạp file Excel có cột ID TikTok. " + note;
+    }
     note += quotaExtra(body);
     if (stats.truncated) note += " Danh sách quá dài, chỉ lấy phần đầu.";
     if (body.fileErrors && body.fileErrors.length) note += " File lỗi: " + body.fileErrors.join(" ");
     var problem = (body.fileErrors && body.fileErrors.length) || stats.truncated;
     setNote("lookupNote", note, problem ? "warn" : "ok");
+  }
+
+  async function loadMoreLookup() {
+    if (!lastLookup || !lastLookup.jobId) return;
+    var button = document.getElementById("lookupMore");
+    if (button) button.disabled = true;
+    var offset = (lastLookup.items || []).length;
+    try {
+      var response = await api(
+        "/v1/customers/lookup/jobs/" + lastLookup.jobId + "/items?offset=" + offset + "&limit=2000",
+        { tries: 2, waitMs: 120000 }
+      );
+      var body = await response.json().catch(function () { return {}; });
+      if (!response.ok || !body.items) {
+        setNote("lookupNote", body.detail || "Chưa tải thêm được kết quả.", "warn");
+        if (button) button.disabled = false;
+        return;
+      }
+      body.items.forEach(function (item) { lastLookup.items.push(item); });
+      renderLookup(lastLookup, true);
+    } catch (error) {
+      setNote("lookupNote", "Chưa tải thêm được kết quả.", "warn");
+      if (button) button.disabled = false;
+    }
   }
 
   function addLookupFiles(fileList) {
@@ -2611,32 +2646,29 @@
   }
 
   async function downloadPhoneFile(noteId, path, filename, waiting, done) {
-    setNote(noteId, waiting);
+    setNote(noteId, "Đang kiểm tra danh sách số…");
     try {
-      var response = await api(path, { waitMs: 3 * 60 * 60 * 1000, tries: 1 });
-      if (response.status === 401) {
+      var probe = await api(path + "?probe=1", { waitMs: 60000, tries: 1 });
+      if (probe.status === 401) {
         showGate(false);
         setNote("gateNote", "Hãy đăng nhập lại.", "warn");
         return;
       }
-      if (response.status === 404) {
-        var missing = await response.json().catch(function () { return {}; });
-        setNote(noteId, missing.detail || "File số điện thoại đang được tạo. Hãy tải lại sau ít phút.", "warn");
+      if (probe.status === 404 || probe.status === 409) {
+        var pending = await probe.json().catch(function () { return {}; });
+        setNote(noteId, pending.detail || "Danh sách số đang được tạo lại. Hãy bấm lại sau vài phút.", "warn");
         return;
       }
-      if (!response.ok) {
+      if (!probe.ok) {
         setNote(noteId, "Không tải được file số điện thoại.", "warn");
         return;
       }
-      var blob = await response.blob();
-      var url = URL.createObjectURL(blob);
       var link = document.createElement("a");
-      link.href = url;
+      link.href = path;
       link.download = filename;
       document.body.appendChild(link);
       link.click();
       link.remove();
-      URL.revokeObjectURL(url);
       setNote(noteId, done, "ok");
     } catch (error) {
       setNote(noteId, "Không tải được file số điện thoại.", "warn");
@@ -2667,6 +2699,11 @@
     setNote("listNote", "Đang tạo file Excel kho khách… kho lớn có thể mất vài phút.");
     try {
       var response = await api("/v1/customers/export", { waitMs: 3 * 60 * 60 * 1000, tries: 1 });
+      if (response.status === 409) {
+        var blocked = await response.json().catch(function () { return {}; });
+        setNote("listNote", blocked.detail || "Kho quá lớn để tải một file mọi cột.", "warn");
+        return;
+      }
       if (!response.ok) {
         setNote("listNote", "Không tải được file Excel.", "warn");
         return;

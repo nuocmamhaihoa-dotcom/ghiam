@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import fcntl
 import json
+import os
 import sqlite3
 import threading
 import time
@@ -15,6 +16,7 @@ PHONE_TEMP_KEYS = 1600
 PHONE_KEY_SYNC_ROWS = 200_000
 PHONE_KEY_BATCH = 50_000
 _PHONE_KEY_STARTED: set[str] = set()
+_TIKTOK_KEY_STARTED: set[str] = set()
 _PHONE_KEY_LOCK = threading.Lock()
 
 
@@ -206,14 +208,25 @@ def init_db(db_path: Path) -> None:
         _ensure_customer_columns(conn)
         conn.execute("CREATE INDEX IF NOT EXISTS idx_customers_created ON customers(created_at)")
         conn.execute(
-            "CREATE INDEX IF NOT EXISTS idx_customers_tiktok_fold "
-            "ON customers(lower(tiktok_id)) WHERE tiktok_id != ''"
+            """
+            CREATE TABLE IF NOT EXISTS customer_tiktok_keys (
+              tiktok_key TEXT NOT NULL,
+              customer_id TEXT NOT NULL,
+              PRIMARY KEY (tiktok_key, customer_id)
+            )
+            """
+        )
+        conn.execute(
+            "CREATE INDEX IF NOT EXISTS idx_customer_tiktok_keys_customer "
+            "ON customer_tiktok_keys(customer_id)"
         )
         conn.commit()
         ready = _phone_key_flag(conn)
     if not ready:
         ensure_phone_keys(db_path)
     ensure_warehouse_stats(db_path)
+    if os.environ.get("KHACH_TIKTOK_KEYS", "1") != "0":
+        schedule_tiktok_key_backfill(db_path)
 
 
 def _ensure_customer_columns(conn: sqlite3.Connection) -> None:
@@ -1366,39 +1379,83 @@ def customers_matching_uids(
     return {uid: list(by_key.get(_facebook_key(uid)) or []) for uid in wanted}
 
 
-def _tiktok_lookup_key(value: str) -> str:
-    return str(value or "").strip().lstrip("@").casefold()
+def schedule_tiktok_key_backfill(db_path: Path) -> None:
+    """Lập chỉ mục ID TikTok ở nền. Không giữ cổng 8088 trong lúc đọc kho lớn."""
+    key = str(db_path)
+    with _PHONE_KEY_LOCK:
+        if key in _TIKTOK_KEY_STARTED:
+            return
+        _TIKTOK_KEY_STARTED.add(key)
+
+    def run() -> None:
+        try:
+            with session(db_path) as conn:
+                _ensure_tiktok_keys(conn)
+        except Exception:
+            with _PHONE_KEY_LOCK:
+                _TIKTOK_KEY_STARTED.discard(key)
+
+    threading.Thread(target=run, name="khach-tiktok-keys", daemon=True).start()
 
 
-def _fetch_by_tiktok(conn: sqlite3.Connection, keys: list[str]) -> list[sqlite3.Row]:
-    if not keys:
-        return []
-    folded = "lower(tiktok_id)"
-    if len(keys) >= PHONE_TEMP_KEYS:
-        conn.execute("CREATE TEMP TABLE IF NOT EXISTS _khach_tt_q (k TEXT NOT NULL PRIMARY KEY)")
-        conn.execute("DELETE FROM _khach_tt_q")
-        conn.executemany("INSERT OR IGNORE INTO _khach_tt_q(k) VALUES (?)", ((key,) for key in keys))
-        return conn.execute(
-            _CUSTOMER_SELECT + f" WHERE {folded} IN (SELECT k FROM _khach_tt_q) AND tiktok_id != ''"
-        ).fetchall()
-    rows: list[sqlite3.Row] = []
-    for start in range(0, len(keys), PHONE_IN_CHUNK):
-        chunk = keys[start : start + PHONE_IN_CHUNK]
-        marks = ",".join("?" * len(chunk))
-        rows.extend(
-            conn.execute(
-                _CUSTOMER_SELECT + f" WHERE {folded} IN ({marks}) AND tiktok_id != ''",
-                chunk,
-            ).fetchall()
+def _ensure_tiktok_keys(conn: sqlite3.Connection) -> None:
+    """Lập chỉ mục ID TikTok theo từng dòng trong ô. Không quét cả kho khi cột này đang trống."""
+    flag = conn.execute("SELECT value FROM kv_meta WHERE key='tiktok_keys_ready'").fetchone()
+    if flag is not None and str(flag[0]) == "1":
+        return
+    from control_plane.customers import tiktok_storage_keys
+
+    rows = conn.execute(
+        "SELECT id, tiktok_id FROM customers WHERE tiktok_id != ''"
+    ).fetchall()
+    payload: list[tuple[str, str]] = []
+    for row in rows:
+        customer_id = str(row["id"])
+        for key in tiktok_storage_keys(row["tiktok_id"]):
+            payload.append((key, customer_id))
+    if payload:
+        conn.executemany(
+            "INSERT OR IGNORE INTO customer_tiktok_keys(tiktok_key, customer_id) VALUES(?,?)",
+            payload,
         )
-    return rows
+    conn.execute(
+        "INSERT INTO kv_meta(key, value) VALUES('tiktok_keys_ready', '1') "
+        "ON CONFLICT(key) DO UPDATE SET value='1'"
+    )
+
+
+def sync_tiktok_keys(
+    conn: sqlite3.Connection,
+    rows: list[dict[str, Any]],
+    removed_ids: list[str],
+) -> None:
+    from control_plane.customers import tiktok_storage_keys
+
+    ids = [str(row.get("id") or "") for row in rows if str(row.get("id") or "")]
+    ids.extend(str(item) for item in removed_ids if str(item or ""))
+    if ids:
+        conn.executemany("DELETE FROM customer_tiktok_keys WHERE customer_id=?", [(item,) for item in ids])
+    payload: list[tuple[str, str]] = []
+    for row in rows:
+        customer_id = str(row.get("id") or "")
+        if not customer_id:
+            continue
+        for key in tiktok_storage_keys(row.get("tiktokId") or ""):
+            payload.append((key, customer_id))
+    if payload:
+        conn.executemany(
+            "INSERT OR IGNORE INTO customer_tiktok_keys(tiktok_key, customer_id) VALUES(?,?)",
+            payload,
+        )
 
 
 def customers_matching_tiktoks(
     conn: sqlite3.Connection,
     tiktok_ids: list[str],
 ) -> dict[str, list[dict[str, str]]]:
-    """Một lần đọc SQLite cho cả lô ID TikTok. Khớp không phân biệt hoa thường và dấu @."""
+    """Một lần đọc SQLite cho cả lô ID TikTok. Khớp từng dòng trong ô, không phân biệt hoa thường."""
+    from control_plane.customers import tiktok_storage_keys
+
     wanted: list[str] = []
     seen: set[str] = set()
     for tiktok_id in tiktok_ids:
@@ -1408,36 +1465,62 @@ def customers_matching_tiktoks(
         wanted.append(tiktok_id)
     if not wanted:
         return {}
+    query_key: dict[str, str] = {}
     keys: list[str] = []
     key_seen: set[str] = set()
     for tiktok_id in wanted:
-        key = _tiktok_lookup_key(tiktok_id)
-        if not key or key in key_seen:
-            continue
-        key_seen.add(key)
-        keys.append(key)
-    by_key: dict[str, list[dict[str, str]]] = {}
-    seen_ids: dict[str, set[str]] = {}
-    for row in _fetch_by_tiktok(conn, keys):
-        item = customer_from_sql_row(row)
-        customer_id = str(item.get("id") or "")
-        raw_id = str(item.get("tiktokId") or "").replace("\r\n", "\n").replace("\r", "\n")
-        labels = [raw_id] + raw_id.split("\n")
-        for label in labels:
-            key = _tiktok_lookup_key(label)
-            if not key:
+        stored = tiktok_storage_keys(tiktok_id)
+        key = stored[0] if stored else ""
+        query_key[tiktok_id] = key
+        if key and key not in key_seen:
+            key_seen.add(key)
+            keys.append(key)
+    by_key: dict[str, list[str]] = {}
+    if keys:
+        if len(keys) >= PHONE_TEMP_KEYS:
+            conn.execute("CREATE TEMP TABLE IF NOT EXISTS _khach_tt_q (k TEXT NOT NULL PRIMARY KEY)")
+            conn.execute("DELETE FROM _khach_tt_q")
+            conn.executemany("INSERT OR IGNORE INTO _khach_tt_q(k) VALUES (?)", ((key,) for key in keys))
+            found_rows = conn.execute(
+                "SELECT tiktok_key, customer_id FROM customer_tiktok_keys "
+                "WHERE tiktok_key IN (SELECT k FROM _khach_tt_q)"
+            ).fetchall()
+        else:
+            found_rows = []
+            for start in range(0, len(keys), PHONE_IN_CHUNK):
+                chunk = keys[start : start + PHONE_IN_CHUNK]
+                marks = ",".join("?" * len(chunk))
+                found_rows.extend(
+                    conn.execute(
+                        f"SELECT tiktok_key, customer_id FROM customer_tiktok_keys WHERE tiktok_key IN ({marks})",
+                        chunk,
+                    ).fetchall()
+                )
+        for row in found_rows:
+            by_key.setdefault(str(row["tiktok_key"]), []).append(str(row["customer_id"]))
+    customer_ids = [customer_id for bucket in by_key.values() for customer_id in bucket]
+    customers: dict[str, dict[str, str]] = {}
+    if customer_ids:
+        unique_ids = list(dict.fromkeys(customer_ids))
+        for start in range(0, len(unique_ids), PHONE_IN_CHUNK):
+            chunk = unique_ids[start : start + PHONE_IN_CHUNK]
+            marks = ",".join("?" * len(chunk))
+            for row in conn.execute(_CUSTOMER_SELECT + f" WHERE id IN ({marks})", chunk).fetchall():
+                item = customer_from_sql_row(row)
+                customers[str(item.get("id") or "")] = item
+    result: dict[str, list[dict[str, str]]] = {}
+    for tiktok_id in wanted:
+        bucket = []
+        used: set[str] = set()
+        for customer_id in by_key.get(query_key.get(tiktok_id) or "", []):
+            item = customers.get(customer_id)
+            if item is None or customer_id in used:
                 continue
-            bucket = by_key.setdefault(key, [])
-            used = seen_ids.setdefault(key, set())
-            if customer_id and customer_id in used:
-                continue
-            if customer_id:
-                used.add(customer_id)
+            used.add(customer_id)
             bucket.append(item)
-    for bucket in by_key.values():
-        if len(bucket) > 1:
-            bucket.sort(key=lambda item: (item.get("createdAt") or "", item.get("id") or ""))
-    return {tiktok_id: list(by_key.get(_tiktok_lookup_key(tiktok_id)) or []) for tiktok_id in wanted}
+        bucket.sort(key=lambda item: (item.get("createdAt") or "", item.get("id") or ""))
+        result[tiktok_id] = bucket
+    return result
 
 
 @contextmanager
@@ -2141,6 +2224,7 @@ def write_customers(conn: sqlite3.Connection, rows: list[dict[str, Any]], remove
     if removed:
         conn.executemany("DELETE FROM customers WHERE id=?", [(customer_id,) for customer_id in removed])
     if not dirty:
+        sync_tiktok_keys(conn, [], removed)
         _bump_customer_total(conn, delta)
         _sync_warehouse_stats_after_write(conn, old_rows, {}, delta)
         return
@@ -2182,6 +2266,7 @@ def write_customers(conn: sqlite3.Connection, rows: list[dict[str, Any]], remove
             for row in dirty
         ],
     )
+    sync_tiktok_keys(conn, dirty, removed)
     _bump_customer_total(conn, delta)
     new_rows = {
         str(row["id"]): {
@@ -2207,6 +2292,10 @@ def delete_customers_without_phone(db_path: Path) -> int:
         row = conn.execute("SELECT COUNT(*) AS n FROM customers WHERE phone = ''").fetchone()
         count = int(row["n"] or 0)
         if count:
+            conn.execute(
+                "DELETE FROM customer_tiktok_keys WHERE customer_id IN "
+                "(SELECT id FROM customers WHERE phone = '')"
+            )
             conn.execute("DELETE FROM customers WHERE phone = ''")
             _bump_customer_total(conn, -count)
             stats = _read_warehouse_stats(conn)
