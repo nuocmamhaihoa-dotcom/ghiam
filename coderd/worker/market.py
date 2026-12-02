@@ -135,7 +135,8 @@ def search_commands(root: Path, query: str, limit: int = 8) -> list[tuple[int, s
     if len(needle) < 2:
         return []
     _ensure_store(root)
-    words = [word for word in re.findall(r"[a-z0-9à-ỹ]{3,}", needle) if word not in {"làm", "sao", "để", "lệnh", "tim"}]
+    stop = {"làm", "sao", "để", "lệnh", "tim", "cho", "tôi", "bạn", "một", "các", "này", "phần", "mềm", "phần mềm"}
+    words = [word for word in re.findall(r"[a-z0-9à-ỹ]{3,}", needle) if word not in stop]
     scored: list[tuple[int, str, str, str]] = []
     for name, command, meaning in _command_rows(root):
         blob = f"{command} {meaning}".lower()

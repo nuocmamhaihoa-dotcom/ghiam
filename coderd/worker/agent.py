@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import threading
 import urllib.error
 import urllib.request
@@ -16,7 +17,7 @@ from worker.adopt import (
     task_question,
     undo_last,
 )
-from worker.scene import needs_model_tools, plan_scene, render_scene
+from worker.scene import is_safe, needs_model_tools, plan_scene, render_scene
 from worker.extras import active_model
 from worker.page import edit_last_page, make_demo, wants_demo, wants_edit
 from worker.picture import dodges_picture, list_pictures, make_picture, wants_gallery, wants_picture
@@ -187,6 +188,41 @@ STANDALONE_REPLY = (
     "không cần PC hay API thuê. Nói việc lập trình bằng tiếng Việt."
 )
 
+_ATTACK = re.compile(
+    r"(dò|do)\s+(mật\s*khẩu|mat\s*khau|pass)|"
+    r"mật\s*khẩu\s*wifi|mat\s*khau\s*wifi|"
+    r"(bẻ|be)\s*(khóa|khoa)\s*wifi|"
+    r"crack\s*wifi|aircrack|hashcat|handshake",
+    re.I,
+)
+
+
+def refuses_attack(text: str) -> bool:
+    return bool(_ATTACK.search(text or ""))
+
+
+def answer_from_store(root: Path, text: str) -> tuple[str, list[str]]:
+    from worker.market import search_commands
+    from worker.scene import command_counts
+
+    rows = [row for row in search_commands(root, text, limit=6) if row[0] >= 6]
+    total = sum(count for _name, _title, count in command_counts(root))
+    if not rows:
+        return (
+            f"Tôi chạy độc lập, kho đang có {total} lệnh, chưa có câu khớp «{text.strip()[:80]}». "
+            "Nói tên lệnh, ví dụ «git status» hoặc «phiên bản python».",
+            [],
+        )
+    lines = [f"Kho lệnh ({total}), chạy ngay câu khớp:"]
+    runnable: list[str] = []
+    for _score, command, meaning, group in rows:
+        lines.append(f"- `{command}` — {meaning} — learn/lenh/{group}.md")
+        if len(runnable) < 2 and is_safe(command, root):
+            runnable.append(command)
+    if not runnable:
+        lines.append("Các lệnh này không nằm trong nhóm tự chạy. Gõ đúng một lệnh đọc như «git status».")
+    return "\n".join(lines), runnable
+
 
 def standalone_complete(_messages: list[dict], _tools: list[dict]) -> dict:
     return {"content": STANDALONE_REPLY, "tool_calls": []}
@@ -262,6 +298,15 @@ def run_turn(
         if before_terminal is not None:
             before_terminal()
         emit(kind, payload)
+
+    if refuses_attack(text):
+        emit(
+            "text",
+            "Mình không làm phần mềm dò mật khẩu hay phá Wi-Fi. "
+            "Kho lệnh vẫn chạy ngay việc lập trình: git, Python, vẽ, trang demo.",
+        )
+        finish("done", "")
+        return
 
     scene = plan_scene(workspace.root, text)
     if wants_gallery(text) and (scene is None or scene.kind != "plan"):
@@ -353,6 +398,24 @@ def run_turn(
             if result.get("cancelled"):
                 finish("cancelled", "")
                 return
+        finish("done", "")
+        return
+
+    if complete is standalone_complete:
+        body, commands = answer_from_store(workspace.root, text)
+        emit("text", body)
+        for command in commands:
+            if cancel.is_set():
+                finish("cancelled", "")
+                return
+            result = run_cmd(command, workspace.root, cancel, procs, timeout=8)
+            emit("tool", json.dumps({"name": "run_cmd", "result": result}, ensure_ascii=False))
+            stdout = str(result.get("stdout") or "").strip()
+            if stdout:
+                shown = stdout[:400]
+                if len(stdout) > 400:
+                    shown += "\n…"
+                emit("text", shown)
         finish("done", "")
         return
 
