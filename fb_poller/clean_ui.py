@@ -134,7 +134,7 @@ class CleanUI:
     def set_on(self, on: bool) -> dict[str, Any]:
         if not on:
             current = self._read_state()
-            speed = apply_speed(self.project, release=True)
+            speed = apply_speed(self.project, release=True, home=self.home)
             last = current.get("last") if isinstance(current.get("last"), dict) else {}
             merged = dict(last)
             merged.update(_speed_dict(speed))
@@ -156,7 +156,7 @@ class CleanUI:
             vacuumed = sum(1 for row in rows if row.status == "vacuumed")
             system = apply_system(inspect_system(), apt_archives=Path("/var/cache/apt/archives"))
             system_freed = system.bytes_freed
-        speed = apply_speed(self.project)
+        speed = apply_speed(self.project, home=self.home)
         summary = {
             "deleted_files": 0 if applied is None else applied.deleted_files,
             "quarantined_files": 0 if applied is None else applied.quarantined_files,
@@ -378,7 +378,7 @@ def main() -> None:
     args = parser.parse_args()
     if args.host not in {"127.0.0.1", "::1"}:
         raise SystemExit("Chỉ nghe 127.0.0.1. Hãy đưa nginx vào cổng này.")
-    ui = CleanUI(args.project, _read_token(args.token_file))
+    ui = CleanUI(args.project, _read_token(args.token_file), home=Path.home())
     ui.start_repeat()
     server = build_server(ui, args.host, args.port)
     server.serve_forever()

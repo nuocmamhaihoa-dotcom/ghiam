@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import signal
 import tempfile
 import unittest
 from pathlib import Path
@@ -80,6 +81,103 @@ class SpeedTests(unittest.TestCase):
             self.assertIsNone(released.worker_cap)
             self.assertIsNone(read_worker_cap(project / "data"))
             self.assertTrue(all(nice == 0 for _pid, nice in calls))
+            self.assertIsNone(result.claim_percent)
+            self.assertFalse(result.governor_changed)
+            self.assertFalse(result.efficiency)
+
+    def test_hot_cpu_is_strained_and_extra_browser_is_paused(self) -> None:
+        self.assertEqual(pressure_of(cores=4, load_1=0.1, ram_ratio=0.9, disk_level="ok", temp_c=90), "strained")
+        with tempfile.TemporaryDirectory() as raw:
+            project = Path(raw)
+            signals: list[tuple[int, int]] = []
+
+            def mark(pid: int, sig: int) -> bool:
+                signals.append((pid, sig))
+                return True
+
+            processes = [
+                (10, 1, "/opt/fb-poller/.venv/bin/fb-poller run"),
+                (11, 10, "/usr/lib/chromium/chrome --type=gpu"),
+                (15, 10, "/usr/lib/chromium/chrome --type=renderer"),
+                (16, 10, "/usr/sbin/nginx"),
+            ]
+            result = apply_speed(
+                project,
+                cores=4,
+                load_1=0.1,
+                ram_ratio=0.1,
+                disk_level="ok",
+                temp_c=90,
+                processes=processes,
+                set_priority=lambda _pid, _nice: True,
+                signal_process=mark,
+                other_power_tool="tlp",
+                efficiency=True,
+            )
+            self.assertEqual(result.pressure, "strained")
+            self.assertEqual(result.paused, 1)
+            self.assertEqual(signals, [(15, signal.SIGSTOP)])
+            self.assertEqual(result.other_power_tool, "tlp")
+            self.assertFalse(result.governor_changed)
+            self.assertFalse(result.efficiency)
+            self.assertIsNone(result.claim_percent)
+            log = (project / "data" / "speed-log.jsonl").read_text(encoding="utf-8")
+            self.assertIn("strained", log)
+
+            apply_speed(
+                project,
+                release=True,
+                cores=4,
+                load_1=0.1,
+                ram_ratio=0.9,
+                disk_level="ok",
+                processes=processes,
+                set_priority=lambda _pid, _nice: True,
+                signal_process=mark,
+            )
+            self.assertIn((15, signal.SIGCONT), signals)
+
+    def test_exclude_file_and_our_autostart_only(self) -> None:
+        with tempfile.TemporaryDirectory() as raw:
+            project = Path(raw)
+            data = project / "data"
+            data.mkdir()
+            (data / "speed-exclude.txt").write_text("chrome\n/etc/passwd\n", encoding="utf-8")
+            home = project / "home"
+            autostart = home / ".config" / "autostart"
+            autostart.mkdir(parents=True)
+            (autostart / "poller.desktop").write_text("[Desktop Entry]\nExec=fb-poller run\n", encoding="utf-8")
+            (autostart / "editor.desktop").write_text("[Desktop Entry]\nExec=gedit\n", encoding="utf-8")
+            calls: list[int] = []
+            apply_speed(
+                project,
+                cores=2,
+                load_1=0.1,
+                ram_ratio=0.05,
+                disk_level="ok",
+                processes=[
+                    (10, 1, "/opt/fb-poller/.venv/bin/fb-poller run"),
+                    (11, 10, "/usr/lib/chromium/chrome"),
+                ],
+                set_priority=lambda pid, _nice: calls.append(pid) or True,
+                home=home,
+            )
+            self.assertEqual(calls, [10])
+            self.assertTrue((autostart / "poller.desktop.held").is_file())
+            self.assertTrue((autostart / "editor.desktop").is_file())
+            apply_speed(
+                project,
+                release=True,
+                cores=2,
+                load_1=0.1,
+                ram_ratio=0.9,
+                disk_level="ok",
+                processes=[(10, 1, "/opt/fb-poller/.venv/bin/fb-poller run")],
+                set_priority=lambda _pid, _nice: True,
+                home=home,
+            )
+            self.assertTrue((autostart / "poller.desktop").is_file())
+            self.assertFalse((autostart / "poller.desktop.held").exists())
 
 
 if __name__ == "__main__":
