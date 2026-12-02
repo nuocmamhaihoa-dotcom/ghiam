@@ -126,6 +126,8 @@ class AdoptTests(unittest.TestCase):
             )
             self.assertTrue((root / ".coderd" / "memory.md").is_file())
             blocked = run_cmd("sudo rm -rf /", root, threading.Event(), {}, timeout=1)
+            chained = run_cmd("pwd; echo PWN", root, threading.Event(), {}, timeout=1)
+            self.assertEqual(chained.get("exit_code"), 126)
             self.assertEqual(blocked.get("exit_code"), 126)
 
     def test_undo_restores_file_after_write(self) -> None:

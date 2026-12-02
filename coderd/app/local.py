@@ -100,6 +100,7 @@ def status_payload(hub: "Hub") -> dict:
         "model_name": model_name,
         "commands": total,
         "label": label,
+        "ban": "nang-cap",
     }
 
 

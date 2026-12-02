@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import os
+import shlex
 import signal
 import subprocess
 import threading
@@ -105,9 +106,16 @@ def run_cmd(
         return {"error": "lệnh quá dài", "exit_code": 126, "stdout": "", "stderr": ""}
     if denied(command):
         return {"error": "lệnh bị chặn", "exit_code": 126, "stdout": "", "stderr": ""}
+    if any(ch in command for ch in ";|&`$<>()\n"):
+        return {"error": "lệnh nối shell bị chặn", "exit_code": 126, "stdout": "", "stderr": ""}
+    try:
+        argv = shlex.split(command)
+    except ValueError:
+        return {"error": "lệnh không tách được", "exit_code": 126, "stdout": "", "stderr": ""}
+    if not argv:
+        return {"error": "lệnh trống", "exit_code": 126, "stdout": "", "stderr": ""}
     proc = subprocess.Popen(
-        command,
-        shell=True,
+        argv,
         cwd=workspace,
         stdout=subprocess.PIPE,
         stderr=subprocess.PIPE,

@@ -409,6 +409,8 @@
     <div class="dock">
       <p id="error"></p>
       <div id="chips">
+        <button type="button" data-q="làm cho tôi bức ảnh tam dương khai thái">Vẽ tam dương</button>
+        <button type="button" data-q="tạo giao diện cho tôi demo">Giao diện demo</button>
         <button type="button" data-q="xem những file đã đổi">File đã đổi</button>
         <button type="button" data-q="/map">Bản đồ repo</button>
         <button type="button" data-q="/plan xem những file đã đổi">Kế hoạch</button>
@@ -763,9 +765,10 @@ function friendlyLabel(raw) {
 
 async function refreshWorker() {
   const response = await fetch("/v1/status", {headers: headers()});
-  const label = response.ok ? friendlyLabel((await response.json()).label) : friendlyLabel("");
+  const data = response.ok ? await response.json() : {};
+  const label = friendlyLabel(data.label || "");
   workerEl.textContent = isMobile() ? "Máy chủ độc lập" : label;
-  topStatus.textContent = isMobile() ? "Sẵn sàng" : label;
+  topStatus.textContent = data.ban || (isMobile() ? "Sẵn sàng" : label);
 }
 
 async function refreshAll() {
