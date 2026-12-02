@@ -11,6 +11,7 @@ from rich.table import Table
 
 from fb_poller.cleaner import disk_status, format_bytes, stability_advice
 from fb_poller.config import ROOT, get_settings
+from fb_poller.speed import read_worker_cap
 
 console = Console()
 
@@ -94,6 +95,9 @@ def run_doctor() -> None:
     warns: list[str] = []
     if disk_warn:
         warns.append(disk_warn)
+    cap = read_worker_cap(settings.data_dir)
+    if cap is not None and cap < settings.workers:
+        warns.append(f"Máy đang nặng: lần chạy sau dùng tối đa {cap} worker để PC không giật.")
     if settings.workers > suggested + 2:
         warns.append(f"WORKERS={settings.workers} cao hơn gợi ý {suggested} — dễ timeout/CPU full.")
     if posts == 0:

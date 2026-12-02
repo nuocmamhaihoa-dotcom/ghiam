@@ -115,7 +115,7 @@
         <label class="switch">
           <span>
             <span class="name" id="state-name">Đang tắt</span>
-            <span class="muted" id="state-help">Bật để dọn tất cả.</span>
+            <span class="muted" id="state-help">Bật để dọn và giữ máy chạy đều.</span>
           </span>
           <input id="power" type="checkbox" />
           <span class="knob"></span>
@@ -155,8 +155,8 @@
       power.checked = !!data.on;
       document.querySelector("#state-name").textContent = data.on ? "Đang bật" : "Đang tắt";
       document.querySelector("#state-help").textContent = data.on
-        ? "Mỗi giờ dọn lại toàn bộ."
-        : "Bật để dọn tất cả.";
+        ? "Mỗi giờ dọn và giữ tốc độ máy."
+        : "Bật để dọn và giữ máy chạy đều.";
       const free = data.free == null ? "Không đọc được ổ" : `${bytes(data.free)} trống · ${data.level_label || ""}`;
       document.querySelector("#disk").textContent = free;
       const last = data.last;
@@ -165,9 +165,10 @@
         result.textContent = data.on ? "Đang dọn mọi nhóm, database, cache gói và journal." : "";
         return;
       }
+      const speed = last.speed_note ? ` ${last.speed_note}` : "";
       result.textContent = data.on
-        ? `Đã dọn: xoá ${last.deleted_files || 0}, cách ly ${last.quarantined_files || 0}, cắt log ${last.trimmed_files || 0}, thu ${last.vacuumed || 0} database, giải phóng ${bytes((last.bytes_freed || 0) + (last.system_freed || 0))}.`
-        : "Đã tắt. Lần dọn sau sẽ không chạy.";
+        ? `Đã dọn: xoá ${last.deleted_files || 0}, cách ly ${last.quarantined_files || 0}, cắt log ${last.trimmed_files || 0}, thu ${last.vacuumed || 0} database, giải phóng ${bytes((last.bytes_freed || 0) + (last.system_freed || 0))}.${speed}`
+        : `Đã tắt.${speed}`;
     }
 
     async function load() {

@@ -101,7 +101,7 @@ class CleanUITests(unittest.TestCase):
         request = urllib.request.Request(self.base + "/")
         with urllib.request.urlopen(request, timeout=10) as response:
             html = response.read().decode("utf-8")
-        self.assertIn("Bật để dọn tất cả", html)
+        self.assertIn("Bật để dọn và giữ máy chạy đều", html)
         self.assertNotIn("Chọn nhóm", html)
 
 

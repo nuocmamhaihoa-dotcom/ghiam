@@ -7,6 +7,7 @@ from rich.console import Console
 from rich.table import Table
 
 from fb_poller.config import Settings
+from fb_poller.speed import read_worker_cap
 from fb_poller.obs.metrics import Metrics
 from fb_poller.orchestrator.scheduler import LocalJobQueue, scheduler_loop
 from fb_poller.storage.db import init_db, session_scope
@@ -81,6 +82,10 @@ async def _worker_loop(
 
 
 async def run_poller(settings: Settings) -> None:
+    cap = read_worker_cap(settings.data_dir)
+    if cap is not None and cap < settings.workers:
+        console.log(f"[runner] máy đang nặng, hạ WORKERS {settings.workers} → {cap}")
+        settings.workers = cap
     await init_db(settings)
     queue = LocalJobQueue()
     stop = asyncio.Event()

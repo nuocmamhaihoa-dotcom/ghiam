@@ -25,10 +25,20 @@ from fb_poller.cleaner import (
     run_clean,
 )
 from fb_poller.pc_maintenance import RuleOverrides, apply_system, inspect_system, load_rule_file, vacuum_databases
+from fb_poller.speed import SpeedResult, apply_speed
 
 _PAGE = Path(__file__).with_name("clean_page.html")
 _MAX_BODY = 64 * 1024
 _LEVELS = {"ok": "Ổ còn đủ chỗ", "low": "Ổ sắp đầy", "critical": "Ổ gần đầy"}
+
+
+def _speed_dict(speed: SpeedResult) -> dict[str, object]:
+    return {
+        "pressure": speed.pressure,
+        "reniced": speed.reniced,
+        "worker_cap": speed.worker_cap,
+        "speed_note": speed.note,
+    }
 
 
 class CleanUI:
@@ -124,7 +134,11 @@ class CleanUI:
     def set_on(self, on: bool) -> dict[str, Any]:
         if not on:
             current = self._read_state()
-            self._write_state({"on": False, "last": current.get("last")})
+            speed = apply_speed(self.project, release=True)
+            last = current.get("last") if isinstance(current.get("last"), dict) else {}
+            merged = dict(last)
+            merged.update(_speed_dict(speed))
+            self._write_state({"on": False, "last": merged})
             return self.status()
         self.run_all()
         return self.status()
@@ -142,6 +156,7 @@ class CleanUI:
             vacuumed = sum(1 for row in rows if row.status == "vacuumed")
             system = apply_system(inspect_system(), apt_archives=Path("/var/cache/apt/archives"))
             system_freed = system.bytes_freed
+        speed = apply_speed(self.project)
         summary = {
             "deleted_files": 0 if applied is None else applied.deleted_files,
             "quarantined_files": 0 if applied is None else applied.quarantined_files,
@@ -151,6 +166,10 @@ class CleanUI:
             "system_freed": system_freed,
             "retention_days": retention,
             "advice": report.advice,
+            "pressure": speed.pressure,
+            "reniced": speed.reniced,
+            "worker_cap": speed.worker_cap,
+            "speed_note": speed.note,
         }
         self._write_state({"on": True, "last": summary})
         return summary
