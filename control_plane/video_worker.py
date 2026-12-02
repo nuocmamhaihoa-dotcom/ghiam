@@ -240,8 +240,11 @@ class ProgressWriter:
         self.at = now
         try:
             report_progress(self.db_path, self.video_id, stage, done, total, self.lease or None)
-        except Exception:
-            pass
+        except Exception as exc:
+            print(
+                f"Chưa ghi được tiến độ video {self.video_id}: {type(exc).__name__}",
+                flush=True,
+            )
 
 
 def _uses_reader(scan) -> bool:
@@ -304,17 +307,17 @@ def _direction_three(db_path: Path, scan, path: Path, table: Table, frames: list
                 clocks=clocks,
             )
     except YieldToFresh:
-        if extra_table is None:
-            return table, frames
-        return merge_tables(table, extra_table), list(frames) + list(extra_frames)
+        raise
     except BrokenExecutor:
         raise
     except Exception as exc:
+        if disk_full(exc):
+            raise
         print(
-            f"Video {video_id} hướng 3 giữ lần 0,125 giây vì khung thiếu ô lỗi: {type(exc).__name__}",
+            f"Video {video_id} hướng 3 chưa xong vì khung thiếu ô lỗi: {type(exc).__name__}",
             flush=True,
         )
-        return table, frames
+        raise
     if extra_table is None:
         return table, frames
     return merge_tables(table, extra_table), list(frames) + list(extra_frames)

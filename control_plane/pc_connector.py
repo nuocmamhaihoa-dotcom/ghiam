@@ -248,7 +248,7 @@ def _file_sha256(path: Path) -> str:
     return hasher.hexdigest()
 
 
-def _download(path: str, dest: Path, timeout: float = 600, progress=None) -> None:
+def _download(path: str, dest: Path, timeout: float = 600, progress=None, headers: dict | None = None) -> None:
     """timeout là số giây không có byte mới, không phải thời gian tải cả file.
 
     Không nén lại file đã nén. Bộ đệm lớn để đường truyền không bị cắt thành mẩu nhỏ.
@@ -256,9 +256,12 @@ def _download(path: str, dest: Path, timeout: float = 600, progress=None) -> Non
     """
     dest.parent.mkdir(parents=True, exist_ok=True)
     temporary = dest.with_suffix(dest.suffix + ".part")
+    sent = {"Authorization": f"Bearer {TOKEN}", "Accept-Encoding": "identity"}
+    if headers:
+        sent.update(headers)
     request = urllib.request.Request(
         _url(path),
-        headers={"Authorization": f"Bearer {TOKEN}", "Accept-Encoding": "identity"},
+        headers=sent,
     )
     try:
         with urllib.request.urlopen(request, timeout=timeout) as response, temporary.open("wb") as handle:
@@ -1197,10 +1200,11 @@ def _lease_open(video_id: int, lease: str) -> bool:
 
 
 def _fetch_video(video_id: int, lease: str, local: Path, expected: str, progress=None) -> bool:
-    url = f"/v1/pc/videos/{video_id}/file?lease={lease}"
+    url = f"/v1/pc/videos/{video_id}/file"
+    lease_header = {"X-Ghiam-Lease": lease}
     for attempt in range(3):
         try:
-            _download(url, local, timeout=600, progress=progress)
+            _download(url, local, timeout=600, progress=progress, headers=lease_header)
         except (urllib.error.URLError, TimeoutError, OSError):
             local.unlink(missing_ok=True)
             if attempt == 2:

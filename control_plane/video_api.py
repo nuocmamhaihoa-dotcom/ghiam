@@ -23,10 +23,14 @@ from starlette.concurrency import run_in_threadpool
 from control_plane.board_link import (
     apply_cookie,
     clear_cookie,
+    clear_tries,
+    client_key,
     customer_page,
+    note_failure,
     password_ok,
     reject_password,
     require_board,
+    too_many_tries,
 )
 from control_plane.settings import derive_secret, settings
 from control_plane.upload_parts import (
@@ -130,12 +134,81 @@ _ALLOWED = VIDEO_SUFFIXES | IMAGE_SUFFIXES
 TICKET_SECONDS = 600
 
 
+def _accepted_tokens() -> list[str]:
+    return [token for token in (settings.token, settings.page_token) if token]
+
+
+def _presented(authorization: str | None) -> str:
+    if not authorization or not authorization.startswith("Bearer "):
+        return ""
+    return authorization[len("Bearer ") :]
+
+
+def _bearer_matches(authorization: str | None, accepted: list[str] | None = None) -> bool:
+    tokens = _accepted_tokens() if accepted is None else accepted
+    presented = _presented(authorization)
+    if not presented or not tokens:
+        return False
+    return any(hmac.compare_digest(presented, token) for token in tokens)
+
+
 def _auth(authorization: str | None) -> None:
-    accepted = [token for token in (settings.token, settings.page_token) if token]
+    accepted = _accepted_tokens()
     if not accepted:
-        return
-    if not authorization or not any(hmac.compare_digest(authorization, f"Bearer {token}") for token in accepted):
+        raise HTTPException(status_code=401, detail="Chưa đặt CONTROL_TOKEN.")
+    if not _bearer_matches(authorization, accepted):
         raise HTTPException(status_code=401, detail="unauthorized")
+
+
+PAGE_COOKIE = "ghiam_phien"
+PAGE_SECONDS = 7 * 24 * 3600
+_PAGE_TRIES: dict[str, list[float]] = {}
+
+
+def _page_secret() -> bytes:
+    token = settings.token or ""
+    if not token:
+        return b""
+    return hashlib.sha256(f"ghiam-phien:{token}:{settings.page_token}".encode()).digest()
+
+
+def page_cookie_value(now: float | None = None) -> str:
+    secret = _page_secret()
+    if not secret:
+        raise HTTPException(status_code=401, detail="Chưa đặt CONTROL_TOKEN.")
+    expiry = int(time.time() if now is None else now) + PAGE_SECONDS
+    body = str(expiry).encode()
+    signature = hmac.new(secret, body, hashlib.sha256).hexdigest()
+    return f"{expiry}.{signature}"
+
+
+def page_cookie_ok(value: str | None, now: float | None = None) -> bool:
+    secret = _page_secret()
+    if not secret or not value or "." not in value:
+        return False
+    expiry_text, signature = value.split(".", 1)
+    try:
+        expiry = int(expiry_text)
+    except ValueError:
+        return False
+    expected = hmac.new(secret, expiry_text.encode(), hashlib.sha256).hexdigest()
+    if not hmac.compare_digest(signature, expected):
+        return False
+    moment = time.time() if now is None else now
+    return expiry >= int(moment)
+
+
+def apply_page_cookie(response: Response, request: Request) -> None:
+    proto = request.headers.get("x-forwarded-proto") or request.url.scheme
+    response.set_cookie(
+        PAGE_COOKIE,
+        page_cookie_value(),
+        max_age=PAGE_SECONDS,
+        httponly=True,
+        samesite="lax",
+        secure=proto == "https",
+        path="/",
+    )
 
 
 def _invite_token(code: str) -> str:
@@ -143,17 +216,10 @@ def _invite_token(code: str) -> str:
     return derive_secret(settings.token or "no-token", f"pc-invite:{code}")
 
 
-_INVITE_CACHE: dict[str, object] = {"at": 0.0, "codes": []}
-
-
 def _invite_list() -> list[tuple[str, bool]]:
-    # PC hỏi video vài giây một lần. Đọc lại danh sách mã mỗi vài giây là đủ để thu hồi có hiệu lực ngay.
-    now = time.monotonic()
-    if now - float(_INVITE_CACHE["at"]) > 5:
-        init_db(settings.video_db_path)
-        _INVITE_CACHE["codes"] = invite_codes(settings.video_db_path)
-        _INVITE_CACHE["at"] = now
-    codes = _INVITE_CACHE["codes"]
+    """Đọc mã mời mỗi lần. Thu hồi có hiệu lực ngay, không chờ bộ nhớ đệm."""
+    init_db(settings.video_db_path)
+    codes = invite_codes(settings.video_db_path)
     return codes if isinstance(codes, list) else []
 
 
@@ -162,10 +228,10 @@ def _pc_auth(authorization: str | None) -> str:
 
     Trả về mã mời ("" là mã trang). Mã nối riêng chỉ mở các đường PC dùng, không mở trang hay kết quả.
     """
-    accepted = [token for token in (settings.token, settings.page_token) if token]
+    accepted = _accepted_tokens()
     if not accepted:
-        return ""
-    if authorization and any(hmac.compare_digest(authorization, f"Bearer {token}") for token in accepted):
+        raise HTTPException(status_code=401, detail="Chưa đặt CONTROL_TOKEN.")
+    if _bearer_matches(authorization, accepted):
         return ""
     presented = authorization[7:] if authorization and authorization.startswith("Bearer ") else ""
     if presented:
@@ -941,12 +1007,55 @@ class BoardLogin(BaseModel):
     password: str = Field(min_length=1, max_length=100)
 
 
+class SessionBody(BaseModel):
+    token: str = Field(min_length=1, max_length=200)
+
+
+def _page_locked(key: str) -> bool:
+    moment = time.time()
+    recent = [item for item in _PAGE_TRIES.get(key, []) if moment - item < 600]
+    _PAGE_TRIES[key] = recent[-8:]
+    return len(recent) >= 8
+
+
+def _page_failed(key: str) -> None:
+    moment = time.time()
+    recent = [item for item in _PAGE_TRIES.get(key, []) if moment - item < 600]
+    recent.append(moment)
+    _PAGE_TRIES[key] = recent[-8:]
+
+
+@router.post("/v1/phien")
+def open_session(body: SessionBody, response: Response, request: Request) -> dict[str, bool]:
+    """Vào trang điều khiển. Cookie không đưa mã trang cho trang web khác."""
+    key = client_key(request)
+    if _page_locked(key):
+        raise HTTPException(status_code=429, detail="Thử lại sau vài phút.")
+    if not _bearer_matches(f"Bearer {body.token}"):
+        _page_failed(key)
+        raise HTTPException(status_code=401, detail="Mã trang không đúng.")
+    _PAGE_TRIES.pop(key, None)
+    apply_page_cookie(response, request)
+    return {"ok": True}
+
+
+@router.post("/v1/phien/xong")
+def close_session(response: Response) -> dict[str, bool]:
+    response.delete_cookie(PAGE_COOKIE, path="/")
+    return {"ok": True}
+
+
 @router.post("/v1/bang/login")
-def board_login(body: BoardLogin, response: Response) -> dict[str, bool]:
+def board_login(body: BoardLogin, response: Response, request: Request) -> dict[str, bool]:
     """Đăng nhập link bảng khách. Cookie chỉ mở ba cột, không mở trang điều khiển."""
+    key = client_key(request)
+    if too_many_tries(key):
+        raise HTTPException(status_code=429, detail="Thử lại sau vài phút.")
     if not password_ok(body.password):
+        note_failure(key)
         reject_password()
-    apply_cookie(response)
+    clear_tries(key)
+    apply_cookie(response, request)
     return {"ok": True}
 
 
@@ -960,11 +1069,12 @@ def board_logout(response: Response) -> dict[str, bool]:
 def board_rows(
     bang_khach: str | None = Cookie(default=None),
     q: str = "",
+    before: int = Query(default=0, ge=0),
 ) -> dict[str, object]:
-    """Toàn bộ danh sách khách đang hiện, đủ 100%, chỉ ba cột."""
+    """Danh sách khách đang hiện, chỉ ba cột. Ghép các cụm thì đủ 100%."""
     require_board(bang_khach)
     init_db(settings.video_db_path)
-    return customer_page(settings.video_db_path, q.strip())
+    return customer_page(settings.video_db_path, q.strip(), offset=before)
 
 
 @router.get("/v1/results/missing")
@@ -1365,8 +1475,14 @@ def pc_heartbeats(body: PcBeatsBody, authorization: str | None = Header(default=
 
 
 @router.get("/v1/pc/videos/{video_id}/file")
-def pc_file(video_id: int, lease: str = Query(default=""), authorization: str | None = Header(default=None)) -> FileResponse:
+def pc_file(
+    video_id: int,
+    x_ghiam_lease: str | None = Header(default=None),
+    authorization: str | None = Header(default=None),
+) -> FileResponse:
+    """Phiếu đọc nằm trong header, không nằm trên đường dẫn, để log không giữ phiếu."""
     _pc_auth(authorization)
+    lease = (x_ghiam_lease or "").strip()
     path = pc_video_path(settings.video_db_path, video_id, lease, settings.video_dir)
     if path is None:
         raise HTTPException(status_code=409, detail="Video không còn dành cho PC này.")
@@ -1465,5 +1581,4 @@ def pc_invite_revoke(invite_id: int, authorization: str | None = Header(default=
     init_db(settings.video_db_path)
     if not revoke_invite(settings.video_db_path, invite_id):
         raise HTTPException(status_code=404, detail="Mã mời không có hoặc đã thu hồi.")
-    _INVITE_CACHE["at"] = 0.0
     return {"ok": True}

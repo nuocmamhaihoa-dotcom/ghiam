@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import functools
+import os
 import tempfile
 import unittest
 from pathlib import Path
@@ -25,7 +26,7 @@ from doc_video.video import (
     still_moments,
 )
 from control_plane.screen_table import Review, Row, Table, Unopened, merge_tables
-from control_plane.video_worker import _direction_three, run_job, scan_paths
+from control_plane.video_worker import YieldToFresh, _direction_three, run_job, scan_paths
 from control_plane.video_store import (
     PASS_SECOND,
     PASS_THIRD,
@@ -36,8 +37,10 @@ from control_plane.video_store import (
     connect,
     defer_for_disk,
     CATCHUP_EXTRA,
+    CATCHUP_IDLE_CAP,
     CATCHUP_TRIES,
     PASS_TRY_CAP,
+    feeder_count,
     finish,
     gap_times,
     init_db,
@@ -878,6 +881,51 @@ class ThirdPassTests(unittest.TestCase):
                 (PASS_TRY_CAP, stubborn),
             )
         self.assertEqual(offer_catchup_retry(self.db), stubborn)
+        with connect(self.db) as conn:
+            conn.execute(
+                "UPDATE videos SET status = 'done', check_pass = 0, second_tries = ? WHERE id = ?",
+                (CATCHUP_IDLE_CAP, stubborn),
+            )
+        self.assertIsNone(offer_catchup_retry(self.db))
+        with connect(self.db) as conn:
+            absent = conn.execute("SELECT second_absent FROM videos WHERE id = ?", (stubborn,)).fetchone()
+        self.assertEqual(int(absent["second_absent"]), 1)
+
+    def test_a_pc_held_video_does_not_block_the_later_passes(self) -> None:
+        held = self._video("pc.mp4", "pc")
+        ready = self._video("xong.mp4", "done")
+        self.assertEqual(offer_second_pass(self.db), ready)
+        self.assertEqual(held, held)
+
+    def test_feeder_stays_one_video_at_a_time(self) -> None:
+        previous = os.environ.get("CONTROL_VIDEO_FEEDERS")
+        os.environ["CONTROL_VIDEO_FEEDERS"] = "4"
+        try:
+            self.assertEqual(feeder_count(), 1)
+        finally:
+            if previous is None:
+                os.environ.pop("CONTROL_VIDEO_FEEDERS", None)
+            else:
+                os.environ["CONTROL_VIDEO_FEEDERS"] = previous
+
+    def test_a_reread_drops_saved_rows_this_video_no_longer_sees(self) -> None:
+        video_id = self._video("lai.mp4", "running")
+        self.assertTrue(
+            finish(
+                self.db,
+                video_id,
+                Table(rows=[Row("0901111222", "An", "@an"), Row("0913333444", "Binh", "@binh")]),
+            )
+        )
+        with connect(self.db) as conn:
+            conn.execute(
+                "UPDATE videos SET status = 'running', check_pass = 0 WHERE id = ?",
+                (video_id,),
+            )
+        self.assertTrue(finish(self.db, video_id, Table(rows=[Row("0901111222", "An", "@an")])))
+        with connect(self.db) as conn:
+            phones = [str(row["phone"]) for row in conn.execute("SELECT phone FROM results ORDER BY phone")]
+        self.assertEqual(phones, ["0901111222"])
 
     def test_direction_three_keeps_lattice_when_fresh_waits(self) -> None:
         third = self._video("h3.mp4", "running", check_pass=PASS_THIRD, second_done=1)
@@ -896,11 +944,8 @@ class ThirdPassTests(unittest.TestCase):
             return None
 
         with patch("control_plane.video_worker.gap_times", return_value=[0.5]):
-            out_table, _frames = _direction_three(
-                self.db, _scan, path, base, [], _Progress(), _room, third
-            )
-        self.assertEqual(len(out_table.rows), 1)
-        self.assertEqual(out_table.rows[0].phone, "0901111222")
+            with self.assertRaises(YieldToFresh):
+                _direction_three(self.db, _scan, path, base, [], _Progress(), _room, third)
 
 
 if __name__ == "__main__":

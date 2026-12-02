@@ -1179,7 +1179,7 @@ def _mid_targets(spans: list[tuple[float, float]], phase: float = 0.0) -> list[f
 def extract_midpoints(
     video: Path, folder: Path, spans: list[tuple[float, float]], phase: float = 0.0
 ) -> list[tuple[Path, float]]:
-    """Lấy đúng khung giữa của các khoảng vuốt nhanh. Lỗi ffmpeg thì trả về rỗng, lần đọc vẫn tiếp tục."""
+    """Lấy đúng khung giữa của các khoảng vuốt nhanh. Hết đĩa thì báo lỗi để lần đọc nhường chỗ. Lỗi ffmpeg khác trả về rỗng."""
     spans = _merge_spans(spans)
     offset_value = _mid_offset(phase)
     if not spans or offset_value is None or shutil.which("ffmpeg") is None:
@@ -1215,14 +1215,20 @@ def extract_midpoints(
         if _disk_text(done.stderr):
             for path in files:
                 _unlink_quiet(path)
-            return []
+            raise OSError(28, "No space left on device")
         if done.returncode != 0 and not files:
             return []
         times = [float(item) for item in _PTS_TIME.findall(done.stderr)]
         if len(times) < len(files):
             return []
         return _closest_midpoints(list(zip(files, times[: len(files)])), spans, phase)
-    except (OSError, ValueError, subprocess.SubprocessError):
+    except OSError as exc:
+        for path in folder.glob("m_*.jpg"):
+            _unlink_quiet(path)
+        if disk_full(exc):
+            raise
+        return []
+    except (ValueError, subprocess.SubprocessError):
         for path in folder.glob("m_*.jpg"):
             _unlink_quiet(path)
         return []

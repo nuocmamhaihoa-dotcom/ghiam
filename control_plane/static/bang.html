@@ -107,20 +107,31 @@
     note.textContent = "Đang tải toàn bộ danh sách...";
     note.className = "note";
     var query = document.getElementById("query").value.trim();
-    var path = "/v1/bang/rows" + (query ? "?q=" + encodeURIComponent(query) : "");
-    var response = await fetch(path, { credentials: "same-origin" });
-    if (response.status === 401) {
-      showLogin("");
-      return;
+    var offset = 0;
+    var all = [];
+    var complete = false;
+    total = 0;
+    while (!complete && all.length < 200000) {
+      var path = "/v1/bang/rows?before=" + offset + (query ? "&q=" + encodeURIComponent(query) : "");
+      var response = await fetch(path, { credentials: "same-origin" });
+      if (response.status === 401) {
+        showLogin("");
+        return;
+      }
+      if (!response.ok) {
+        note.textContent = "Chưa tải được bảng. Thử lại sau vài giây.";
+        note.className = "note warn";
+        return;
+      }
+      var body = await response.json();
+      var chunk = body.items || [];
+      all = all.concat(chunk);
+      total = body.total || all.length;
+      complete = body.complete !== false;
+      offset = body.before || 0;
+      if (!chunk.length) break;
     }
-    if (!response.ok) {
-      note.textContent = "Chưa tải được bảng. Thử lại sau vài giây.";
-      note.className = "note warn";
-      return;
-    }
-    var body = await response.json();
-    shown = body.items || [];
-    total = body.total || shown.length;
+    shown = all;
     if (shown.length !== total) {
       note.textContent = "Bảng chưa đủ. Tải lại trang.";
       note.className = "note warn";
