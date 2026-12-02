@@ -1,0 +1,38 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Vào trang</title>
+  <style>
+    body { font-family: system-ui, sans-serif; margin: 2rem auto; max-width: 28rem; }
+    input { width: 100%; box-sizing: border-box; padding: 0.6rem; font-size: 1rem; }
+    button { margin-top: 0.8rem; padding: 0.6rem 1rem; font-size: 1rem; }
+    .warn { color: #8a1f1f; }
+  </style>
+</head>
+<body>
+  <h1>Mã trang</h1>
+  <p>Nhập mã máy chủ để xem video và kết quả. Mã không nằm trong địa chỉ trang.</p>
+  <input id="token" type="password" autocomplete="current-password" />
+  <button id="go" type="button">Vào trang</button>
+  <p id="note" class="warn"></p>
+  <script>
+    document.getElementById("go").addEventListener("click", async function () {
+      var note = document.getElementById("note");
+      note.textContent = "";
+      var response = await fetch("/v1/phien", {
+        method: "POST",
+        credentials: "same-origin",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ token: document.getElementById("token").value })
+      });
+      if (!response.ok) {
+        note.textContent = response.status === 429 ? "Thử lại sau vài phút." : "Mã không đúng.";
+        return;
+      }
+      location.reload();
+    });
+  </script>
+</body>
+</html>

@@ -59,9 +59,17 @@ def looks_like_phone(text: str) -> bool:
 
 
 def normalize_phone(text: str) -> str:
+    """Số di động Việt Nam 10 chữ số. Số bàn và số lạ trả về rỗng.
+
+    Thiếu số 0 đầu, hoặc có 84 / 0084 phía trước, vẫn nhận nếu phần còn lại là đầu số di động.
+    """
     digits = digits_of(text)
-    if len(digits) == 11 and digits.startswith("84"):
+    if digits.startswith("0084"):
+        digits = "0" + digits[4:]
+    elif len(digits) == 11 and digits.startswith("84"):
         digits = "0" + digits[2:]
+    elif len(digits) == 9 and digits[:1] in "35789":
+        digits = "0" + digits
     if len(digits) == 10 and digits[:3] in MOBILE_PREFIXES:
         return digits
     return ""

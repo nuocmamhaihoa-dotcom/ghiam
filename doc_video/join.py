@@ -407,9 +407,25 @@ def _pair_tapped(
             _add(result, phones, handles, phone, handle, used_phones, used_handles, uncertain_phones)
 
 
+def _extends(saved: str, fresh: str) -> bool:
+    """Tên đã có là các từ đầu của tên mới. Phần thêm là chữ, không phải số."""
+    saved_name = " ".join(str(saved or "").split())
+    fresh_name = " ".join(str(fresh or "").split())
+    if not saved_name or not fresh_name or not fresh_name.startswith(saved_name + " "):
+        return False
+    extra = fresh_name[len(saved_name) + 1 :].strip()
+    return any(char.isalpha() for char in extra) and not any(char.isdigit() for char in extra)
+
+
 def _contains(left: str, right: str) -> bool:
-    """Tên này chứa trọn tên kia (Lê Trang Phan Thiết trong Lê Trang Phan Thiết II), phần chung đủ dài."""
+    """Tên này chứa trọn tên kia (Lê Trang Phan Thiết trong Lê Trang Phan Thiết II), phần chung đủ dài.
+
+    Tên ngắn hơn là các từ đầu của tên dài hơn thì cũng tính, kể cả khi phần chung
+    dưới sáu chữ cái. «Linh» nằm trong «Kim Linh» không tính, vì không phải phần đầu.
+    """
     short, long = (left, right) if len(left) <= len(right) else (right, left)
+    if _extends(short, long) or _extends(long, short):
+        return True
     return len(short) >= 6 and len(short) >= 0.6 * len(long) and short in long
 
 
@@ -429,10 +445,17 @@ def _pair_contained(
         key = name_key(seen.name())
         if not key:
             continue
+        profile_name = seen.name()
         options[handle] = [
             phone
             for phone in seen.near
-            if phone in phones and phone not in used_phones and _contains(key, name_key(phones[phone].name()))
+            if phone in phones
+            and phone not in used_phones
+            and (
+                _contains(key, name_key(phones[phone].name()))
+                or _extends(profile_name, phones[phone].name())
+                or _extends(phones[phone].name(), profile_name)
+            )
         ]
     claimed = Counter(phone for found in options.values() for phone in found)
     for handle, found in options.items():

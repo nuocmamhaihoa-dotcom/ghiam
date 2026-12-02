@@ -11,6 +11,7 @@ Features:
 from __future__ import annotations
 
 import hashlib
+import hmac
 import json
 import os
 import threading
@@ -19,9 +20,8 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
-from fastapi import FastAPI, File, Header, HTTPException, Query, Request, UploadFile
+from fastapi import Cookie, FastAPI, File, Header, HTTPException, Query, Request, UploadFile
 from fastapi.exception_handlers import http_exception_handler
-from fastapi.middleware.cors import CORSMiddleware
 from fastapi.middleware.gzip import GZipMiddleware
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, PlainTextResponse, RedirectResponse, Response
 from fastapi.staticfiles import StaticFiles
@@ -47,7 +47,7 @@ from control_plane.recordings import (
     steps_to_events,
 )
 from control_plane.settings import ROOT, settings
-from control_plane.video_api import BROKEN_CHUNK_DETAIL, prepare_upload_room, router as video_router
+from control_plane.video_api import BROKEN_CHUNK_DETAIL, page_cookie_ok, prepare_upload_room, router as video_router
 from control_plane.video_store import guard_disk, init_db as init_video_db
 from control_plane.video_store import merge_close_results
 
@@ -62,12 +62,20 @@ app = FastAPI(
 )
 app.include_router(video_router)
 app.add_middleware(GZipMiddleware, minimum_size=500)
-app.add_middleware(
-    CORSMiddleware,
-    allow_origins=["*"],
-    allow_methods=["*"],
-    allow_headers=["*"],
-)
+
+
+class SameOriginMiddleware(BaseHTTPMiddleware):
+    """Không cho trang web khác đọc HTML có mã trang. Cùng máy chủ vẫn gọi API bình thường."""
+
+    async def dispatch(self, request: Request, call_next):  # type: ignore[no-untyped-def]
+        response = await call_next(request)
+        response.headers["Cross-Origin-Resource-Policy"] = "same-origin"
+        response.headers["Referrer-Policy"] = "no-referrer"
+        response.headers["X-Content-Type-Options"] = "nosniff"
+        return response
+
+
+app.add_middleware(SameOriginMiddleware)
 if STATIC_DIR.is_dir():
     app.mount("/static", StaticFiles(directory=str(STATIC_DIR)), name="static")
 
@@ -208,10 +216,11 @@ async def _startup() -> None:
 
 
 def _auth(authorization: str | None) -> None:
-    expected = settings.token or os.environ.get("CONTROL_TOKEN")
+    expected = settings.token or os.environ.get("CONTROL_TOKEN") or ""
     if not expected:
-        return
-    if not authorization or authorization != f"Bearer {expected}":
+        raise HTTPException(status_code=401, detail="Chưa đặt CONTROL_TOKEN.")
+    presented = authorization[len("Bearer ") :] if authorization and authorization.startswith("Bearer ") else ""
+    if not presented or not hmac.compare_digest(presented, expected):
         raise HTTPException(status_code=401, detail="unauthorized")
 
 
@@ -281,20 +290,26 @@ def _html(name: str) -> HTMLResponse:
     return HTMLResponse(text, headers={"Cache-Control": "no-cache"})
 
 
-@app.get("/", response_class=HTMLResponse)
-def dashboard() -> HTMLResponse:
-    """Trang duy nhất: thêm video, xem thống kê, tải bản sao lưu."""
-    page = _html("video.html")
+def _gated_page(name: str, cookie: str | None) -> HTMLResponse:
+    """Chưa vào phiên thì chỉ thấy ô nhập mã, không thấy mã trang."""
+    if not page_cookie_ok(cookie):
+        page = _html("dang-nhap.html")
+    else:
+        page = _html(name)
     page.headers["Cache-Control"] = "no-cache, no-store, must-revalidate"
     return page
+
+
+@app.get("/", response_class=HTMLResponse)
+def dashboard(ghiam_phien: str | None = Cookie(default=None)) -> HTMLResponse:
+    """Trang duy nhất: thêm video, xem thống kê, tải bản sao lưu."""
+    return _gated_page("video.html", ghiam_phien)
 
 
 @app.get("/ket-qua", response_class=HTMLResponse)
-def result_board() -> HTMLResponse:
+def result_board(ghiam_phien: str | None = Cookie(default=None)) -> HTMLResponse:
     """Bảng kết quả đọc được: lọc thống kê theo ngày, máy và loại, tải toàn bộ, nạp file."""
-    page = _html("ketqua.html")
-    page.headers["Cache-Control"] = "no-cache, no-store, must-revalidate"
-    return page
+    return _gated_page("ketqua.html", ghiam_phien)
 
 
 @app.get("/bang", response_class=HTMLResponse)

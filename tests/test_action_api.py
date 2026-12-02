@@ -119,6 +119,10 @@ class ActionApiTests(unittest.TestCase):
         settings.token = self._token
         settings.page_token = self._page_token
 
+    def _enter(self) -> None:
+        signed = self.client.post("/v1/phien", json={"token": "test-token"})
+        self.assertEqual(signed.status_code, 200, signed.text)
+
     def test_requires_token(self) -> None:
         response = self.client.get("/v1/actions")
         self.assertEqual(response.status_code, 401)
@@ -238,6 +242,12 @@ class ActionApiTests(unittest.TestCase):
         self.assertIn("sao-luu-danh-ba", downloaded.headers["content-disposition"])
 
     def test_dashboard_is_the_video_queue(self) -> None:
+        anonymous = self.client.get("/")
+        self.assertEqual(anonymous.status_code, 200)
+        self.assertIn("Mã trang", anonymous.text)
+        self.assertNotIn(settings.page_token, anonymous.text)
+        self.assertNotIn("access-control-allow-origin", {key.lower() for key in anonymous.headers})
+        self._enter()
         response = self.client.get("/")
         self.assertEqual(response.status_code, 200)
         self.assertIn("Đọc video danh bạ", response.text)
@@ -689,6 +699,7 @@ class ActionApiTests(unittest.TestCase):
         listed = self.client.get("/v1/people", headers=self.headers)
         self.assertEqual(listed.status_code, 200)
         self.assertEqual(listed.json()["count"], 1)
+        self._enter()
         page = self.client.get("/")
         self.assertIn("Kết quả đã lưu", page.text)
         self.assertIn('href="/ket-qua"', page.text)
@@ -738,6 +749,7 @@ class ActionApiTests(unittest.TestCase):
         body = manifest.json()
         self.assertEqual(body["start_url"], "/iphone")
         self.assertEqual(body["display"], "standalone")
+        self._enter()
         home = self.client.get("/")
         self.assertIn("Đọc video danh bạ", home.text)
         self.assertIn("Tải bản sao lưu về PC", home.text)
@@ -872,6 +884,10 @@ class PcReaderApiTests(unittest.TestCase):
         settings.token = self._token
         settings.page_token = self._page_token
 
+    def _enter(self) -> None:
+        signed = self.client.post("/v1/phien", json={"token": "test-token"})
+        self.assertEqual(signed.status_code, 200, signed.text)
+
     def test_reader_zip_matches_the_files_on_disk(self) -> None:
         denied = self.client.get("/v1/pc/reader")
         self.assertEqual(denied.status_code, 401)
@@ -1003,16 +1019,24 @@ class PcReaderApiTests(unittest.TestCase):
         self.assertEqual(job["id"], video_id)
         downloaded = self.client.get(
             f"/v1/pc/videos/{video_id}/file",
-            headers={**self.headers, "Accept-Encoding": "gzip"},
-            params={"lease": job["lease"]},
+            headers={**self.headers, "Accept-Encoding": "gzip", "X-Ghiam-Lease": job["lease"]},
         )
         self.assertEqual(downloaded.status_code, 200)
         self.assertEqual(downloaded.content, payload_bytes)
         self.assertNotIn("gzip", downloaded.headers.get("content-encoding", ""))
         self.assertTrue(_raw_transfer(f"/v1/pc/videos/{video_id}/file"))
         self.assertFalse(_raw_transfer("/v1/videos"))
-        denied = self.client.get(f"/v1/pc/videos/{video_id}/file", headers=self.headers, params={"lease": "sai"})
+        denied = self.client.get(
+            f"/v1/pc/videos/{video_id}/file",
+            headers={**self.headers, "X-Ghiam-Lease": "sai"},
+        )
         self.assertEqual(denied.status_code, 409)
+        on_url = self.client.get(
+            f"/v1/pc/videos/{video_id}/file",
+            headers=self.headers,
+            params={"lease": job["lease"]},
+        )
+        self.assertEqual(on_url.status_code, 409)
         posted = self.client.post(
             f"/v1/pc/videos/{video_id}/result",
             headers=self.headers,
@@ -1305,6 +1329,10 @@ class PcReaderApiTests(unittest.TestCase):
         self.assertNotIn("123456", page.text)
         self.assertNotIn("__CONTROL_TOKEN__", page.text)
         self.assertEqual(self.client.get("/v1/bang/rows").status_code, 401)
+        unset = self.client.post("/v1/bang/login", json={"password": "123456"})
+        self.assertEqual(unset.status_code, 401)
+        os.environ["BOARD_PASSWORD"] = "123456"
+        self.addCleanup(os.environ.pop, "BOARD_PASSWORD", None)
         wrong = self.client.post("/v1/bang/login", json={"password": "000000"})
         self.assertEqual(wrong.status_code, 401)
         self.assertEqual(self.client.get("/v1/bang/rows").status_code, 401)
@@ -1342,6 +1370,7 @@ class PcReaderApiTests(unittest.TestCase):
         self.assertEqual(self.client.get("/v1/bang/rows").status_code, 401)
 
     def test_result_board_filters_downloads_and_import(self) -> None:
+        self._enter()
         page = self.client.get("/ket-qua")
         self.assertEqual(page.status_code, 200)
         self.assertIn("Bảng kết quả đọc được", page.text)

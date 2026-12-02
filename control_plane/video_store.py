@@ -23,7 +23,7 @@ from typing import Iterator
 from urllib.parse import quote
 from zoneinfo import ZoneInfo
 
-from doc_video.text import handle_aliases, handle_matches_name
+from doc_video.text import handle_aliases, handle_matches_name, lookalike_handles, name_key
 
 from control_plane.phone_vn import carrier, normalize_vn, phone_columns
 from control_plane.screen_table import Review, Table, joined_name, name_extends, pair_close_names
@@ -80,11 +80,13 @@ PC_VIDEO_FAIL_LIMIT = 2
 PASS_SECOND = 2
 # Hướng 3: đọc lại video hướng 1 và hướng 2 đã xong. Đứng sau cả hai.
 PASS_THIRD = 3
-# Một video lỗi vài lần thì nhường video khác. Hết lượt này vẫn được đọc lại khi hàng đã trống.
+# Một video lỗi vài lần thì nhường video khác. Hết lượt chính vẫn được đọc lại khi hàng đã trống.
 CATCHUP_TRIES = 3
 # Thêm từng này lần đọc lại hướng 2 và hướng 3 sau khi đã lỗi đủ CATCHUP_TRIES.
 CATCHUP_EXTRA = 2
 PASS_TRY_CAP = CATCHUP_TRIES + CATCHUP_EXTRA
+# Khi hàng trống, đọc lại thêm từng này lần rồi dừng. Nút đọc lại trên trang xóa bộ đếm.
+CATCHUP_IDLE_CAP = PASS_TRY_CAP + 3
 # Sau từng này video hướng 1, một video hướng 2 được đọc trước video mới thường. Video gấp vẫn trước.
 SLOT_EVERY = 3
 NEW_READS_KEY = "new_reads"
@@ -93,7 +95,7 @@ SLOT_PAUSE_KEY = "slot_pause"
 # Cửa sổ đếm số mới, ô được điền và tên dài hơn. Trang đọc số này, không ghi cứng.
 PASS_WINDOW = 30
 # Bản bộ đọc. Tiến trình đang chạy ghi vào meta. Khác bản này thì trang báo bộ đọc cũ.
-READER_BUILD = "2026-12-02-audit-72"
+READER_BUILD = "2026-12-02-audit-twenty"
 
 
 def utcnow() -> str:
@@ -230,14 +232,15 @@ def worker_count() -> int:
 
 
 def feeder_count() -> int:
-    """Số video đọc cùng lúc. Mặc định một video: các video còn lại nằm trong hàng chờ.
+    """Số video đọc cùng lúc. Luôn một video: các video còn lại nằm trong hàng chờ.
 
     Một video đã dùng hết các nhân để đọc khung. Đọc thêm video cùng lúc chỉ tranh nhân,
-    và một video hỏng làm phải khởi động lại cả nhóm.
+    và một video hỏng làm hỏng cả nhóm tiến trình. Biến CONTROL_VIDEO_FEEDERS không còn
+    mở thêm video.
     """
     raw = os.environ.get("CONTROL_VIDEO_FEEDERS", "").strip()
-    if raw:
-        return max(1, int(raw))
+    if raw and raw != "1":
+        print("Máy chủ đọc một video một lúc. CONTROL_VIDEO_FEEDERS không được dùng.", flush=True)
     return 1
 
 
@@ -2370,6 +2373,10 @@ def _archive_pass(conn: sqlite3.Connection, video_id: int, read_pass: int, table
     """Ghi mọi dòng một hướng vừa đọc. Không xóa lần đọc trước."""
     now = utcnow()
     saved = 0
+    conn.execute(
+        "DELETE FROM pass_reads WHERE video_id = ? AND read_pass = ?",
+        (video_id, read_pass),
+    )
     found: list[tuple[str, str, str, int, str]] = []
     for row in table.rows:
         found.append((_cell(row.phone), _cell(row.name), _cell(row.username), BUCKET_OK, ""))
@@ -2597,8 +2604,18 @@ def _name_extends(saved: str, fresh: str) -> bool:
     return name_extends(saved, fresh)
 
 
-def _fill_blank(conn: sqlite3.Connection, row: sqlite3.Row, name: str, username: str) -> None:
-    """Điền ô đang trống. Tên đã có chỉ dài thêm khi tên mới bắt đầu bằng tên cũ."""
+def _fill_blank(
+    conn: sqlite3.Connection,
+    row: sqlite3.Row,
+    name: str,
+    username: str,
+    video_id: int | None = None,
+) -> None:
+    """Điền ô đang trống. Tên đã có chỉ dài thêm khi tên mới bắt đầu bằng tên cũ.
+
+    Cùng một video, @id chỉ lệch một ký tự hay đọc nhầm thì sửa @id. @id khác hẳn
+    và @id của video khác giữ nguyên.
+    """
     sets: list[str] = []
     params: list[object] = []
     saved_name = str(row["name"] or "").strip()
@@ -2609,7 +2626,29 @@ def _fill_blank(conn: sqlite3.Connection, row: sqlite3.Row, name: str, username:
         sets.append("name = ?")
         params.append(name)
     current = str(row["username"] or "").strip()
-    if not current and username and not _username_known(conn, username):
+    same_video = video_id is not None and int(row["video_id"]) == video_id
+    same_person = (
+        not saved_name
+        or not name
+        or name_key(saved_name) == name_key(name)
+        or _name_extends(saved_name, name)
+        or _name_extends(name, saved_name)
+    )
+    if (
+        same_video
+        and same_person
+        and current
+        and username
+        and username != current
+        and lookalike_handles(current.lstrip("@"), username.lstrip("@"))
+        and not _username_known(conn, username)
+    ):
+        sets.append("username = ?")
+        params.append(username)
+        sets.append("username_key = ?")
+        params.append(username_key(username))
+        current = username
+    elif not current and username and not _username_known(conn, username):
         sets.append("username = ?")
         params.append(username)
         sets.append("username_key = ?")
@@ -2642,14 +2681,14 @@ def _remember_new(
     reason: str,
     video_id: int,
 ) -> bool:
-    """Thêm số hướng sau chưa có. Số đã có thì chỉ điền ô trống, không đè tên hoặc @id."""
+    """Thêm số hướng sau chưa có. Số đã có thì điền ô trống hoặc sửa @id đọc nhầm của chính video đó."""
     phone = _cell(phone)
     name = _cell(name)
     username = _cell(username)
     if phone:
-        existing = _result_by_phone(conn, phone, "id, name, username, bucket")
+        existing = _result_by_phone(conn, phone, "id, name, username, bucket, video_id")
         if existing is not None:
-            _fill_blank(conn, existing, name, username)
+            _fill_blank(conn, existing, name, username, video_id)
             return False
     if username and _username_known(conn, username):
         username = ""
@@ -2667,7 +2706,7 @@ def _remember_new(
 
 
 def _catch_missed_rows(conn: sqlite3.Connection, video_id: int, table: Table) -> int:
-    """Hướng 2 và hướng 3 thêm số mới vào bảng kết quả. Không xóa và không đè dòng đã có."""
+    """Hướng 2 và hướng 3 thêm số mới. Dòng đã có chỉ được điền chỗ trống hoặc sửa @id đọc nhầm."""
     added = 0
     for row in table.rows:
         if _remember_new(conn, row.phone, row.name, row.username, BUCKET_OK, "", video_id):
@@ -2726,11 +2765,15 @@ def video_pass_reads(db_path: Path, video_id: int) -> dict[str, object]:
 
 
 def _direction_one_busy(conn: sqlite3.Connection) -> bool:
-    """Video mới hoặc lần kiểm tay còn việc thì chưa xếp thêm hướng sau."""
+    """Video mới hoặc lần kiểm tay còn việc trên máy chủ thì chưa xếp thêm hướng sau.
+
+    Video PC đang giữ không chặn hướng 2 và hướng 3. PC chỉ đọc hướng 1. Máy chủ
+    rảnh thì đọc hai hướng sau, không đợi PC trả hết video.
+    """
     row = conn.execute(
         """
         SELECT 1 FROM videos
-        WHERE status IN ('uploading', 'queued', 'running', 'pc')
+        WHERE status IN ('uploading', 'queued', 'running')
           AND COALESCE(check_pass, 0) NOT IN (?, ?)
         LIMIT 1
         """,
@@ -2920,7 +2963,7 @@ def _third_still_waiting(conn: sqlite3.Connection) -> bool:
         """
         SELECT 1 FROM videos
         WHERE (
-            status IN ('uploading', 'queued', 'running', 'pc')
+            status IN ('uploading', 'queued', 'running')
             AND COALESCE(check_pass, 0) != ?
         ) OR (
             status = 'done' AND path != ''
@@ -3151,6 +3194,8 @@ def offer_catchup_retry(db_path: Path) -> int | None:
     """Khi hai hướng sau không còn video mới để xếp, đọc lại một video đã lỗi vài lần.
 
     Video mới vẫn được xếp trước. File không còn thì chưa tính là đã đọc.
+    Quá CATCHUP_IDLE_CAP lần thì dừng và đánh là chưa đọc được, để một file hỏng
+    không quay vòng mãi. Nút đọc lại trên trang đưa video về từ đầu.
     """
     init_db(db_path)
     with connect(db_path) as conn:
@@ -3170,6 +3215,26 @@ def offer_catchup_retry(db_path: Path) -> int | None:
         if active is not None:
             conn.execute("ROLLBACK")
             return None
+        conn.execute(
+            """
+            UPDATE videos
+            SET second_absent = 1
+            WHERE status = 'done' AND COALESCE(second_done, 0) = 0
+              AND COALESCE(second_absent, 0) = 0
+              AND COALESCE(second_tries, 0) >= ?
+            """,
+            (CATCHUP_IDLE_CAP,),
+        )
+        conn.execute(
+            """
+            UPDATE videos
+            SET third_absent = 1
+            WHERE status = 'done' AND COALESCE(third_done, 0) = 0
+              AND COALESCE(third_absent, 0) = 0
+              AND COALESCE(third_tries, 0) >= ?
+            """,
+            (CATCHUP_IDLE_CAP,),
+        )
         rows = conn.execute(
             """
             SELECT id, path,
@@ -3184,10 +3249,12 @@ def offer_catchup_retry(db_path: Path) -> int | None:
                   COALESCE(second_done, 0) = 0
                   AND COALESCE(second_absent, 0) = 0
                   AND COALESCE(second_tries, 0) >= ?
+                  AND COALESCE(second_tries, 0) < ?
                 ) OR (
                   COALESCE(third_done, 0) = 0
                   AND COALESCE(third_absent, 0) = 0
                   AND COALESCE(third_tries, 0) >= ?
+                  AND COALESCE(third_tries, 0) < ?
                   AND (
                     COALESCE(second_done, 0) = 1
                     OR COALESCE(second_tries, 0) >= ?
@@ -3197,7 +3264,7 @@ def offer_catchup_retry(db_path: Path) -> int | None:
             ORDER BY which, id
             LIMIT 10
             """,
-            (PASS_TRY_CAP, PASS_TRY_CAP, PASS_TRY_CAP),
+            (PASS_TRY_CAP, CATCHUP_IDLE_CAP, PASS_TRY_CAP, CATCHUP_IDLE_CAP, PASS_TRY_CAP),
         ).fetchall()
         chosen: int | None = None
         for row in rows:
@@ -3282,6 +3349,32 @@ def sights_as_frames(sights: list[object]) -> list[_SightFrame]:
     return frames
 
 
+def _drop_replaced_saved(conn: sqlite3.Connection, video_id: int, table: Table) -> None:
+    """Bỏ dòng đủ ba ô của chính video này mà lần đọc mới không còn thấy.
+
+    Lần đọc rỗng không xóa gì: một lần hỏng không được xóa kết quả đang có.
+    Dòng của video khác giữ nguyên.
+    """
+    fresh: set[str] = set()
+    for row in table.rows:
+        cell = _cell(row.phone)
+        if cell:
+            fresh.add(cell)
+        fresh.update(_phone_lookup_keys(row.phone))
+    if not fresh:
+        return
+    existing = conn.execute(
+        "SELECT id, phone FROM results WHERE video_id = ? AND bucket = ?",
+        (video_id, BUCKET_OK),
+    ).fetchall()
+    for row in existing:
+        phone = str(row["phone"] or "")
+        keys = set(_phone_lookup_keys(phone))
+        keys.add(phone)
+        if keys.isdisjoint(fresh):
+            conn.execute("DELETE FROM results WHERE id = ?", (int(row["id"]),))
+
+
 def finish(
     db_path: Path,
     video_id: int,
@@ -3346,6 +3439,7 @@ def finish(
                 conn.execute("UPDATE videos SET third_done = 1 WHERE id = ?", (video_id,))
         else:
             _archive_pass(conn, video_id, 1, table)
+            _drop_replaced_saved(conn, video_id, table)
             conn.execute("DELETE FROM results WHERE video_id = ? AND bucket != ?", (video_id, BUCKET_OK))
             for row in table.rows:
                 _put(conn, row.phone, row.name, row.username, BUCKET_OK, "", video_id, upgrade=True)

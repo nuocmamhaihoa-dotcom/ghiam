@@ -54,6 +54,9 @@ class TextTests(unittest.TestCase):
         self.assertEqual(normalize_phone("0919313090"), "0919313090")
         self.assertEqual(normalize_phone("09193130ó0"), "0919313060")
         self.assertEqual(normalize_phone("0123456789"), "")
+        self.assertEqual(normalize_phone("982117072"), "0982117072")
+        self.assertEqual(normalize_phone("0084982117072"), "0982117072")
+        self.assertEqual(normalize_phone("0241234567"), "")
         self.assertTrue(looks_like_phone("0919 313 090"))
         self.assertFalse(looks_like_phone("Thoa 6736599813370"))
         self.assertEqual(find_handle("(@truc31798"), "@truc31798")
@@ -636,6 +639,20 @@ class PlanTests(unittest.TestCase):
             self.assertEqual(len(found), 1)
             self.assertAlmostEqual(found[0][1], 0.75, delta=0.05)
             self.assertEqual(extract_midpoints(Path(tmp) / "missing.mp4", Path(tmp), [(0.0, 1.0)]), [])
+
+    def test_a_full_disk_while_taking_mid_frames_is_reported(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            video = Path(tmp) / "in.mp4"
+            video.write_bytes(b"video")
+            done = subprocess.CompletedProcess(args=[], returncode=1, stdout="", stderr="No space left on device")
+            with (
+                patch("doc_video.video.subprocess.run", return_value=done),
+                patch("doc_video.video.probe_duration", return_value=2.0),
+                patch("doc_video.video.shutil.which", return_value="ffmpeg"),
+            ):
+                with self.assertRaises(OSError) as caught:
+                    extract_midpoints(video, Path(tmp), [(0.4, 1.1)])
+            self.assertEqual(caught.exception.errno, 28)
 
 
 class EngineTests(unittest.TestCase):
