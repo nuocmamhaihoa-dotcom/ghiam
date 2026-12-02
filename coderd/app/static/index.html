@@ -335,6 +335,7 @@
       <button class="icon" id="close-sidebar" type="button" aria-label="Đóng menu">✕</button>
     </div>
     <button class="new-chat" id="new-session" type="button">Đoạn chat mới</button>
+    <button class="new-chat" id="fork-session" type="button">Nhân bản đoạn này</button>
     <div id="sessions"></div>
     <div id="worker">Máy đang mở</div>
   </aside>
@@ -357,6 +358,9 @@
       <div id="chips">
         <button type="button" data-q="xem những file đã đổi">File đã đổi</button>
         <button type="button" data-q="/map">Bản đồ repo</button>
+        <button type="button" data-q="/plan xem những file đã đổi">Kế hoạch</button>
+        <button type="button" data-q="/lam">Làm</button>
+        <button type="button" data-q="/undo">Hoàn tác</button>
         <button type="button" data-q="/tim git commit">Tìm lệnh</button>
         <button type="button" data-q="/cong-cu">Công cụ</button>
         <button type="button" data-q="chạy kiểm thử">Chạy test</button>
@@ -587,6 +591,13 @@ async function refreshMessages() {
     return;
   }
   const response = await fetch("/v1/sessions/" + sessionId + "/messages", {headers: headers()});
+  if (response.status === 404) {
+    sessionId = "";
+    localStorage.removeItem("coderd.session");
+    lastMessageKey = "";
+    renderMessages([]);
+    return;
+  }
   if (!response.ok) return;
   showError("");
   const messages = await response.json();
@@ -641,6 +652,25 @@ document.querySelector("#new-session").onclick = async () => {
   composer.focus();
 };
 
+document.querySelector("#fork-session").onclick = async () => {
+  if (!sessionId) {
+    await document.querySelector("#new-session").onclick();
+    return;
+  }
+  const response = await fetch("/v1/sessions/" + sessionId + "/fork", {method: "POST", headers: headers()});
+  if (!response.ok) {
+    showError("không nhân bản được");
+    return;
+  }
+  sessionId = (await response.json()).id;
+  localStorage.setItem("coderd.session", sessionId);
+  lastMessageKey = "";
+  lastSessionKey = "";
+  setMenu(false);
+  await refreshAll();
+  composer.focus();
+};
+
 document.querySelector("#chips").onclick = (event) => {
   const button = event.target.closest("button");
   if (!button) return;
@@ -656,11 +686,21 @@ document.querySelector("#send-form").onsubmit = async (event) => {
   if (!sessionId) {
     await document.querySelector("#new-session").onclick();
   }
-  const response = await fetch("/v1/sessions/" + sessionId + "/messages", {
+  let response = await fetch("/v1/sessions/" + sessionId + "/messages", {
     method: "POST",
     headers: headers(),
     body: JSON.stringify({text})
   });
+  if (response.status === 404) {
+    sessionId = "";
+    localStorage.removeItem("coderd.session");
+    await document.querySelector("#new-session").onclick();
+    response = await fetch("/v1/sessions/" + sessionId + "/messages", {
+      method: "POST",
+      headers: headers(),
+      body: JSON.stringify({text})
+    });
+  }
   if (!response.ok) {
     showError("không gửi được");
     return;

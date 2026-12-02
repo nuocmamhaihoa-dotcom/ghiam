@@ -6,6 +6,15 @@ import threading
 import urllib.error
 import urllib.request
 
+from worker.adopt import (
+    compact_history,
+    compact_memory,
+    project_rules,
+    remember,
+    snapshot,
+    task_question,
+    undo_last,
+)
 from worker.scene import needs_model_tools, plan_scene, render_scene
 from worker.tools import run_cmd, run_tool, schemas
 from worker.use import use_context, vietnamese_lessons
@@ -204,14 +213,9 @@ def collect_turn(workspace: Workspace, text: str, complete=None) -> str:
 
 def system_prompt(workspace: Workspace, question: str = "") -> str:
     text = SYSTEM
-    try:
-        memory = workspace.resolve(".coderd/memory.md")
-    except PermissionError:
-        return text
-    if memory.is_file():
-        note = memory.read_text(encoding="utf-8", errors="replace")[:800].strip()
-        if note:
-            text += "\nGhi nhớ:\n" + note
+    rules = project_rules(workspace.root)
+    if rules:
+        text += "\nQuy tắc dự án:\n" + rules
     try:
         lessons = workspace.resolve("learn/kinh-nghiem.md")
     except PermissionError:
@@ -246,6 +250,20 @@ def run_turn(
 
     scene = plan_scene(workspace.root, text)
     if scene is not None:
+        if scene.kind == "undo":
+            emit("text", undo_last(workspace.root))
+            finish("done", "")
+            return
+        if scene.kind == "snapshot":
+            note = snapshot(workspace.root) or "không lưu được mốc"
+            emit("text", note)
+            finish("done", "")
+            return
+        if scene.kind == "compact":
+            emit("text", compact_memory(workspace.root, history))
+            finish("done", "")
+            return
+        remember(workspace.root, task_question(text, scene, workspace.root), scene)
         emit("text", render_scene(scene, workspace.root))
         for step in scene.steps:
             if cancel.is_set():
@@ -268,11 +286,8 @@ def run_turn(
         return
 
     messages: list[dict] = [{"role": "system", "content": system_prompt(workspace, text)}]
-    for item in (history or [])[-4:]:
-        role = item.get("role")
-        content = str(item.get("content") or "")
-        if role in {"user", "assistant"} and content:
-            messages.append({"role": role, "content": content[:400]})
+    for item in compact_history(history):
+        messages.append({"role": item["role"], "content": item["content"]})
     messages.append({"role": "user", "content": text})
     tool_schema = schemas() if needs_model_tools(text) else []
     seen: set[str] = set()

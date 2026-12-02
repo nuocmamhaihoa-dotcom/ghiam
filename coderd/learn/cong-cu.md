@@ -19,6 +19,6 @@ Không làm trên máy 1.9 GB RAM:
 - OpenHands / browser-agent nặng
 - Fine-tune trọng số 0.5B
 
-Danh sách đầy đủ phần mềm + tính năng học được: `learn/thi-truong.md`. Gõ `/thi-truong`.
+Danh sách đầy đủ: `learn/thi-truong.md`. Gõ `/thi-truong`. Đã gắn `/plan` `/lam` `/undo` `/tiep` `/giai` `/tom-tat` và nhân bản đoạn chat.
 
 Cách dùng: nói tiếng Việt, hoặc gõ slash. Cline/Continue trỏ `base_url` về `http://máy:8090/v1` và token cookie/Bearer.

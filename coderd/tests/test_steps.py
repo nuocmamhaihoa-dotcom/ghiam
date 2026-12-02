@@ -80,6 +80,8 @@ class ApiTests(unittest.TestCase):
         self.assertIn('id="chips"', page.text)
         self.assertIn("/map", page.text)
         self.assertIn("/cong-cu", page.text)
+        self.assertIn("/plan", page.text)
+        self.assertIn("fork-session", page.text)
         self.assertIn('id="scrim"', page.text)
         self.assertIn("close-sidebar", page.text)
         self.assertIn("top-new", page.text)
@@ -287,7 +289,7 @@ class LocalApiTests(unittest.TestCase):
         texts = "\n".join(event["payload"] for event in done["events"] if event["kind"] == "text")
         self.assertIn("Aider", texts)
         self.assertIn("/map", texts)
-        self.assertIn("Plan rồi mới Act", texts)
+        self.assertIn("/plan", texts)
         denied = self.client.post("/v1/chat/completions", json={"messages": [{"role": "user", "content": "/map"}]})
         self.assertEqual(denied.status_code, 401)
         reply = self.client.post(
@@ -492,7 +494,7 @@ class WorkerTests(unittest.TestCase):
             listed = plan_scene(root, "/thi-truong")
             self.assertIsNotNone(listed)
             assert listed is not None
-            self.assertIn("Plan rồi mới Act", listed.extra)
+            self.assertIn("/plan", listed.extra)
             features = plan_scene(
                 root,
                 "tìm tất cả các phần mềm có tính năng tương tự trên thị trường liệt kê các tính năng có thể học tập họ",

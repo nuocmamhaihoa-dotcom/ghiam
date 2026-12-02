@@ -132,6 +132,14 @@ def create_app() -> FastAPI:
             raise HTTPException(status_code=404, detail="không có phiên")
         return db.list_messages(database, session_id)
 
+    @application.post("/v1/sessions/{session_id}/fork")
+    def fork_session(session_id: str, request: Request) -> dict:
+        require_user(request)
+        item = db.fork_session(database, session_id)
+        if item is None:
+            raise HTTPException(status_code=404, detail="không có phiên")
+        return item
+
     @application.post("/v1/sessions/{session_id}/messages")
     async def post_message(session_id: str, request: Request) -> dict:
         require_user(request)

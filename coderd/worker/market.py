@@ -3,6 +3,7 @@ from __future__ import annotations
 import re
 from pathlib import Path
 
+from worker.adopt import fill_placeholders
 from worker.commands import GROUPS, _read_group
 from worker.scene import Scene, Step, _ensure_store, _load_groups, _steps_for, _stems, is_safe
 from worker.use import _match_skills
@@ -35,15 +36,14 @@ Coderd lấy cách làm của các công cụ độc lập trên thị trường
 - Open Interpreter / sgpt: nói tiếng Việt → ghép lệnh.
 - Open WebUI / Cline: `POST /v1/chat/completions`. CLI: `python -m worker.ask`.
 
-Có thể học tiếp (vừa 1.9 GB RAM):
-- Plan rồi mới Act (Cline, Claude `/plan`).
-- `/undo` + commit trước khi sửa (Aider, Cline checkpoint).
-- File quy tắc `AGENTS.md` / `.coderd/memory.md` (Goose hints, Claude.md).
-- Resume đoạn chat (Codex `--continue`).
-- Giải thích cờ lệnh từ kho local (explainshell).
+Đã học thêm (vừa 1.9 GB RAM):
+- `/plan` rồi `/lam` (Cline / Claude).
+- `/undo` mốc shadow git trước khi ghi file (Aider / Cline).
+- Đọc `AGENTS.md` / `.coderd/memory.md`.
+- `/tiep` việc trước; nhân bản đoạn chat (`POST /v1/sessions/{id}/fork`).
+- `/giai git status --short` (explainshell local).
 - Điền `{{file}}` như navi.
-- Nhân bản đoạn chat (LibreChat).
-- Tóm tắt lịch sử khi dài (Claude `/compact`) vì cửa sổ 0.5B chỉ 2048 token.
+- `/tom-tat` ghi nhớ ngắn; lịch sử chat được rút trước khi gọi 0.5B.
 
 Không làm: Tabby/Copilot Tab (GPU), OpenHands/Devin browser-agent, MCP nặng, fine-tune 0.5B, khóa API thuê.
 
@@ -189,19 +189,21 @@ def _search_scene(root: Path, query: str) -> Scene:
     lines = [f"Kết quả cho «{query}» (navi / tldr / howdoi trên kho local):"]
     for _score, command, meaning, group in hits:
         skills = _match_skills(" ".join(command.split()[:2]), stems)
+        command = fill_placeholders(command, root, query)
+        leftover = any(mark in command for mark in ("{{", "<file", "<path"))
         steps.append(
             Step(
                 command=command,
                 meaning=meaning,
                 group=group,
-                run=is_safe(command),
+                run=(not leftover) and is_safe(command, root),
                 skill=skills[0] if skills else "",
             )
         )
         lines.append(f"- `{command}` — {meaning} — learn/lenh/{group}.md")
     if not hits:
         prefixes = [query]
-        steps = _steps_for(prefixes, groups, stems, True)
+        steps = _steps_for(prefixes, groups, stems, True, root, query)
         if not steps:
             lines.append("Không thấy lệnh khớp. Nói việc cụ thể hơn, ví dụ «làm sao để git pull».")
     return Scene(title="Tìm lệnh", steps=steps, extra="\n".join(lines))
@@ -247,13 +249,13 @@ def plan_market(root: Path, question: str) -> Scene | None:
         _ensure_store(root)
         groups = _load_groups(root)
         stems = _stems(root)
-        return Scene(title="Chạy bài kiểm thử", steps=_steps_for(["python3 -m pytest"], groups, stems, True))
+        return Scene(title="Chạy bài kiểm thử", steps=_steps_for(["python3 -m pytest"], groups, stems, True, root))
     if cmd == "/diff":
         _ensure_store(root)
         groups = _load_groups(root)
         stems = _stems(root)
         return Scene(
             title="Xem chỗ đã đổi",
-            steps=_steps_for(["git status --short", "git diff --stat"], groups, stems, True),
+            steps=_steps_for(["git status --short", "git diff --stat"], groups, stems, True, root),
         )
     return None

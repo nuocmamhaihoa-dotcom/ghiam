@@ -7,6 +7,7 @@ import threading
 import time
 from pathlib import Path
 
+from worker.adopt import denied, snapshot
 from worker.workspace import Workspace
 
 CAP = 32768
@@ -101,6 +102,8 @@ def run_cmd(
         return {"error": "lệnh trống", "exit_code": 126, "stdout": "", "stderr": ""}
     if len(command) > 4000:
         return {"error": "lệnh quá dài", "exit_code": 126, "stdout": "", "stderr": ""}
+    if denied(command):
+        return {"error": "lệnh bị chặn", "exit_code": 126, "stdout": "", "stderr": ""}
     proc = subprocess.Popen(
         command,
         shell=True,
@@ -169,6 +172,7 @@ def run_tool(workspace: Workspace, name: str, args: dict, cancel: threading.Even
                 return {"error": "nội dung quá lớn"}
             target = workspace.resolve(str(args.get("path") or ""))
             target.parent.mkdir(parents=True, exist_ok=True)
+            snapshot(workspace.root)
             target.write_text(content, encoding="utf-8")
             return {"path": str(args.get("path")), "bytes": len(content.encode("utf-8"))}
         if name == "run_cmd":

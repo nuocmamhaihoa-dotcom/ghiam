@@ -114,6 +114,7 @@ class Scene:
     title: str
     steps: list[Step]
     extra: str = ""
+    kind: str = ""
 
 
 def needs_model_tools(question: str) -> bool:
@@ -124,16 +125,18 @@ def needs_model_tools(question: str) -> bool:
     return bool(re.search(r"tạo |viết |ghi file|hello|\.py", low))
 
 
-def is_safe(command: str) -> bool:
+def is_safe(command: str, root: Path | None = None) -> bool:
+    from worker.adopt import denied, extra_safe  # circular: adopt imports is_safe
+
     low = " ".join((command or "").strip().lower().split())
-    if not low:
+    if not low or denied(command):
         return False
     for head in _SAFE_HEADS:
         if low == head.strip() or low.startswith(head):
             if head == "ls" and not (low == "ls" or low.startswith("ls ") or low.startswith("ls-")):
                 continue
             return True
-    return False
+    return extra_safe(command, root)
 
 
 def _has_term(text: str, term: str) -> bool:
@@ -163,9 +166,9 @@ def command_counts(root: Path) -> list[tuple[str, str, int]]:
 
 
 def _usable(command: str) -> bool:
-    if not command or any(mark in command for mark in "<>{}"):
+    if not command:
         return False
-    return len(command) <= 80
+    return len(command) <= 120
 
 
 def _pick(prefix: str, groups: dict[str, list[tuple[str, str, str]]]) -> tuple[str, str, str]:
@@ -229,7 +232,8 @@ def _help_scene() -> Scene:
         "Không cần PC, không cần API thuê. Model local chỉ dùng khi ghi file hoặc việc chưa có kịch bản.",
         "Nói việc lập trình bằng tiếng Việt, tôi tự tìm lệnh trong learn/lenh/ và ghép kịch bản.",
         "Lấy cách Aider/Goose/navi/Cody: `/map`, `/tim git commit`, `/grep tên`, `/cong-cu`, `/thi-truong`, `/test`.",
-        "Công cụ khác trỏ `POST /v1/chat/completions`. CLI: `python -m worker.ask \"xem những file đã đổi\"`.",
+        "`/plan` lập kịch bản chưa chạy, `/lam` chạy, `/undo` hoàn tác, `/tiep` việc trước, `/giai lệnh`, `/tom-tat`.",
+        "Nhân bản đoạn: nút trên menu. Công cụ khác trỏ `POST /v1/chat/completions`. CLI: `python -m worker.ask`.",
     ]
     return Scene(title="Chạy độc lập", steps=[], extra="\n".join(lines))
 
@@ -259,29 +263,36 @@ def _steps_for(
     groups: dict[str, list[tuple[str, str, str]]],
     stems: list[str],
     run_ok: bool,
+    root: Path | None = None,
+    question: str = "",
 ) -> list[Step]:
+    from worker.adopt import fill_placeholders  # circular: adopt imports Step
+
     steps: list[Step] = []
     seen: set[str] = set()
     for prefix in prefixes:
         command, meaning, group = _pick(prefix, groups)
+        if root is not None:
+            command = fill_placeholders(command, root, question)
         key = command.lower()
         if not command or key in seen:
             continue
         seen.add(key)
+        leftover = any(mark in command for mark in ("{{", "<file", "<path"))
         skills = _match_skills(" ".join(command.split()[:2]), stems)
         steps.append(
             Step(
                 command=command,
                 meaning=meaning,
                 group=group,
-                run=run_ok and is_safe(command),
+                run=run_ok and (not leftover) and is_safe(command, root),
                 skill=skills[0] if skills else "",
             )
         )
     return steps
 
 
-def plan_scene(root: Path, question: str) -> Scene | None:
+def _plan_core(root: Path, question: str) -> Scene | None:
     text = (question or "").strip()
     if not text or _WRITE.search(text):
         return None
@@ -307,7 +318,7 @@ def plan_scene(root: Path, question: str) -> Scene | None:
         return _index_scene(root)
     for keys, prefixes, title in _CHAINS:
         if any(key in low for key in keys):
-            return Scene(title=title, steps=_steps_for(list(prefixes), groups, stems, True))
+            return Scene(title=title, steps=_steps_for(list(prefixes), groups, stems, True, root, text))
     scored = _score_gloss(low)
     prefixes: list[str] = []
     seen: set[str] = set()
@@ -323,7 +334,7 @@ def plan_scene(root: Path, question: str) -> Scene | None:
             break
     if prefixes:
         title = scored[0][2] if scored else "Kịch bản lệnh"
-        return Scene(title=title, steps=_steps_for(prefixes, groups, stems, True))
+        return Scene(title=title, steps=_steps_for(prefixes, groups, stems, True, root, text))
     group_hits: list[str] = []
     for name, title in GROUPS:
         label = title.split("—")[0].strip().lower()
@@ -341,7 +352,7 @@ def plan_scene(root: Path, question: str) -> Scene | None:
                     command=command,
                     meaning=meaning,
                     group=name,
-                    run=is_safe(command),
+                    run=is_safe(command, root),
                     skill=skills[0] if skills else "",
                 )
             )
@@ -350,12 +361,24 @@ def plan_scene(root: Path, question: str) -> Scene | None:
     return None
 
 
+def plan_scene(root: Path, question: str) -> Scene | None:
+    from worker.adopt import wrap_plan  # circular: adopt imports Scene
+
+    return wrap_plan(root, question, _plan_core)
+
+
 def render_scene(scene: Scene, root: Path | None = None) -> str:
     parts: list[str] = []
     if scene.title:
         parts.append("Kịch bản: " + scene.title)
     if scene.extra:
         parts.append(scene.extra.strip())
+    if root is not None and (scene.steps or scene.kind in {"plan", "act"}):
+        from worker.adopt import project_rules  # circular: adopt imports Scene
+
+        rules = project_rules(root, 400)
+        if rules:
+            parts.append("Quy tắc dự án:\n" + rules)
     if scene.steps:
         numbered: list[str] = []
         for index, step in enumerate(scene.steps, 1):

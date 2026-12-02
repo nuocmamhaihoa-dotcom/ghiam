@@ -82,6 +82,36 @@ def create_session(path: Path) -> dict:
     return item
 
 
+def fork_session(path: Path, session_id: str) -> dict | None:
+    source = get_session(path, session_id)
+    if source is None:
+        return None
+    dest = create_session(path)
+    messages = list_messages(path, session_id)
+    with session(path) as conn:
+        for item in messages:
+            new_mid = new_id()
+            conn.execute(
+                """
+                INSERT INTO messages (id, session_id, role, body, state, created_at)
+                VALUES (?, ?, ?, ?, ?, ?)
+                """,
+                (new_mid, dest["id"], item["role"], item["body"], item["state"], now()),
+            )
+            for event in item.get("events") or []:
+                conn.execute(
+                    "INSERT INTO events (id, message_id, kind, payload, created_at) VALUES (?, ?, ?, ?, ?)",
+                    (
+                        new_id(),
+                        new_mid,
+                        str(event.get("kind") or ""),
+                        str(event.get("payload") or "")[:65536],
+                        now(),
+                    ),
+                )
+    return dest
+
+
 def list_sessions(path: Path) -> list[dict]:
     with session(path) as conn:
         rows = conn.execute("SELECT id, created_at FROM sessions ORDER BY created_at DESC, id DESC").fetchall()
