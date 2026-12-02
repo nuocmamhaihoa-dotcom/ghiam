@@ -1,10 +1,12 @@
 # Điều khiển fb-poller trên Windows
 param(
   [Parameter(Position = 0)]
-  [ValidateSet("start", "stop", "restart", "status", "import", "probe", "help")]
+  [ValidateSet("start", "stop", "restart", "status", "import", "probe", "clean", "help")]
   [string]$Command = "help",
   [int]$Limit = 10,
-  [int]$Workers = 2
+  [int]$Workers = 2,
+  [switch]$Apply,
+  [switch]$Yes
 )
 
 $Root = Split-Path -Parent (Split-Path -Parent $MyInvocation.MyCommand.Path)
@@ -67,9 +69,18 @@ switch ($Command) {
     Ensure-Installed
     & $Fb probe --limit $Limit --workers $Workers
   }
+  "clean" {
+    Ensure-Installed
+    $cleanArgs = @("clean")
+    if ($Apply) { $cleanArgs += "--apply" }
+    if ($Yes) { $cleanArgs += "--yes" }
+    & $Fb @cleanArgs
+  }
   default {
     Write-Host @"
-fb-poller-ctl.ps1 start|stop|restart|status|import|probe
+fb-poller-ctl.ps1 start|stop|restart|status|import|probe|clean
+  clean         xem rác, chưa xoá
+  clean -Apply -Yes   dọn thật
 "@
   }
 }
