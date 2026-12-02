@@ -7,7 +7,7 @@ import unittest
 from pathlib import Path
 
 from doc_video.video import THIRD_PHASE, _ffmpeg_command, catchup_phase
-from control_plane.screen_table import Review, Row, Table
+from control_plane.screen_table import Review, Row, Table, Unopened
 from control_plane.video_store import (
     PASS_SECOND,
     PASS_THIRD,
@@ -23,6 +23,7 @@ from control_plane.video_store import (
     park_third_pass,
     pc_queue_ready,
     queue_order,
+    video_pass_reads,
 )
 
 
@@ -277,6 +278,61 @@ class ThirdPassTests(unittest.TestCase):
         self.assertTrue(defer_for_disk(self.db, video_id, "phieu"))
         status, check_pass, second_done, third_done, _error = self._flags(video_id)
         self.assertEqual((status, check_pass, second_done, third_done), ("queued", PASS_THIRD, 1, 0))
+
+    def test_three_directions_store_every_reading_and_keep_filled_fields(self) -> None:
+        video_id = self._video("a.mp4", "running")
+        self.assertTrue(
+            finish(
+                self.db,
+                video_id,
+                Table(
+                    rows=[Row("0901111222", "Nguyễn An", ""), Row("0988000111", "Một", "@mot")],
+                    unopened=[Unopened("0902222333", "Chưa")],
+                ),
+            )
+        )
+        with connect(self.db) as conn:
+            conn.execute(
+                "UPDATE videos SET status = 'running', check_pass = ? WHERE id = ?",
+                (PASS_SECOND, video_id),
+            )
+        self.assertTrue(
+            finish(
+                self.db,
+                video_id,
+                Table(
+                    rows=[
+                        Row("0901111222", "Tên khác", "@an.moi"),
+                        Row("0988000111", "Một", "@mot"),
+                        Row("0913333444", "Mới", "@mot"),
+                    ]
+                ),
+            )
+        )
+        with connect(self.db) as conn:
+            conn.execute(
+                "UPDATE videos SET status = 'running', check_pass = ? WHERE id = ?",
+                (PASS_THIRD, video_id),
+            )
+        self.assertTrue(
+            finish(
+                self.db,
+                video_id,
+                Table(rows=[Row("0901111222", "Nguyễn An", "@an.moi"), Row("0977000111", "Ba", "@ba.id")]),
+            )
+        )
+        saved = video_pass_reads(self.db, video_id)
+        self.assertEqual(saved["counts"], {"1": 3, "2": 3, "3": 2})
+        second = [str(item["phone"]) for item in saved["items"] if item["pass"] == 2]
+        self.assertEqual(second, ["0901111222", "0988000111", "0913333444"])
+        with connect(self.db) as conn:
+            rows = conn.execute("SELECT phone, name, username FROM results ORDER BY id").fetchall()
+        found = {str(row["phone"]): (str(row["name"]), str(row["username"])) for row in rows}
+        self.assertEqual(found["0901111222"], ("Nguyễn An", "@an.moi"))
+        self.assertEqual(found["0988000111"], ("Một", "@mot"))
+        self.assertEqual(found["0913333444"], ("Mới", ""))
+        self.assertEqual(found["0977000111"], ("Ba", "@ba.id"))
+        self.assertEqual(found["0902222333"], ("Chưa", ""))
 
 
 if __name__ == "__main__":

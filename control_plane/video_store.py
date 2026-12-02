@@ -331,6 +331,7 @@ def init_db(db_path: Path) -> None:
         _ensure_video_device_column(conn)
         _ensure_pc_columns(conn)
         _ensure_check_columns(conn)
+        _ensure_pass_reads(conn)
         _ensure_reader_column(conn)
         _ensure_fleet_columns(conn)
         conn.execute("CREATE INDEX IF NOT EXISTS idx_results_created ON results(created_at)")
@@ -414,6 +415,29 @@ def _ensure_check_columns(conn: sqlite3.Connection) -> None:
             _add_column(conn, "results", name, kind)
     conn.execute("CREATE INDEX IF NOT EXISTS idx_results_checked ON results(checked) WHERE checked != ''")
     conn.execute("UPDATE results SET updated_at = created_at WHERE updated_at IS NULL OR updated_at = ''")
+
+
+def _ensure_pass_reads(conn: sqlite3.Connection) -> None:
+    """Mỗi hướng quét lưu đủ dòng nó đọc được. Bảng kết quả vẫn một số một dòng."""
+    conn.execute(
+        """
+        CREATE TABLE IF NOT EXISTS pass_reads (
+          id INTEGER PRIMARY KEY,
+          video_id INTEGER NOT NULL,
+          read_pass INTEGER NOT NULL,
+          phone TEXT NOT NULL DEFAULT '',
+          name TEXT NOT NULL DEFAULT '',
+          username TEXT NOT NULL DEFAULT '',
+          username_key TEXT NOT NULL DEFAULT '',
+          bucket INTEGER NOT NULL,
+          reason TEXT NOT NULL DEFAULT '',
+          created_at TEXT NOT NULL
+        )
+        """
+    )
+    conn.execute(
+        "CREATE INDEX IF NOT EXISTS idx_pass_reads_video ON pass_reads(video_id, read_pass, id)"
+    )
 
 
 def _ensure_reader_column(conn: sqlite3.Connection) -> None:
@@ -2087,6 +2111,65 @@ def _username_known(conn: sqlite3.Connection, username: str) -> bool:
     return hit is not None
 
 
+def _archive_pass(conn: sqlite3.Connection, video_id: int, read_pass: int, table: Table) -> int:
+    """Ghi mọi dòng một hướng vừa đọc. Không xóa lần đọc trước."""
+    now = utcnow()
+    saved = 0
+    found: list[tuple[str, str, str, int, str]] = []
+    for row in table.rows:
+        found.append((_cell(row.phone), _cell(row.name), _cell(row.username), BUCKET_OK, ""))
+    for item in table.review:
+        found.append(
+            (
+                _cell(item.phone),
+                _cell(item.contact_name or item.profile_name),
+                _cell(item.username),
+                BUCKET_REVIEW,
+                _cell(item.reason)[:500],
+            )
+        )
+    for item in table.unopened:
+        found.append((_cell(item.phone), _cell(item.name), "", BUCKET_UNOPENED, ""))
+    for phone, name, username, bucket, reason in found:
+        if not phone and not username:
+            continue
+        conn.execute(
+            """
+            INSERT INTO pass_reads (
+              video_id, read_pass, phone, name, username, username_key, bucket, reason, created_at
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+            """,
+            (video_id, read_pass, phone, name, username, username_key(username), bucket, reason, now),
+        )
+        saved += 1
+    return saved
+
+
+def _fill_blank(conn: sqlite3.Connection, row: sqlite3.Row, name: str, username: str) -> None:
+    """Điền ô đang trống. Tên hoặc @id đã có thì giữ nguyên."""
+    sets: list[str] = []
+    params: list[object] = []
+    if not str(row["name"] or "").strip() and name:
+        sets.append("name = ?")
+        params.append(name)
+    current = str(row["username"] or "").strip()
+    if not current and username and not _username_known(conn, username):
+        sets.append("username = ?")
+        params.append(username)
+        sets.append("username_key = ?")
+        params.append(username_key(username))
+        kept_name = str(row["name"] or "").strip() or name
+        if int(row["bucket"]) == BUCKET_UNOPENED and kept_name:
+            sets.append("bucket = ?")
+            params.append(BUCKET_OK)
+    if not sets:
+        return
+    sets.append("updated_at = ?")
+    params.append(utcnow())
+    params.append(int(row["id"]))
+    conn.execute(f"UPDATE results SET {', '.join(sets)} WHERE id = ?", params)
+
+
 def _remember_new(
     conn: sqlite3.Connection,
     phone: str,
@@ -2096,16 +2179,17 @@ def _remember_new(
     reason: str,
     video_id: int,
 ) -> bool:
-    """Thêm một dòng hướng 1 chưa có. Số đã có thì bỏ. @id đã có thì giữ số mới nhưng bỏ @id."""
+    """Thêm số hướng sau chưa có. Số đã có thì chỉ điền ô trống, không đè tên hoặc @id."""
     phone = _cell(phone)
     name = _cell(name)
     username = _cell(username)
     if phone:
         existing = conn.execute(
-            "SELECT 1 FROM results WHERE phone = ? AND phone != ''",
+            "SELECT id, name, username, bucket FROM results WHERE phone = ? AND phone != ''",
             (phone,),
         ).fetchone()
         if existing is not None:
+            _fill_blank(conn, existing, name, username)
             return False
     if username and _username_known(conn, username):
         username = ""
@@ -2123,7 +2207,7 @@ def _remember_new(
 
 
 def _catch_missed_rows(conn: sqlite3.Connection, video_id: int, table: Table) -> int:
-    """Hướng 2 và hướng 3 chỉ thêm dòng bị sót. Không sửa và không xóa dòng đã lưu."""
+    """Hướng 2 và hướng 3 thêm số mới vào bảng kết quả. Không xóa và không đè dòng đã có."""
     added = 0
     for row in table.rows:
         if _remember_new(conn, row.phone, row.name, row.username, BUCKET_OK, "", video_id):
@@ -2142,7 +2226,43 @@ def _catch_missed_rows(conn: sqlite3.Connection, video_id: int, table: Table) ->
     for item in table.unopened:
         if _remember_new(conn, item.phone, item.name, "", BUCKET_UNOPENED, "", video_id):
             added += 1
-    return added
+        return added
+
+
+def video_pass_reads(db_path: Path, video_id: int) -> dict[str, object]:
+    """Mọi dòng ba hướng đã lưu của một video. Không đọc video khác."""
+    init_db(db_path)
+    with connect(db_path) as conn:
+        rows = conn.execute(
+            """
+            SELECT read_pass, phone, name, username, bucket, reason
+            FROM pass_reads
+            WHERE video_id = ?
+            ORDER BY read_pass, id
+            """,
+            (video_id,),
+        ).fetchall()
+    counts = {1: 0, 2: 0, 3: 0}
+    items: list[dict[str, object]] = []
+    for row in rows:
+        read_pass = int(row["read_pass"])
+        if read_pass in counts:
+            counts[read_pass] += 1
+        items.append(
+            {
+                "pass": read_pass,
+                "phone": str(row["phone"] or ""),
+                "name": str(row["name"] or ""),
+                "username": str(row["username"] or ""),
+                "bucket": BUCKET_LABEL.get(int(row["bucket"]), ""),
+                "reason": str(row["reason"] or ""),
+            }
+        )
+    return {
+        "video_id": video_id,
+        "counts": {"1": counts[1], "2": counts[2], "3": counts[3]},
+        "items": items,
+    }
 
 
 def offer_second_pass(db_path: Path) -> int | None:
@@ -2393,6 +2513,7 @@ def finish(db_path: Path, video_id: int, table: Table, lease: str | None = None)
             _confirm_saved_rows(conn, video_id, table)
             saved = _mark_video_done(conn, video_id, lease, None)
         elif mode is not None and int(mode["check_pass"]) == PASS_SECOND:
+            _archive_pass(conn, video_id, PASS_SECOND, table)
             _catch_missed_rows(conn, video_id, table)
             saved = _mark_video_done(conn, video_id, lease, None)
             if saved:
@@ -2401,11 +2522,13 @@ def finish(db_path: Path, video_id: int, table: Table, lease: str | None = None)
                     (video_id,),
                 )
         elif mode is not None and int(mode["check_pass"]) == PASS_THIRD:
+            _archive_pass(conn, video_id, PASS_THIRD, table)
             _catch_missed_rows(conn, video_id, table)
             saved = _mark_video_done(conn, video_id, lease, None)
             if saved:
                 conn.execute("UPDATE videos SET third_done = 1 WHERE id = ?", (video_id,))
         else:
+            _archive_pass(conn, video_id, 1, table)
             conn.execute("DELETE FROM results WHERE video_id = ? AND bucket != ?", (video_id, BUCKET_OK))
             for row in table.rows:
                 _put(conn, row.phone, row.name, row.username, BUCKET_OK, "", video_id, upgrade=True)

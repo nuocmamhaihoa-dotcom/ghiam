@@ -121,6 +121,7 @@ from control_plane.video_store import (
     stop_full_check,
     touch_pc,
     touch_pc_many,
+    video_pass_reads,
     worker_count,
 )
 
@@ -728,6 +729,13 @@ async def upload_chunk(
     created["complete"] = True
     await run_in_threadpool(save_done, settings.video_dir, checked, created)
     return JSONResponse(created)
+
+
+@router.get("/v1/videos/{video_id}/reads")
+def video_reads(video_id: int, authorization: str | None = Header(default=None)) -> dict[str, object]:
+    """Mọi dòng hướng 1, hướng 2 và hướng 3 đã lưu của một video."""
+    _auth(authorization)
+    return video_pass_reads(settings.video_db_path, video_id)
 
 
 @router.post("/v1/videos/{video_id}/retry")
