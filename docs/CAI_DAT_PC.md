@@ -60,6 +60,17 @@ nano data/proxies_static.txt   # 1 proxy / dòng (http://user:pass@host:port)
 systemctl --user status fb-poller
 ```
 
+Service này có trần RAM (`MemoryHigh`, `MemoryMax`, `MemorySwapMax=0`), trần số process và `OOMScoreAdjust=500`. Hết RAM thì kernel dừng poller trước nginx và desktop. Poller không đẩy cả máy vào swap.
+
+Trên VPS, poller chạy bằng user `fb-poller`, không phải root:
+
+```bash
+sudo bash deploy/vps/install-poller-user.sh /opt/fb-poller
+sudo systemctl enable --now fb-poller
+```
+
+Lệnh cài chỉ tạo user và unit. Nó không tự bật poller. Giao diện dọn vẫn chạy bằng root vì cần quyền thu journal và cache gói.
+
 Gỡ:
 
 ```bash

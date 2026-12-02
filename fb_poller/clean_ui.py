@@ -26,6 +26,7 @@ from fb_poller.cleaner import (
 )
 from fb_poller.pc_maintenance import RuleOverrides, apply_system, inspect_system, load_rule_file, vacuum_databases
 from fb_poller.speed import SpeedResult, apply_speed
+from fb_poller.stability import record_browser_sample
 
 _PAGE = Path(__file__).with_name("clean_page.html")
 _MAX_BODY = 64 * 1024
@@ -157,6 +158,10 @@ class CleanUI:
             system = apply_system(inspect_system(), apt_archives=Path("/var/cache/apt/archives"))
             system_freed = system.bytes_freed
         speed = apply_speed(self.project, home=self.home)
+        try:
+            record_browser_sample(self.project / "data")
+        except OSError:
+            pass
         summary = {
             "deleted_files": 0 if applied is None else applied.deleted_files,
             "quarantined_files": 0 if applied is None else applied.quarantined_files,

@@ -1,0 +1,27 @@
+[Unit]
+Description=fb-poller quét comment
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=fb-poller
+Group=fb-poller
+WorkingDirectory=/opt/fb-poller
+Environment=HOME=/var/lib/fb-poller
+EnvironmentFile=-/opt/fb-poller/.env
+ExecStart=/opt/fb-poller/.venv/bin/fb-poller run
+Restart=on-failure
+RestartSec=5
+MemoryHigh=60%
+MemoryMax=75%
+MemorySwapMax=0
+TasksMax=1024
+LimitNOFILE=8192
+OOMScoreAdjust=500
+NoNewPrivileges=true
+StandardOutput=append:/opt/fb-poller/logs/fb-poller.service.log
+StandardError=append:/opt/fb-poller/logs/fb-poller.service.log
+
+[Install]
+WantedBy=multi-user.target

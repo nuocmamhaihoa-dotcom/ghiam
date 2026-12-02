@@ -9,9 +9,9 @@ from fb_poller.config import Settings
 from fb_poller.storage.db import session_scope
 from fb_poller.storage.models import PollRun, Post
 from fb_poller.storage.repo import CommentRepo, PollRunRepo, PostRepo, ensure_utc, utcnow
+from fb_poller.stability import browser_closed
 from fb_poller.workers.browser_pool import BrowserPool, WorkerBrowser
 from fb_poller.workers.extractor import ExtractResult, NetworkCommentSniffer, extract_comments
-from fb_poller.workers.proxy_manager import ProxyManager
 from fb_poller.workers.types import PostJob
 
 
@@ -25,14 +25,19 @@ class JobOutcome:
     error_code: str | None = None
     error_detail: str | None = None
     retries: int = 0
+    blocked: bool = False
+    browser_dead: bool = False
 
 
 async def _fetch_once(
     *,
     settings: Settings,
+    pool: BrowserPool,
     worker: WorkerBrowser,
     url: str,
 ) -> ExtractResult:
+    if worker.page is None:
+        return ExtractResult(ok=False, error_code="nav", error_detail="browser has been closed")
     sniffer = NetworkCommentSniffer(limit=settings.hot_max_comments_page)
     worker.page.on("response", sniffer.on_response)
     try:
@@ -58,16 +63,23 @@ async def _fetch_once(
                 sniffer=sniffer,
             )
 
-        return await asyncio.wait_for(_work(), timeout=timeout_s)
-    except asyncio.TimeoutError:
-        return ExtractResult(ok=False, error_code="timeout", error_detail="job_timeout")
-    except Exception as exc:
-        return ExtractResult(ok=False, error_code="nav", error_detail=str(exc)[:500])
-    finally:
         try:
-            worker.page.remove_listener("response", sniffer.on_response)
-        except Exception:
-            pass
+            return await asyncio.wait_for(_work(), timeout=timeout_s)
+        except asyncio.TimeoutError:
+            await pool.drop_page(worker)
+            return ExtractResult(ok=False, error_code="timeout", error_detail="job_timeout")
+        except Exception as exc:
+            detail = str(exc)[:500]
+            if browser_closed(detail):
+                await pool.drop_page(worker)
+            return ExtractResult(ok=False, error_code="nav", error_detail=detail)
+    finally:
+        page = worker.page
+        if page is not None:
+            try:
+                page.remove_listener("response", sniffer.on_response)
+            except Exception:
+                pass
 
 
 async def poll_post(
@@ -76,7 +88,6 @@ async def poll_post(
     pool: BrowserPool,
     worker: WorkerBrowser,
     job: PostJob,
-    proxy_manager: ProxyManager,
 ) -> JobOutcome:
     started = utcnow()
     async with session_scope() as session:
@@ -88,13 +99,19 @@ async def poll_post(
         )
         run_id = run.id
 
-    result = await _fetch_once(settings=settings, worker=worker, url=job.url)
+    result = await _fetch_once(settings=settings, pool=pool, worker=worker, url=job.url)
     retries = 0
-    # One soft retry for transient nav/timeout (same sticky browser/proxy)
-    if (not result.ok) and result.error_code in {"nav", "timeout"} and not result.blocked:
+    # One soft retry for transient nav/timeout. Trang cũ đã đóng khi hết giờ hoặc browser chết.
+    if (
+        not result.ok
+        and worker.page is not None
+        and result.error_code in {"nav", "timeout"}
+        and not result.blocked
+        and not browser_closed(result.error_detail)
+    ):
         retries = 1
         await asyncio.sleep(0.4)
-        result = await _fetch_once(settings=settings, worker=worker, url=job.url)
+        result = await _fetch_once(settings=settings, pool=pool, worker=worker, url=job.url)
 
     comments = [c.as_dict() for c in result.comments]
     inserted = 0
@@ -149,10 +166,6 @@ async def poll_post(
                 error_detail=None if result.ok else result.error_detail,
             )
 
-    if result.blocked and worker.proxy:
-        await proxy_manager.mark_sick(worker.proxy.id)
-
-    await pool.maybe_recycle(worker)
     latency = int((utcnow() - ensure_utc(started)).total_seconds() * 1000)
     return JobOutcome(
         post_id=job.id,
@@ -163,4 +176,6 @@ async def poll_post(
         error_code=result.error_code,
         error_detail=result.error_detail,
         retries=retries,
+        blocked=result.blocked,
+        browser_dead=browser_closed(result.error_detail),
     )

@@ -233,14 +233,27 @@ def probe_cmd(
             for idx, post in enumerate(posts):
                 worker = pool.workers[idx % workers]
                 job = PostJob(id=post.id, url=post.url, tier=post.tier)
-                outcome = await poll_post(
-                    settings=settings,
-                    pool=pool,
-                    worker=worker,
-                    job=job,
-                    proxy_manager=proxy_manager,
-                )
-                console.print(outcome)
+                if worker.proxy is not None and proxy_manager.resting(worker.proxy.id):
+                    console.print(f"proxy {worker.proxy.id} đang nghỉ, bỏ qua post {post.id}")
+                    continue
+                await pool.enter(worker.slot)
+                dead = False
+                try:
+                    await pool.ensure_page(worker)
+                    outcome = await poll_post(
+                        settings=settings,
+                        pool=pool,
+                        worker=worker,
+                        job=job,
+                    )
+                    dead = outcome.browser_dead or not pool.connected()
+                    if outcome.ok and worker.proxy is not None:
+                        proxy_manager.note_success(worker.proxy.id)
+                    elif outcome.blocked and worker.proxy is not None:
+                        proxy_manager.note_failure(worker.proxy.id)
+                    console.print(outcome)
+                finally:
+                    await pool.finish_job(worker, dead=dead)
         finally:
             await pool.close()
 

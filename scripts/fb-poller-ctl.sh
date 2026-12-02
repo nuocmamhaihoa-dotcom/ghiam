@@ -172,6 +172,12 @@ EnvironmentFile=$ROOT/.env
 ExecStart=$VENV_FB run
 Restart=on-failure
 RestartSec=5
+MemoryHigh=60%
+MemoryMax=75%
+MemorySwapMax=0
+TasksMax=1024
+LimitNOFILE=8192
+OOMScoreAdjust=500
 StandardOutput=append:$ROOT/logs/fb-poller.service.log
 StandardError=append:$ROOT/logs/fb-poller.service.log
 
