@@ -17,11 +17,13 @@ from fb_poller.cleaner import (
     DiskStatus,
     JunkFile,
     JunkTarget,
+    _gate_plan,
     apply_plan,
     build_plan,
     default_targets,
     disk_level,
     format_bytes,
+    list_quarantine,
     purge_quarantine,
     quarantine_dir_for,
     reclaimable,
@@ -534,6 +536,7 @@ class ExpertCleanerTests(CleanerSafetyTests):
         self.assertNotIn(temp / "keep.tmp", paths)
         self.assertNotIn(temp / "note.skip", paths)
         self.assertNotIn(nested / "old.tmp", paths)
+        self.assertGreaterEqual(report.plan.excluded_files, 3)
         target = next(item for item in default_targets(
             home=home, project_root=project, temp_dir=temp, platform="posix", include_system_locations=False,
         ) if item.root == temp)
@@ -706,6 +709,62 @@ class ExpertCleanerTests(CleanerSafetyTests):
         self.assertNotIn(outside.resolve(), paths)
         kept = [item for item in report.largest if item.path.name == "fb_poller.db"]
         self.assertEqual(kept[0].disposition, "giữ")
+
+    def test_when_low_leaves_a_healthy_volume_alone(self) -> None:
+        home, project, temp = self._posix_tree()
+        logs = project / "logs"
+        _write(logs / "rotated.log", self.now - timedelta(days=10), b"rotated-log")
+        plan = build_plan(
+            default_targets(
+                home=home,
+                project_root=project,
+                temp_dir=temp,
+                platform="posix",
+                include_system_locations=False,
+            ),
+            now=self.now,
+            home=home,
+            project_root=project,
+        )
+        self.assertTrue(any(item.root.resolve() == temp.resolve() for item in plan.items))
+
+        def level_of(path: Path) -> str:
+            if path.resolve() == temp.resolve():
+                return "ok"
+            return "critical"
+
+        reason, notes = _gate_plan(plan, when_low=True, disk_override=None, level_of=level_of)
+        self.assertIsNone(reason)
+        self.assertTrue(notes)
+        self.assertFalse(any(item.root.resolve() == temp.resolve() for item in plan.items))
+        self.assertTrue(any(item.root.resolve() == logs.resolve() for item in plan.items))
+
+    def test_category_table_marks_skip_and_only(self) -> None:
+        home, project, temp = self._posix_tree()
+        report = run_clean(
+            home=home,
+            project_root=project,
+            temp_dir=temp,
+            platform="posix",
+            include_system_locations=False,
+            now=self.now,
+            only={"logs"},
+        )
+        by_name = {row.category: row for row in report.categories}
+        self.assertTrue(by_name["logs"].enabled)
+        self.assertFalse(by_name["temp"].enabled)
+        self.assertIn("--only", by_name["temp"].reason)
+
+    def test_restore_unknown_id_is_reported(self) -> None:
+        _home, project, _temp = self._posix_tree()
+        result = restore_quarantine(
+            quarantine_dir_for(project),
+            project_root=project,
+            ids={"khong-co"},
+        )
+        self.assertEqual(result.restored, 0)
+        self.assertTrue(any("không có trong kho" in err for err in result.errors))
+        self.assertEqual(list_quarantine(quarantine_dir_for(project), project_root=project), [])
 
     def test_every_target_has_a_known_category(self) -> None:
         home, project, temp = self._posix_tree()

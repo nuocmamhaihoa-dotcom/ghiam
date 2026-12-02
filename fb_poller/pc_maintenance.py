@@ -42,7 +42,8 @@ _VACUUM_MARGIN = 64 * 1024 * 1024
 _SMALL_RECLAIM = 1024 * 1024
 _JOURNAL_MIN = 50 * 1024 * 1024
 _DEB_NAME = re.compile(r"^[A-Za-z0-9][A-Za-z0-9.+~_-]*\.deb$")
-_ALLOWED_RULE_KEYS = frozenset({"disable", "min_age_hours", "exclude"})
+_ALLOWED_RULE_KEYS = frozenset({"disable", "min_age_hours", "exclude", "retention_days"})
+_MIN_RETENTION_DAYS = 3
 _REJECTED_RULE_KEYS = frozenset({"roots", "paths", "include", "delete", "commands", "root", "command"})
 _JOURNAL_BINARIES = ("/usr/bin/journalctl", "/bin/journalctl")
 _POLLER_MARKERS = ("fb-poller", "fb_poller", "fbpolleragent")
@@ -64,6 +65,7 @@ class RuleOverrides:
     min_age_hours: dict[str, int] | None = None
     excludes: tuple[str, ...] = ()
     warnings: tuple[str, ...] = ()
+    retention_days: int | None = None
 
     def ages(self) -> dict[str, int]:
         return {} if self.min_age_hours is None else dict(self.min_age_hours)
@@ -97,6 +99,8 @@ class SystemReport:
     bytes_freed: int = 0
     journal_status: str = "not-run"
     journal_detail: str = ""
+    user_journal_status: str = "not-run"
+    user_journal_detail: str = ""
 
 
 @dataclass(frozen=True)
@@ -176,7 +180,37 @@ def load_rule_file(path: Path) -> RuleOverrides:
                 warnings.append("Bỏ một dòng loại trừ không phải chữ")
     elif "exclude" in payload:
         warnings.append("exclude phải là danh sách")
-    return RuleOverrides(frozenset(disabled), hours, tuple(excludes), tuple(warnings))
+
+    retention = _retention_days(payload.get("retention_days"), "retention_days" in payload, warnings)
+    return RuleOverrides(frozenset(disabled), hours, tuple(excludes), tuple(warnings), retention)
+
+
+def _retention_days(value: object, present: bool, warnings: list[str]) -> int | None:
+    if not present:
+        return None
+    if isinstance(value, bool) or not isinstance(value, int):
+        warnings.append("retention_days phải là số ngày nguyên")
+        return None
+    if value < _MIN_RETENTION_DAYS:
+        warnings.append(f"retention_days giữ tối thiểu {_MIN_RETENTION_DAYS} ngày, không hạ xuống {value}")
+        return _MIN_RETENTION_DAYS
+    return value
+
+
+def _process_is_poller(pid: int) -> bool:
+    if os.name == "nt":
+        try:
+            os.kill(pid, 0)
+        except OSError:
+            return False
+        return True
+    cmdline = Path(f"/proc/{pid}/cmdline")
+    try:
+        raw = cmdline.read_bytes()
+    except OSError:
+        return False
+    text = raw.replace(b"\x00", b" ").decode("utf-8", errors="replace").casefold()
+    return "fb-poller" in text or "fb_poller" in text
 
 
 def vacuum_databases(
@@ -184,11 +218,36 @@ def vacuum_databases(
     *,
     apply: bool,
     free_bytes: int | None,
+    poller_alive: bool | None = None,
 ) -> list[VacuumResult]:
-    """VACUUM tại chỗ. Poller đang mở DB thì bỏ qua, không thay file bằng bản khác."""
-    return [
-        _vacuum_one(path, apply=apply, free_bytes=free_bytes) for path in owned_database_files(project_root)
-    ]
+    """VACUUM tại chỗ. Poller đang chạy hoặc DB bị khoá thì bỏ qua, không thay file."""
+    files = owned_database_files(project_root)
+    alive = poller_running(project_root) if poller_alive is None else poller_alive
+    if alive:
+        return [
+            _vacuum(path, "skipped_locked", _file_size(path), 0, _file_size(path), "poller đang chạy, không vacuum")
+            for path in files
+        ]
+    return [_vacuum_one(path, apply=apply, free_bytes=free_bytes) for path in files]
+
+
+def poller_running(project_root: Path, *, probe: Callable[[int], bool] | None = None) -> bool:
+    """Pid file chỉ tính khi process còn sống và dòng lệnh là fb-poller."""
+    pid_file = project_root / "logs" / "fb-poller.pid"
+    if pid_file.is_symlink() or not pid_file.is_file():
+        return False
+    try:
+        raw = pid_file.read_text(encoding="utf-8").strip()
+        pid = int(raw)
+    except (OSError, ValueError):
+        return False
+    if pid <= 0:
+        return False
+    check = _process_is_poller if probe is None else probe
+    try:
+        return bool(check(pid))
+    except OSError:
+        return False
 
 
 def list_apt_debs(archives: Path) -> list[AptDeb]:
@@ -306,8 +365,11 @@ def apply_system(report: SystemReport, *, apt_archives: Path, journal: bool = Tr
         freed += size
     status = "skipped"
     detail = ""
+    user_status = "skipped"
+    user_detail = ""
     if journal:
-        status, detail = vacuum_journal()
+        user_status, user_detail = vacuum_journal(user=True)
+        status, detail = vacuum_journal(user=False)
     notes = tuple(report.notes) + tuple(errors)
     return replace(
         report,
@@ -315,6 +377,8 @@ def apply_system(report: SystemReport, *, apt_archives: Path, journal: bool = Tr
         bytes_freed=freed,
         journal_status=status,
         journal_detail=detail,
+        user_journal_status=user_status,
+        user_journal_detail=user_detail,
         notes=notes,
     )
 
@@ -324,8 +388,9 @@ def vacuum_journal(
     limit_bytes: int = 200 * 1024 * 1024,
     binary: Path | None = None,
     runner: Callable[[list[str]], tuple[int, str]] | None = None,
+    user: bool = False,
 ) -> tuple[str, str]:
-    """Gọi đúng journalctl của hệ thống. Không thử sudo khi bị từ chối."""
+    """Gọi đúng journalctl. `--user` thu journal của user trước. Không thử sudo."""
     tool = Path("/usr/bin/journalctl") if binary is None else binary
     if tool.as_posix() not in _JOURNAL_BINARIES:
         return "refused", "Chỉ chạy journalctl từ /usr/bin hoặc /bin."
@@ -334,7 +399,10 @@ def vacuum_journal(
     if runner is None and not _trusted_journalctl(tool):
         return "unavailable", "Không có journalctl trong /usr/bin hoặc /bin. Không gọi lệnh khác."
     mebibytes = limit_bytes // (1024 * 1024)
-    argv = [tool.as_posix(), f"--vacuum-size={mebibytes}M"]
+    argv = [tool.as_posix()]
+    if user:
+        argv.append("--user")
+    argv.append(f"--vacuum-size={mebibytes}M")
     if runner is None:
         try:
             completed = subprocess.run(argv, check=False, capture_output=True, text=True, timeout=60)
@@ -353,13 +421,91 @@ def vacuum_journal(
     return "vacuumed", output[:500]
 
 
-def list_startup(home: Path, *, platform: str, include_system: bool = False) -> list[StartupEntry]:
-    """Đọc mục tự chạy. Không có hàm tắt."""
+def list_startup(
+    home: Path,
+    *,
+    platform: str,
+    include_system: bool = False,
+    crontab: str | None = None,
+    system_autostart: Path | None = None,
+) -> list[StartupEntry]:
+    """Đọc mục tự chạy. Không có hàm tắt.
+
+    `crontab` là nội dung đã đọc. None thì không đụng crontab của user.
+    """
     if platform == "nt":
-        return _windows_startup(home)
-    if platform == "posix":
-        return _posix_startup(home, include_system=include_system)
-    raise ValueError(f"platform không hỗ trợ: {platform}")
+        rows = _windows_startup(home)
+    elif platform == "posix":
+        rows = _posix_startup(home, include_system=include_system, system_autostart=system_autostart)
+    else:
+        raise ValueError(f"platform không hỗ trợ: {platform}")
+    if crontab is not None:
+        rows.extend(parse_crontab(crontab))
+    return rows
+
+
+def parse_crontab(text: str) -> list[StartupEntry]:
+    """Đọc crontab đã có. Không ghi, không chạy lệnh trong file."""
+    rows: list[StartupEntry] = []
+    for raw in text.splitlines():
+        stripped = raw.strip()
+        if not stripped or stripped.startswith("#"):
+            continue
+        if stripped.startswith("@"):
+            parts = stripped.split(maxsplit=1)
+            command = parts[1] if len(parts) > 1 else ""
+            name = parts[0][:80]
+        else:
+            bits = stripped.split(maxsplit=5)
+            if len(bits) < 6:
+                continue
+            command = bits[5]
+            name = " ".join(bits[:5])[:80]
+        rows.append(
+            StartupEntry(
+                source="crontab",
+                name=name,
+                command=command[:300],
+                enabled=True,
+                keeps_poller=_keeps_poller(command),
+            )
+        )
+    return rows
+
+
+def read_user_crontab(
+    *,
+    binary: Path | None = None,
+    runner: Callable[[list[str]], tuple[int, str]] | None = None,
+) -> str:
+    """Chạy crontab -l từ /usr/bin hoặc /bin. Lỗi thì trả về chuỗi rỗng."""
+    tool = Path("/usr/bin/crontab") if binary is None else binary
+    if tool.as_posix() not in {"/usr/bin/crontab", "/bin/crontab"}:
+        return ""
+    argv = [tool.as_posix(), "-l"]
+    if runner is not None:
+        try:
+            code, output = runner(argv)
+        except OSError:
+            return ""
+        return output if code == 0 else ""
+    if not tool.exists():
+        return ""
+    try:
+        resolved = tool.resolve()
+    except OSError:
+        return ""
+    if resolved.name != "crontab" or resolved.parent.as_posix() not in {"/usr/bin", "/bin"}:
+        return ""
+    if not os.access(resolved, os.X_OK):
+        return ""
+    try:
+        completed = subprocess.run(argv, check=False, capture_output=True, text=True, timeout=10)
+    except (OSError, subprocess.TimeoutExpired):
+        return ""
+    if completed.returncode != 0:
+        return ""
+    return completed.stdout or ""
 
 
 def _vacuum_one(path: Path, *, apply: bool, free_bytes: int | None) -> VacuumResult:
@@ -492,7 +638,12 @@ def _report_only_size(path: Path) -> int:
     return total
 
 
-def _posix_startup(home: Path, *, include_system: bool) -> list[StartupEntry]:
+def _posix_startup(
+    home: Path,
+    *,
+    include_system: bool,
+    system_autostart: Path | None = None,
+) -> list[StartupEntry]:
     rows: list[StartupEntry] = []
     autostart = home / ".config" / "autostart"
     if autostart.is_dir() and not autostart.is_symlink():
@@ -508,10 +659,30 @@ def _posix_startup(home: Path, *, include_system: bool) -> list[StartupEntry]:
                 rows.append(parsed)
     wants = home / ".config" / "systemd" / "user" / "default.target.wants"
     rows.extend(_systemd_wants(wants, home, include_system=include_system))
+    if include_system:
+        folder = Path("/etc/xdg/autostart") if system_autostart is None else system_autostart
+        rows.extend(_desktop_directory(folder, source="xdg-system"))
     return rows
 
 
-def _parse_desktop(path: Path) -> StartupEntry | None:
+def _desktop_directory(folder: Path, *, source: str) -> list[StartupEntry]:
+    if not folder.is_dir() or folder.is_symlink():
+        return []
+    try:
+        children = sorted(folder.iterdir(), key=lambda item: item.name)
+    except OSError:
+        return []
+    rows: list[StartupEntry] = []
+    for child in children:
+        if child.is_symlink() or not child.is_file() or child.suffix.casefold() != ".desktop":
+            continue
+        parsed = _parse_desktop(child, source=source)
+        if parsed is not None:
+            rows.append(parsed)
+    return rows
+
+
+def _parse_desktop(path: Path, *, source: str = "autostart") -> StartupEntry | None:
     try:
         text = path.read_text(encoding="utf-8", errors="replace")
     except OSError:
@@ -533,7 +704,7 @@ def _parse_desktop(path: Path) -> StartupEntry | None:
     hidden = fields.get("hidden", "").casefold() == "true"
     enabled_flag = fields.get("x-gnome-autostart-enabled", "true").casefold() != "false"
     return StartupEntry(
-        source="autostart",
+        source=source,
         name=(fields.get("name") or path.stem)[:200],
         command=command,
         enabled=not hidden and enabled_flag,
@@ -683,6 +854,8 @@ def system_payload(report: SystemReport) -> dict[str, object]:
         "bytes_freed": report.bytes_freed,
         "journal_status": report.journal_status,
         "journal_detail": report.journal_detail,
+        "user_journal_status": report.user_journal_status,
+        "user_journal_detail": report.user_journal_detail,
     }
 
 

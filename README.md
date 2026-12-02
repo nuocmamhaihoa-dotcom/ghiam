@@ -122,7 +122,7 @@ fb-poller run
 | `fb-poller status` | Số liệu + poll_runs gần nhất |
 | `fb-poller kpi` | Gate trước khi hạ Hot xuống 30s |
 | `fb-poller run` | Scheduler + workers |
-| `fb-poller clean` | Xem rác theo nhóm; `--when-low --apply --yes` dọn khi ổ đầy, có kho hoàn tác |
+| `fb-poller clean` | Xem rác theo nhóm; `--when-low` chỉ dọn ổ đang đầy; `--list-quarantine` xem kho hoàn tác |
 
 Chạy theo máy:
 

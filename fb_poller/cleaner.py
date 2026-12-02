@@ -23,7 +23,7 @@ import stat
 from dataclasses import dataclass, field, replace
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
-from typing import Literal
+from typing import Callable, Literal
 
 from fb_poller.config import ROOT
 
@@ -273,6 +273,7 @@ class CleanPlan:
     home: Path | None = None
     project_root: Path | None = None
     exclusions: Exclusions = field(default_factory=Exclusions)
+    excluded_files: int = 0
 
     def reclaimable_bytes(self) -> int:
         return sum(reclaimable(item) for item in self.items)
@@ -294,6 +295,19 @@ class LargeFile:
     size: int
     disposition: str
     note: str
+    age_days: int | None = None
+
+
+@dataclass(frozen=True)
+class CategoryChoice:
+    """Một nhóm trên bảng chọn. Tắt thì không vào kế hoạch xoá."""
+
+    category: str
+    description: str
+    enabled: bool
+    reason: str
+    files: int
+    bytes: int
 
 
 @dataclass(frozen=True)
@@ -355,6 +369,7 @@ class CleanReport:
     applied: ApplyResult | None = None
     skipped_reason: str | None = None
     largest: list[LargeFile] = field(default_factory=list)
+    categories: list[CategoryChoice] = field(default_factory=list)
 
     @property
     def advice(self) -> str:
@@ -637,8 +652,9 @@ def build_plan(
     rules = exclusions or Exclusions()
     items: list[JunkFile] = []
     warnings: list[str] = []
+    excluded = 0
     for target in targets:
-        found, notes = scan_target(
+        found, notes, skipped = scan_target(
             target,
             moment,
             home=home,
@@ -647,12 +663,14 @@ def build_plan(
         )
         items.extend(found)
         warnings.extend(notes)
+        excluded += skipped
     return CleanPlan(
         items=_dedupe(items),
         warnings=warnings,
         home=home,
         project_root=project_root,
         exclusions=rules,
+        excluded_files=excluded,
     )
 
 
@@ -663,19 +681,20 @@ def scan_target(
     home: Path | None = None,
     project_root: Path | None = None,
     exclusions: Exclusions | None = None,
-) -> tuple[list[JunkFile], list[str]]:
+) -> tuple[list[JunkFile], list[str], int]:
     warnings: list[str] = []
     root = target.root
     if not root_is_safe(root, home=home, project_root=project_root):
         warnings.append(f"Bỏ qua {root}: không phải thư mục rác an toàn")
-        return [], warnings
+        return [], warnings, 0
     if not root.exists():
-        return [], warnings
+        return [], warnings, 0
     if root.is_symlink() or not root.is_dir():
         warnings.append(f"Bỏ qua {root}: không phải thư mục thật")
-        return [], warnings
+        return [], warnings, 0
 
     found: list[JunkFile] = []
+    excluded = 0
 
     def on_error(err: OSError) -> None:
         warnings.append(f"{err.filename}: {err.strerror or err}")
@@ -692,10 +711,12 @@ def scan_target(
             kept.append(name)
         dirnames[:] = kept
         for name in filenames:
-            item = _consider_file(current / name, target, now, exclusions)
+            item, was_excluded = _consider_file(current / name, target, now, exclusions)
+            if was_excluded:
+                excluded += 1
             if item is not None:
                 found.append(item)
-    return found, warnings
+    return found, warnings, excluded
 
 
 def apply_plan(
@@ -886,6 +907,7 @@ def run_clean(
         log_tail_bytes=log_tail_bytes,
     )
     targets = apply_age_floors(targets, min_age_hours or {})
+    installed = list(targets)
     targets = drop_categories(targets, disabled_categories or set())
     targets = filter_targets(targets, only=only, skip=skip)
     plan = build_plan(
@@ -902,6 +924,8 @@ def run_clean(
     if unknown_disabled:
         plan.warnings.append("Bỏ qua nhóm lạ trong luật: " + ", ".join(unknown_disabled))
     disk = disk_override if disk_override is not None else select_disk([project, home_path, temp])
+    reason, gate_notes = _gate_plan(plan, when_low=when_low, disk_override=disk_override)
+    plan.warnings.extend(gate_notes)
     largest, large_notes = list_largest(
         targets,
         plan,
@@ -909,25 +933,41 @@ def run_clean(
         limit=top,
     )
     plan.warnings.extend(large_notes)
-    reason = apply_blocked_reason(when_low=when_low, disk=disk) if apply else None
+    choices = category_choices(
+        installed,
+        plan,
+        only=only,
+        skip=skip,
+        disabled=disabled_categories or set(),
+    )
     applied = None
     if apply and reason is None:
         qdir = quarantine_dir_for(project) if quarantine else None
         level = None if disk is None else disk.level
-        applied = apply_plan(
-            plan,
-            quarantine_dir=qdir,
-            project_root=project,
-            disk_level=level,
-            retention_days=retention_days,
-            now=now,
-        )
+        if when_low and disk_override is None:
+            applied = _apply_by_volume(
+                plan,
+                quarantine_dir=qdir,
+                project_root=project,
+                retention_days=retention_days,
+                now=now,
+            )
+        else:
+            applied = apply_plan(
+                plan,
+                quarantine_dir=qdir,
+                project_root=project,
+                disk_level=level,
+                retention_days=retention_days,
+                now=now,
+            )
     return CleanReport(
         plan=plan,
         disk=disk,
         applied=applied,
         skipped_reason=reason,
         largest=largest,
+        categories=choices,
     )
 
 
@@ -1009,8 +1049,20 @@ def report_dict(report: CleanReport) -> dict[str, object]:
                 "bytes": item.size,
                 "disposition": item.disposition,
                 "note": item.note,
+                "age_days": item.age_days,
             }
             for item in report.largest
+        ],
+        "excluded_files": report.plan.excluded_files,
+        "categories": [
+            {
+                "category": row.category,
+                "enabled": row.enabled,
+                "reason": row.reason,
+                "files": row.files,
+                "bytes": row.bytes,
+            }
+            for row in report.categories
         ],
         "warnings": list(report.plan.warnings),
         "applied": applied is not None,
@@ -1183,43 +1235,47 @@ def _consider_file(
     target: JunkTarget,
     now: datetime,
     exclusions: Exclusions | None = None,
-) -> JunkFile | None:
+) -> tuple[JunkFile | None, bool]:
+    """Trả về file sẽ dọn, và cờ file bị loại trừ dù đủ điều kiện xoá."""
     if path.is_symlink():
-        return None
+        return None, False
     try:
         st = path.lstat()
     except OSError:
-        return None
+        return None, False
     if not stat.S_ISREG(st.st_mode):
-        return None
+        return None, False
     if target.only_owned and not _owned_by_me(st, target.owner_uid):
-        return None
+        return None, False
     if not contained(path, target.root):
-        return None
-    if exclusions is not None and exclusions.hit(path):
-        return None
+        return None, False
+    excluded = exclusions is not None and exclusions.hit(path)
     if _is_protected_file(path) or _has_protected_component(path, target.root):
-        return None
+        return None, False
     mtime = datetime.fromtimestamp(st.st_mtime, tz=timezone.utc)
     age = now - mtime
     mode = target.mode
     if mode == "logs":
         if not _is_log_name(path.name):
-            return None
+            return None, False
         oversized = target.trim_bytes > 0 and st.st_size > target.trim_bytes
         if path.name.casefold() in ACTIVE_LOG_NAMES:
-            if oversized:
-                return _file(path, target, st.st_size, "trim", target.tail_bytes)
-            return None
+            if oversized and not excluded:
+                return _file(path, target, st.st_size, "trim", target.tail_bytes), False
+            return None, bool(oversized and excluded)
         if age >= target.min_age:
-            return _file(path, target, st.st_size, "delete", 0)
-        if oversized:
-            return _file(path, target, st.st_size, "trim", target.tail_bytes)
-        return None
+            if excluded:
+                return None, True
+            return _file(path, target, st.st_size, "delete", 0), False
+        if oversized and not excluded:
+            return _file(path, target, st.st_size, "trim", target.tail_bytes), False
+        return None, bool(oversized and excluded)
     if mode == "delete":
         if _skip_runtime_name(path.name) or age < target.min_age:
-            return None
-        return _file(path, target, st.st_size, "delete", 0)
+            return None, False
+        if excluded:
+            return None, True
+        return _file(path, target, st.st_size, "delete", 0), False
     unexpected: Mode = mode
     raise RuntimeError(f"chế độ không hỗ trợ: {unexpected}")
 
@@ -1408,6 +1464,151 @@ def parse_excludes(lines: list[str], *, base: Path) -> tuple[Exclusions, list[st
     return Exclusions(tuple(prefixes), frozenset(names), frozenset(suffixes)), warnings
 
 
+def _gate_plan(
+    plan: CleanPlan,
+    *,
+    when_low: bool,
+    disk_override: DiskStatus | None,
+    level_of: Callable[[Path], DiskLevel | None] | None = None,
+) -> tuple[str | None, list[str]]:
+    """--when-low chỉ giữ file nằm trên ổ thấp hoặc nguy kịch. Ổ không đọc được thì bỏ file đó."""
+    if not when_low:
+        return None, []
+    kept: list[JunkFile] = []
+    notes: list[str] = []
+    ok_roots: list[str] = []
+    unknown = 0
+    levels: dict[str, DiskLevel | None] = {}
+    for item in plan.items:
+        key = str(item.root)
+        if key not in levels:
+            if level_of is not None:
+                levels[key] = level_of(item.root)
+            else:
+                levels[key] = _volume_level(item.root, disk_override)
+        level = levels[key]
+        if level is None:
+            unknown += 1
+            continue
+        if level == "ok":
+            if key not in ok_roots:
+                ok_roots.append(key)
+            continue
+        if level == "low" or level == "critical":
+            kept.append(item)
+            continue
+        unexpected: DiskLevel = level
+        raise RuntimeError(f"mức ổ đĩa không hỗ trợ: {unexpected}")
+    plan.items = kept
+    if unknown:
+        notes.append(f"Bỏ {unknown} file vì không đọc được ổ của thư mục đó.")
+    if ok_roots and kept:
+        notes.append("Giữ nguyên file trên ổ còn đủ chỗ: " + ", ".join(ok_roots))
+    if kept:
+        return None, notes
+    if not plan.items and unknown == 0 and not ok_roots:
+        overall = None if disk_override is None else disk_override.level
+        if overall == "low" or overall == "critical":
+            return None, notes
+    if unknown and not ok_roots:
+        return "Không đọc được ổ đĩa. --when-low không dọn khi không biết chỗ trống.", notes
+    return "Ổ còn đủ chỗ. --when-low không dọn.", notes
+
+
+def _volume_level(path: Path, override: DiskStatus | None) -> DiskLevel | None:
+    if override is not None:
+        return override.level
+    try:
+        probe = path if path.exists() else path.parent
+        if not probe.exists():
+            return None
+        return disk_status(probe).level
+    except OSError:
+        return None
+
+
+def _apply_by_volume(
+    plan: CleanPlan,
+    *,
+    quarantine_dir: Path | None,
+    project_root: Path,
+    retention_days: int,
+    now: datetime | None,
+) -> ApplyResult:
+    """Mỗi ổ dùng đúng mức của nó. Ổ nguy kịch không kéo ổ khác xoá hẳn."""
+    groups: dict[DiskLevel, list[JunkFile]] = {}
+    for item in list(plan.items):
+        level = _volume_level(item.root, None)
+        if level is None or level == "ok":
+            continue
+        groups.setdefault(level, []).append(item)
+    merged = ApplyResult()
+    saved = list(plan.items)
+    for level, group in groups.items():
+        plan.items = group
+        part = apply_plan(
+            plan,
+            quarantine_dir=quarantine_dir,
+            project_root=project_root,
+            disk_level=level,
+            retention_days=retention_days,
+            now=now,
+        )
+        _merge_apply(merged, part)
+    plan.items = saved
+    return merged
+
+
+def _merge_apply(into: ApplyResult, part: ApplyResult) -> None:
+    into.deleted_files += part.deleted_files
+    into.trimmed_files += part.trimmed_files
+    into.quarantined_files += part.quarantined_files
+    into.removed_dirs += part.removed_dirs
+    into.purged_files += part.purged_files
+    into.bytes_freed += part.bytes_freed
+    into.bytes_quarantined += part.bytes_quarantined
+    into.bytes_purged += part.bytes_purged
+    into.skipped_locked.extend(part.skipped_locked)
+    into.skipped_excluded.extend(part.skipped_excluded)
+    into.skipped_protected.extend(part.skipped_protected)
+    into.skipped_space.extend(part.skipped_space)
+    into.errors.extend(part.errors)
+
+
+def category_choices(
+    targets: list[JunkTarget],
+    plan: CleanPlan,
+    *,
+    only: set[str] | None,
+    skip: set[str] | None,
+    disabled: set[str],
+) -> list[CategoryChoice]:
+    """Bảng nhóm: bật, tắt bởi luật, hoặc nằm ngoài lệnh."""
+    present = {target.category.casefold() for target in targets}
+    counts: dict[str, tuple[int, int]] = {}
+    for item in plan.items:
+        files, size = counts.get(item.category, (0, 0))
+        counts[item.category] = (files + 1, size + reclaimable(item))
+    only_set = {item.casefold() for item in only} if only else None
+    skip_set = {item.casefold() for item in skip} if skip else set()
+    disabled_set = {item.casefold() for item in disabled}
+    rows: list[CategoryChoice] = []
+    for key, description in CATEGORIES.items():
+        if key in disabled_set:
+            enabled, reason = False, "tắt trong data/clean-rules.json"
+        elif key in skip_set:
+            enabled, reason = False, "bỏ qua bằng --skip"
+        elif only_set is not None and key not in only_set:
+            enabled, reason = False, "ngoài --only"
+        elif key not in present:
+            enabled, reason = True, "không có thư mục này trên máy"
+        else:
+            enabled, reason = True, "bật"
+        files, size = counts.get(key, (0, 0))
+        rows.append(CategoryChoice(key, description, enabled, reason, files, size))
+    return rows
+
+
 def apply_blocked_reason(*, when_low: bool, disk: DiskStatus | None) -> str | None:
     if not when_low:
         return None
@@ -1469,11 +1670,11 @@ def list_largest(
             planned[str(item.path.resolve())] = item
         except OSError:
             continue
-    heap: list[tuple[int, str, str, str]] = []
+    heap: list[tuple[int, str, str, str, int]] = []
     seen: set[str] = set()
     warnings: list[str] = []
 
-    def consider(path: Path, size: int, disposition: str, note: str) -> None:
+    def consider(path: Path, size: int, disposition: str, note: str, age_days: int) -> None:
         if size <= 0:
             return
         try:
@@ -1483,7 +1684,7 @@ def list_largest(
         if key in seen:
             return
         seen.add(key)
-        entry = (size, key, disposition, note)
+        entry = (size, key, disposition, note, age_days)
         if len(heap) < capped:
             heapq.heappush(heap, entry)
             return
@@ -1527,27 +1728,36 @@ def list_largest(
                     key = str(path.resolve())
                 except OSError:
                     continue
+                age_days = _age_days(st.st_mtime)
                 if key in planned:
-                    consider(path, st.st_size, "sẽ dọn", planned[key].title)
+                    consider(path, st.st_size, "sẽ dọn", planned[key].title, age_days)
                 elif _is_protected_file(path):
-                    consider(path, st.st_size, "giữ", "file được bảo vệ")
+                    consider(path, st.st_size, "giữ", "file được bảo vệ", age_days)
                 else:
-                    consider(path, st.st_size, "để lại", "chưa đủ cũ hoặc không thuộc luật xoá")
+                    consider(path, st.st_size, "để lại", "chưa đủ cũ hoặc không thuộc luật xoá", age_days)
             if stop:
                 break
     for path, note in kept or []:
         if path.is_symlink() or not path.is_file():
             continue
         try:
-            size = path.stat().st_size
+            st = path.stat()
         except OSError:
             continue
-        consider(path, size, "giữ", note)
+        consider(path, st.st_size, "giữ", note, _age_days(st.st_mtime))
     ordered = sorted(heap, key=lambda row: (-row[0], row[1]))
     return [
-        LargeFile(path=Path(path), size=size, disposition=disposition, note=note)
-        for size, path, disposition, note in ordered
+        LargeFile(path=Path(path), size=size, disposition=disposition, note=note, age_days=age_days)
+        for size, path, disposition, note, age_days in ordered
     ], warnings
+
+
+def _age_days(mtime: float) -> int:
+    try:
+        moment = datetime.fromtimestamp(mtime, tz=timezone.utc)
+    except (OverflowError, OSError, ValueError):
+        return 0
+    return max(0, (datetime.now(timezone.utc) - moment).days)
 
 
 def quarantine_dir_for(project_root: Path) -> Path:
@@ -1766,6 +1976,19 @@ def purge_quarantine(
     return removed + extra, freed + extra_bytes
 
 
+def list_quarantine(
+    quarantine_dir: Path,
+    *,
+    project_root: Path,
+) -> list[QuarantineRecord]:
+    """Mọi bản trong kho, cũ nhất trước. Thư mục lạ thì trả về rỗng."""
+    if not quarantine_dir_is_safe(quarantine_dir, project_root):
+        return []
+    records = _quarantine_records(quarantine_dir)
+    records.sort(key=lambda record: (record.quarantined_at, record.id))
+    return records
+
+
 def restore_quarantine(
     quarantine_dir: Path,
     *,
@@ -1776,7 +1999,9 @@ def restore_quarantine(
     if not quarantine_dir_is_safe(quarantine_dir, project_root):
         result.errors.append("Thư mục cách ly không an toàn. Không trả file.")
         return result
+    found: set[str] = set()
     for record in _quarantine_records(quarantine_dir):
+        found.add(record.id)
         if ids is not None and record.id not in ids:
             continue
         error = _restore_one(quarantine_dir, record, project_root)
@@ -1785,6 +2010,9 @@ def restore_quarantine(
             result.bytes_restored += record.size
             continue
         result.errors.append(error)
+    if ids is not None:
+        for missing in sorted(ids - found):
+            result.errors.append(f"{missing}: không có trong kho")
     return result
 
 

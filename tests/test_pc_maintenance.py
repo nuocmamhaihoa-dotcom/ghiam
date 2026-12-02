@@ -18,6 +18,8 @@ from fb_poller.pc_maintenance import (
     list_apt_debs,
     list_startup,
     load_rule_file,
+    parse_crontab,
+    read_user_crontab,
     vacuum_databases,
     vacuum_journal,
 )
@@ -55,6 +57,7 @@ class MaintenanceTests(unittest.TestCase):
                     "disable": ["thumbnails", "nope"],
                     "min_age_hours": {"temp": 1, "logs": 24 * 14},
                     "exclude": ["keep.tmp"],
+                    "retention_days": 1,
                 }
             ),
             encoding="utf-8",
@@ -64,6 +67,8 @@ class MaintenanceTests(unittest.TestCase):
         self.assertEqual(rules.min_age_hours["temp"], 24)
         self.assertEqual(rules.min_age_hours["logs"], 24 * 14)
         self.assertTrue(any("Từ chối" in note for note in rules.warnings))
+        self.assertEqual(rules.retention_days, 3)
+        self.assertTrue(any("retention_days" in note for note in rules.warnings))
         home = self.root / "home"
         project = self.root / "proj"
         temp = self.root / "temp"
@@ -131,6 +136,11 @@ class MaintenanceTests(unittest.TestCase):
         holder.close()
         self.assertEqual(app.status, "skipped_locked")
 
+        alive = vacuum_databases(self.root / "proj", apply=True, free_bytes=10**12, poller_alive=True)
+        self.assertTrue(alive)
+        self.assertTrue(all(row.status == "skipped_locked" for row in alive))
+        self.assertTrue(all("poller đang chạy" in row.detail for row in alive))
+
     def test_apt_debs_only(self) -> None:
         archives = self.root / "var" / "cache" / "apt" / "archives"
         (archives / "partial").mkdir(parents=True)
@@ -155,10 +165,18 @@ class MaintenanceTests(unittest.TestCase):
     def test_journal_trusts_only_system_binary(self) -> None:
         called = {"n": 0}
 
+        seen: list[list[str]] = []
+
         def runner(argv: list[str]) -> tuple[int, str]:
             called["n"] += 1
-            self.assertEqual(argv, ["/usr/bin/journalctl", "--vacuum-size=200M"])
+            seen.append(list(argv))
+            if called["n"] == 1:
+                self.assertEqual(argv, ["/usr/bin/journalctl", "--vacuum-size=200M"])
             return 0, "Vacuuming done"
+
+        def runner_seen(box: dict[str, int]) -> list[str]:
+            del box
+            return seen[-1]
 
         status, _detail = vacuum_journal(binary=Path("/tmp/journalctl"), runner=runner)
         self.assertEqual(status, "refused")
@@ -172,8 +190,11 @@ class MaintenanceTests(unittest.TestCase):
         self.assertEqual(called["n"], 0)
         status, detail = vacuum_journal(binary=Path("/usr/bin/journalctl"), runner=runner)
         self.assertEqual(status, "vacuumed")
+        status, _detail = vacuum_journal(binary=Path("/usr/bin/journalctl"), runner=runner, user=True)
+        self.assertEqual(status, "vacuumed")
+        self.assertEqual(called["n"], 2)
+        self.assertIn("--user", runner_seen(called))
         self.assertIn("Vacuuming", detail)
-        self.assertEqual(called["n"], 1)
 
         journal = self.root / "log" / "journal"
         journal.mkdir(parents=True)
@@ -231,6 +252,20 @@ class MaintenanceTests(unittest.TestCase):
         (startup / "fb-poller.lnk").write_bytes(b"x")
         windows = list_startup(home, platform="nt", include_system=False)
         self.assertTrue(any(row.keeps_poller and row.source == "startup-folder" for row in windows))
+
+        xdg = self.root / "xdg"
+        xdg.mkdir()
+        (xdg / "poller.desktop").write_text("[Desktop Entry]\nName=System\nExec=fb-poller run\n", encoding="utf-8")
+        (xdg / "link.desktop").symlink_to(xdg / "poller.desktop")
+        listed = list_startup(home, platform="posix", include_system=True, system_autostart=xdg)
+        system_rows = [row for row in listed if row.source == "xdg-system"]
+        self.assertEqual(len(system_rows), 1)
+        self.assertTrue(system_rows[0].keeps_poller)
+        jobs = parse_crontab("# note\n0 * * * * fb-poller clean --when-low --apply --yes\n@daily echo hi\nFOO=1\n")
+        self.assertEqual(len(jobs), 2)
+        self.assertTrue(jobs[0].keeps_poller)
+        self.assertFalse(jobs[1].keeps_poller)
+        self.assertEqual(read_user_crontab(binary=Path("/tmp/crontab"), runner=lambda _argv: (0, "no")), "")
 
 
 def os_utime(path: Path, stamp: float) -> None:

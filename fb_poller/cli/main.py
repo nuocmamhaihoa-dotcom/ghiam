@@ -15,18 +15,20 @@ from sqlalchemy import func, select
 
 from fb_poller.cleaner import (
     CleanReport,
-    apply_blocked_reason,
     apply_plan,
     category_catalog,
+    _apply_by_volume,
+    disk_status,
     format_bytes,
+    list_quarantine,
     purge_quarantine,
     quarantine_dir_for,
     report_dict,
     restore_quarantine,
     run_clean,
-    summarize_categories,
 )
 from fb_poller.pc_maintenance import (
+    RuleOverrides,
     StartupEntry,
     SystemReport,
     VacuumResult,
@@ -34,6 +36,8 @@ from fb_poller.pc_maintenance import (
     inspect_system,
     list_startup,
     load_rule_file,
+    parse_crontab,
+    read_user_crontab,
     startup_payload,
     system_payload,
     vacuum_databases,
@@ -265,21 +269,34 @@ def clean_cmd(
     vacuum: bool = typer.Option(False, "--vacuum", help="Thu nhỏ SQLite trong data/ và control_data/ khi không bị khoá."),
     system: bool = typer.Option(False, "--system", help="Xoá gói apt đã tải và gọi journalctl --vacuum-size. Không dùng sudo."),
     startup: bool = typer.Option(False, "--startup", help="Liệt kê mọi mục tự chạy. Lệnh không tắt mục nào."),
-    list_rules: bool = typer.Option(False, "--list-rules", help="In các nhóm và mức tuổi tối thiểu, rồi thoát."),
+    list_rules: bool = typer.Option(False, "--list-rules", help="In các nhóm, luật đang lưu, rồi thoát."),
+    list_quarantine_flag: bool = typer.Option(False, "--list-quarantine", help="Liệt kê kho cách ly, không dọn."),
     restore: bool = typer.Option(False, "--restore", help="Trả file trong kho cách ly về chỗ cũ. Không dọn thêm."),
+    restore_id: Optional[list[str]] = typer.Option(None, "--restore-id", help="Chỉ trả một bản. Có thể lặp."),
     purge: bool = typer.Option(False, "--purge-quarantine", help="Xoá bản cách ly đã quá hạn."),
     json_out: bool = typer.Option(False, "--json", help="In JSON để script đọc."),
 ) -> None:
     """Dọn file tạm, cache trình duyệt và log cũ để PC chạy ổn định."""
+    rules = load_rule_file(ROOT / "data" / "clean-rules.json")
+    effective_retention = retention_days
+    if rules.retention_days is not None:
+        effective_retention = max(retention_days, rules.retention_days)
     if list_rules:
-        _print_rules()
+        _print_rules(rules, retention_days=effective_retention)
         return
-    if restore and apply:
+    quarantine_dir = quarantine_dir_for(ROOT)
+    if list_quarantine_flag:
+        _print_quarantine_list(quarantine_dir, retention_days=effective_retention, json_out=json_out)
+        return
+    if (restore or restore_id) and apply:
         console.print("[yellow]Chọn một việc: --restore hoặc --apply.[/yellow]")
         raise typer.Exit(code=2)
-    quarantine_dir = quarantine_dir_for(ROOT)
-    if restore:
-        restored = restore_quarantine(quarantine_dir, project_root=ROOT)
+    if restore or restore_id:
+        restored = restore_quarantine(
+            quarantine_dir,
+            project_root=ROOT,
+            ids=None if not restore_id else set(restore_id),
+        )
         _print_restore(restored.restored, restored.bytes_restored, restored.errors, json_out=json_out)
         return
     if purge and not apply:
@@ -287,12 +304,11 @@ def clean_cmd(
             quarantine_dir,
             project_root=ROOT,
             now=datetime.now(timezone.utc),
-            retention_days=retention_days,
+            retention_days=effective_retention,
         )
         _print_purge(removed, freed, json_out=json_out)
         return
 
-    rules = load_rule_file(ROOT / "data" / "clean-rules.json")
     if not json_out:
         console.print("Đang quét rác an toàn (chưa xoá)...")
     try:
@@ -301,7 +317,7 @@ def clean_cmd(
             min_temp_hours=min_temp_hours,
             log_keep_days=log_keep_days,
             cache_min_hours=cache_min_hours,
-            when_low=False,
+            when_low=when_low,
             only=_groups(only),
             skip=_groups(skip),
             extra_excludes=tuple(exclude or ()) + rules.excludes,
@@ -309,14 +325,19 @@ def clean_cmd(
             min_age_hours=rules.ages(),
             top=top,
             quarantine=quarantine,
-            retention_days=retention_days,
+            retention_days=effective_retention,
         )
     except ValueError as exc:
         console.print(f"[yellow]{exc}[/yellow]")
         raise typer.Exit(code=2) from exc
     report.plan.warnings.extend(rules.warnings)
-    report.skipped_reason = apply_blocked_reason(when_low=when_low, disk=report.disk)
     startup_rows = list_startup(Path.home(), platform=os.name, include_system=True)
+    if os.name != "nt":
+        crontab_rows = parse_crontab(read_user_crontab())
+        if startup:
+            startup_rows.extend(crontab_rows)
+        else:
+            startup_rows.extend(row for row in crontab_rows if row.keeps_poller)
     vacuum_rows: list[VacuumResult] | None = None
     system_report: SystemReport | None = None
     if vacuum:
@@ -325,28 +346,38 @@ def clean_cmd(
     if system:
         system_report = inspect_system()
 
-    will_change = bool(report.plan.items) or vacuum or system
+    disk_ready = _volume_ready(ROOT, when_low=when_low)
+    will_change = bool(report.plan.items) or ((vacuum or system) and disk_ready)
     if apply and report.skipped_reason is None and will_change:
         if not yes and not _confirm_clean(
             report,
             quarantine=quarantine,
-            retention_days=retention_days,
+            retention_days=effective_retention,
             vacuum=vacuum,
             system=system,
         ):
             raise typer.Exit(code=2)
         level = None if report.disk is None else report.disk.level
-        report.applied = apply_plan(
-            report.plan,
-            quarantine_dir=quarantine_dir if quarantine else None,
-            project_root=ROOT,
-            disk_level=level,
-            retention_days=retention_days,
-        )
-        if vacuum:
+        if when_low:
+            report.applied = _apply_by_volume(
+                report.plan,
+                quarantine_dir=quarantine_dir if quarantine else None,
+                project_root=ROOT,
+                retention_days=effective_retention,
+                now=None,
+            )
+        else:
+            report.applied = apply_plan(
+                report.plan,
+                quarantine_dir=quarantine_dir if quarantine else None,
+                project_root=ROOT,
+                disk_level=level,
+                retention_days=effective_retention,
+            )
+        if vacuum and disk_ready:
             free_after = None if report.disk is None else report.disk.free
             vacuum_rows = vacuum_databases(ROOT, apply=True, free_bytes=free_after)
-        if system and system_report is not None:
+        if system and system_report is not None and disk_ready:
             system_report = apply_system(system_report, apt_archives=Path("/var/cache/apt/archives"))
         applied = report.applied
         remember_quietly(
@@ -372,7 +403,7 @@ def clean_cmd(
         vacuum_rows=vacuum_rows,
         system_report=system_report,
         quarantine=quarantine,
-        retention_days=retention_days,
+        retention_days=effective_retention,
     )
 
 
@@ -544,16 +575,42 @@ def _confirm_clean(
     return typer.confirm(f"{where}. Tiếp tục ({detail})?")
 
 
-def _print_rules() -> None:
+def _volume_ready(path: Path, *, when_low: bool) -> bool:
+    if not when_low:
+        return True
+    try:
+        probe = path if path.exists() else path.parent
+        level = disk_status(probe).level
+    except OSError:
+        return False
+    return level == "low" or level == "critical"
+
+
+def _print_rules(rules: RuleOverrides, *, retention_days: int) -> None:
     table = Table(title="Nhóm được dọn")
     table.add_column("Nhóm")
     table.add_column("Tối thiểu")
+    table.add_column("Luật đang lưu")
     table.add_column("Việc nhóm này làm")
+    ages = rules.ages()
     for key, description, floor in category_catalog():
-        table.add_row(key, f"{floor} giờ", description)
+        if key in rules.disabled:
+            state = "tắt"
+        elif key in ages:
+            state = f"tối thiểu {ages[key]} giờ"
+        else:
+            state = "bật"
+        table.add_row(key, f"{floor} giờ", state, description)
     console.print(table)
-    console.print("Luật data/clean-rules.json chỉ được tắt nhóm, tăng tuổi, hoặc thêm loại trừ.")
-    console.print('Ví dụ: {"disable": ["thumbnails"], "min_age_hours": {"temp": 48}, "exclude": ["old.tmp"]}')
+    console.print(f"Giữ kho cách ly {retention_days} ngày. Luật chỉ được tăng số này, không được rút ngắn dưới 3.")
+    if rules.excludes:
+        console.print("Loại trừ thêm: " + ", ".join(rules.excludes))
+    for note in rules.warnings:
+        console.print(f"[yellow]{note}[/yellow]")
+    console.print("Luật data/clean-rules.json chỉ được tắt nhóm, tăng tuổi, thêm loại trừ, hoặc tăng số ngày giữ kho.")
+    console.print(
+        'Ví dụ: {"disable": ["thumbnails"], "min_age_hours": {"temp": 48}, "exclude": ["old.tmp"], "retention_days": 7}'
+    )
 
 
 def _print_restore(restored: int, size: int, errors: list[str], *, json_out: bool) -> None:
@@ -572,6 +629,42 @@ def _print_purge(removed: int, freed: int, *, json_out: bool) -> None:
     console.print(f"Đã xoá {removed} bản cách ly quá hạn, giải phóng {format_bytes(freed)}.")
 
 
+def _print_quarantine_list(quarantine_dir: Path, *, retention_days: int, json_out: bool) -> None:
+    records = list_quarantine(quarantine_dir, project_root=ROOT)
+    now = datetime.now(timezone.utc)
+    rows = []
+    for record in records:
+        age_days = (now - record.quarantined_at).days
+        left = retention_days - age_days
+        rows.append(
+            {
+                "id": record.id,
+                "path": str(record.original),
+                "bytes": record.size,
+                "category": record.category,
+                "days_left": left,
+            }
+        )
+    if json_out:
+        console.print(json.dumps({"quarantine": rows}, ensure_ascii=False, indent=2))
+        return
+    if not rows:
+        console.print("Kho cách ly trống.")
+        return
+    table = Table(title="Kho cách ly")
+    table.add_column("Còn")
+    table.add_column("Dung lượng", justify="right")
+    table.add_column("Nhóm")
+    table.add_column("Mã")
+    table.add_column("Chỗ cũ")
+    for row in rows:
+        left = int(row["days_left"])
+        remain = "quá hạn" if left <= 0 else f"{left} ngày"
+        table.add_row(remain, format_bytes(int(row["bytes"])), str(row["category"]), str(row["id"]), str(row["path"]))
+    console.print(table)
+    console.print("Trả một bản: fb-poller clean --restore-id <mã>")
+
+
 def _print_clean(
     report: CleanReport,
     *,
@@ -583,28 +676,33 @@ def _print_clean(
     quarantine: bool,
     retention_days: int,
 ) -> None:
-    rows = summarize_categories(report.plan)
-    if rows:
-        table = Table(title="Rác có thể dọn")
+    if report.categories:
+        table = Table(title="Nhóm")
         table.add_column("Nhóm")
+        table.add_column("Trạng thái")
         table.add_column("File", justify="right")
         table.add_column("Dung lượng", justify="right")
-        table.add_column("Mô tả")
-        for row in rows:
-            table.add_row(row.category, str(row.files), format_bytes(row.bytes), row.description)
+        for row in report.categories:
+            state = row.reason if row.enabled else row.reason
+            table.add_row(row.category, state, str(row.files), format_bytes(row.bytes))
         console.print(table)
+    if report.plan.items:
         console.print(
-            f"Tổng: {len(report.plan.items)} file, khoảng {format_bytes(report.plan.reclaimable_bytes())}"
+            f"Sẽ dọn {len(report.plan.items)} file, khoảng {format_bytes(report.plan.reclaimable_bytes())}"
         )
-    else:
+    elif report.skipped_reason is None:
         console.print("[green]Không thấy rác đủ cũ để dọn.[/green]")
+    if report.plan.excluded_files:
+        console.print(f"Giữ {report.plan.excluded_files} file vì danh sách loại trừ.")
     if report.largest:
         largest = Table(title="File lớn nhất trong vùng được quét")
         largest.add_column("Dung lượng", justify="right")
+        largest.add_column("Tuổi", justify="right")
         largest.add_column("Việc")
         largest.add_column("Đường dẫn")
         for item in report.largest:
-            largest.add_row(format_bytes(item.size), item.disposition, str(item.path))
+            age = "" if item.age_days is None else f"{item.age_days} ngày"
+            largest.add_row(format_bytes(item.size), age, item.disposition, str(item.path))
         console.print(largest)
     disk = report.disk
     if disk is not None:
@@ -639,10 +737,20 @@ def _print_clean(
             f"Cách ly {format_bytes(applied.bytes_quarantined)}. Chỗ này trả lại sau {retention_days} ngày "
             "hoặc khi chạy --purge-quarantine."
         )
-    for line in (applied.skipped_locked + applied.skipped_space)[:8]:
-        console.print(f"[yellow]{line}[/yellow]")
+    _print_skip_bucket("Bị khoá, không tính là đã giải phóng", applied.skipped_locked)
+    _print_skip_bucket("Không đủ chỗ để cách ly", applied.skipped_space)
+    _print_skip_bucket("Nằm trong danh sách loại trừ", applied.skipped_excluded)
+    _print_skip_bucket("Được bảo vệ", applied.skipped_protected)
     for err in applied.errors[:8]:
         console.print(f"[yellow]{err}[/yellow]")
+
+
+def _print_skip_bucket(title: str, lines: list[str]) -> None:
+    if not lines:
+        return
+    console.print(f"[yellow]{title}: {len(lines)}[/yellow]")
+    for line in lines[:8]:
+        console.print(f"[yellow]{line}[/yellow]")
 
 
 def _print_startup(rows: list[StartupEntry], *, show_all: bool) -> None:
@@ -689,7 +797,8 @@ def _print_system(report: SystemReport) -> None:
         f"Apt: {len(report.debs)} gói đã tải ({format_bytes(deb_bytes)}), "
         f"đã xoá {report.deleted_debs} ({format_bytes(report.bytes_freed)})."
     )
-    console.print(f"Journal: {format_bytes(report.journal_bytes)} — {report.journal_status}. {report.journal_detail}")
+    console.print(f"Journal user: {report.user_journal_status}. {report.user_journal_detail}")
+    console.print(f"Journal hệ thống: {format_bytes(report.journal_bytes)} — {report.journal_status}. {report.journal_detail}")
     for name, size in report.other:
         console.print(f"{name}: {format_bytes(size)} (chỉ báo)")
     for note in report.notes:

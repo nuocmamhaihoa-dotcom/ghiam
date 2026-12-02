@@ -120,7 +120,9 @@ Cron mỗi giờ, không dọn khi ổ còn đủ chỗ:
 
 Lệnh chỉ đụng rác đã biết. `fb-poller clean --list-rules` in từng nhóm và câu mô tả. `--only temp,logs` hoặc `--skip browser-cache` chọn nhóm. File loại trừ thêm nằm ở `data/clean-exclude.txt` (một tên file, `*.đuôi`, hoặc đường dẫn mỗi dòng); luật `data/clean-rules.json` chỉ được tắt nhóm, tăng tuổi, hoặc thêm loại trừ.
 
-`--when-low` không xoá gì khi ổ còn trên ngưỡng. Mặc định file bị chuyển vào `data/clean-quarantine` trong 3 ngày (`fb-poller clean --restore` trả lại, `--purge-quarantine` xoá bản quá hạn). Khi ổ ở mức nguy kịch, file tạo lại được bị xoá hẳn để lấy chỗ ngay; log thì vẫn được cách ly nếu còn chỗ. `--no-quarantine` xoá hẳn.
+`--when-low` xét từng ổ. Ổ còn đủ chỗ thì file trên ổ đó được giữ; ổ không đọc được thì không đụng. Mặc định file bị chuyển vào `data/clean-quarantine`. `fb-poller clean --list-quarantine` xem kho, `--restore` trả hết, `--restore-id <mã>` trả một bản, `--purge-quarantine` xoá bản quá hạn. Luật `retention_days` chỉ được tăng số ngày giữ, tối thiểu 3. Khi ổ ở mức nguy kịch, file tạo lại được trên đúng ổ đó bị xoá hẳn; log thì vẫn được cách ly nếu còn chỗ. `--no-quarantine` xoá hẳn.
+
+`--vacuum` bỏ qua mọi SQLite của project khi `logs/fb-poller.pid` còn trỏ tới process fb-poller. `--system` thu journal của user (`journalctl --user`) rồi journal hệ thống, không gọi sudo. `--startup` đọc thêm crontab của user và mục trong `/etc/xdg/autostart`, chỉ để xem.
 
 `fb-poller.out` (và log agent/service) không bị xoá vì poller đang ghi; nếu file lớn hơn 128 MB thì chỉ cắt, giữ 8 MB cuối. File đang bị khoá được bỏ qua và ghi vào báo cáo, không tính là đã giải phóng. Bảng file lớn nhất in trước khi xoá. `--startup` chỉ liệt kê mục tự chạy, không tắt mục nào.
 
