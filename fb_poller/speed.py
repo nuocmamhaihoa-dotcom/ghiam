@@ -216,8 +216,6 @@ def _note(pressure: Pressure, release: bool, paused: int, other: str | None) -> 
         text = "Máy đang bận. Poller nhường CPU để PC không giật."
     else:
         text = "Máy đang nghẽn. Poller hạ ưu tiên và lần chạy sau dùng ít worker hơn."
-    if paused:
-        text += f" Đã tạm dừng {paused} trình duyệt dư của poller."
     if other:
         text += f" Đang có {other}, không đụng tần số CPU."
     return text
@@ -281,18 +279,14 @@ def _balance(
         if set_priority(pid, base):
             reniced += 1
         set_io(pid, True)
-    paused = 0
-    stopped: list[int] = []
     for pid in excess:
         if set_priority(pid, harder):
             reniced += 1
         set_io(pid, True)
-        if pressure == "strained" and signal_process(pid, signal.SIGSTOP):
-            paused += 1
-            stopped.append(pid)
-    if stopped:
-        _write_paused(data, stopped)
-    return reniced, paused, resumed
+    # Không SIGSTOP. Process bị dừng sẽ nằm im đến khi có tín hiệu tiếp,
+    # kể cả khi chương trình này thoát giữa chừng.
+    del signal_process
+    return reniced, 0, resumed
 
 
 def _split(processes: list[tuple[int, int, str]], excludes: set[str]) -> tuple[list[int], list[int]]:
@@ -384,10 +378,13 @@ def _desktop_is_ours(path: Path) -> bool:
         text = path.read_text(encoding="utf-8", errors="replace")
     except OSError:
         return False
-    folded = text.casefold()
-    if "exec=" not in folded:
-        return False
-    return "fb-poller" in folded or "fb_poller" in folded
+    for line in text.splitlines():
+        stripped = line.strip()
+        if not stripped.lower().startswith("exec="):
+            continue
+        command = stripped.split("=", 1)[1].casefold()
+        return "fb-poller" in command or "fb_poller" in command
+    return False
 
 
 def _log_event(data: Path, event: dict[str, object]) -> None:

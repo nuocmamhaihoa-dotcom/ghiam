@@ -85,7 +85,7 @@ class SpeedTests(unittest.TestCase):
             self.assertFalse(result.governor_changed)
             self.assertFalse(result.efficiency)
 
-    def test_hot_cpu_is_strained_and_extra_browser_is_paused(self) -> None:
+    def test_strained_machine_does_not_freeze_processes(self) -> None:
         self.assertEqual(pressure_of(cores=4, load_1=0.1, ram_ratio=0.9, disk_level="ok", temp_c=90), "strained")
         with tempfile.TemporaryDirectory() as raw:
             project = Path(raw)
@@ -115,8 +115,8 @@ class SpeedTests(unittest.TestCase):
                 efficiency=True,
             )
             self.assertEqual(result.pressure, "strained")
-            self.assertEqual(result.paused, 1)
-            self.assertEqual(signals, [(15, signal.SIGSTOP)])
+            self.assertEqual(result.paused, 0)
+            self.assertEqual(signals, [])
             self.assertEqual(result.other_power_tool, "tlp")
             self.assertFalse(result.governor_changed)
             self.assertFalse(result.efficiency)
@@ -124,6 +124,7 @@ class SpeedTests(unittest.TestCase):
             log = (project / "data" / "speed-log.jsonl").read_text(encoding="utf-8")
             self.assertIn("strained", log)
 
+            (project / "data" / "speed-paused.json").write_text("[15]", encoding="utf-8")
             apply_speed(
                 project,
                 release=True,
@@ -135,7 +136,7 @@ class SpeedTests(unittest.TestCase):
                 set_priority=lambda _pid, _nice: True,
                 signal_process=mark,
             )
-            self.assertIn((15, signal.SIGCONT), signals)
+            self.assertEqual(signals, [(15, signal.SIGCONT)])
 
     def test_exclude_file_and_our_autostart_only(self) -> None:
         with tempfile.TemporaryDirectory() as raw:
