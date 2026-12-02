@@ -758,11 +758,19 @@
     var cover = document.getElementById("passCover");
     if (cover) {
       var held = body.pass_held || 0;
-      cover.textContent = "Đã đọc đủ ba hướng: " + (body.both_passes || 0) + " video. Còn " + (body.need_second || 0) + " video chờ hướng 2, " + (body.need_third || 0) + " video chờ hướng 3." + (held ? " " + held + " video chưa có file, sẽ đọc khi file có lại." : "") + " 30 video gần nhất: hướng 2 có " + (body.pass2_new || 0) + " số mới, " + (body.pass2_fill || 0) + " ô được điền, " + (body.pass2_longer || 0) + " tên dài hơn, " + (body.pass2_same || 0) + " dòng trùng. Hướng 3 có " + (body.pass3_new || 0) + " số mới, " + (body.pass3_fill || 0) + " ô được điền, " + (body.pass3_longer || 0) + " tên dài hơn, " + (body.pass3_same || 0) + " dòng trùng.";
+      var windowCount = body.pass_window || 30;
+      function passLine(which) {
+        return " hướng " + which + " có " + (body["pass" + which + "_new"] || 0) + " số mới, " + (body["pass" + which + "_known"] || 0) + " số đã có ở video khác, " + (body["pass" + which + "_fill"] || 0) + " ô được điền, " + (body["pass" + which + "_longer"] || 0) + " tên dài hơn, " + (body["pass" + which + "_same"] || 0) + " dòng trùng.";
+      }
+      cover.textContent = "Đã đọc đủ ba hướng: " + (body.both_passes || 0) + " video. Còn " + (body.need_second || 0) + " video chờ hướng 2, " + (body.need_third || 0) + " video chờ hướng 3." + (held ? " " + held + " video chưa có file, sẽ đọc khi file có lại." : "") + " " + windowCount + " video gần nhất:" + passLine(2) + passLine(3);
     }
     queuedNow = body.queued || 0;
     var reader = document.getElementById("reader");
-    if (!body.reader_alive) {
+    var readerStale = body.reader_alive && body.reader_build && body.reader_running !== body.reader_build;
+    if (readerStale) {
+      reader.textContent = "Bộ đọc trên máy chủ đang chạy bản cũ hơn trang này. Khi không còn video đang đọc, bộ đọc tự khởi động lại.";
+      reader.className = "note warn";
+    } else if (!body.reader_alive) {
       reader.textContent = body.queued > 0
         ? "Hàng đợi còn video nhưng bộ đọc trên máy chủ chưa chạy."
         : "Bộ đọc trên máy chủ chưa chạy.";

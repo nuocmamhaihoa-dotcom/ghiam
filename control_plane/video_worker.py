@@ -38,7 +38,7 @@ from control_plane.video_store import (
     claim,
     confirm_open_profiles,
     gap_times,
-    save_phone_times,
+    offer_second_retry,
     offer_catchup_retry,
     offer_second_pass,
     offer_third_pass,
@@ -49,6 +49,8 @@ from control_plane.video_store import (
     fail,
     feeder_count,
     finish,
+    fresh_video_waiting,
+    note_reader_build,
     get_meta,
     init_db,
     merge_close_results,
@@ -56,6 +58,8 @@ from control_plane.video_store import (
     prune_old_videos,
     report_progress,
     abandon_second_pass,
+    reader_is_busy,
+    reader_sources_newer,
     requeue,
     requeue_running,
     shrink_failed,
@@ -71,6 +75,9 @@ def scan_paths(
     progress=None,
     make_room=None,
     phase: float = 0.0,
+    also_phase: float = 0.0,
+    clocks: dict[str, float] | None = None,
+    hold=None,
 ) -> tuple[Table, list[FrameRead]]:
     """Đọc bằng doc_video rồi đổi sang dạng bảng mà kho kết quả đang lưu."""
     extra: dict[str, object] = {}
@@ -80,6 +87,12 @@ def scan_paths(
         extra["make_room"] = make_room
     if phase:
         extra["phase"] = phase
+    if also_phase:
+        extra["also_phase"] = also_phase
+    if clocks:
+        extra["clocks"] = clocks
+    if hold is not None:
+        extra["hold"] = hold
     result, frames = read_video(paths, submit=submit, work_dir=work_dir, **extra)
     table = Table(
         rows=[Row(row.phone, row.name, row.handle) for row in result.rows],
@@ -234,41 +247,60 @@ def _uses_reader(scan) -> bool:
     return scan is scan_paths or (isinstance(scan, functools.partial) and scan.func is scan_paths)
 
 
-def _read_one(scan, path: Path, progress, make_room, phase: float):
+class YieldToFresh(Exception):
+    """Video hướng 1 đang chờ. Trả hướng đang đọc về hàng, không tính là lỗi."""
+
+
+def _hold_for(db_path: Path):
+    def hold() -> None:
+        if fresh_video_waiting(db_path):
+            raise YieldToFresh()
+
+    return hold
+
+
+def _read_one(scan, path, progress, make_room, phase: float, also_phase: float = 0.0, clocks=None, hold=None):
     if _uses_reader(scan):
-        return scan([path] if isinstance(path, Path) else path, progress=progress, make_room=make_room, phase=phase)
+        return scan(
+            [path] if isinstance(path, Path) else path,
+            progress=progress,
+            make_room=make_room,
+            phase=phase,
+            also_phase=also_phase,
+            clocks=clocks,
+            hold=hold,
+        )
     return scan([path] if isinstance(path, Path) else path)
 
 
-def _direction_two(scan, path: Path, table: Table, frames: list, progress, make_room, video_id: int):
-    """Thêm lần đọc 0,375 giây. Lần 0,25 giây đã có thì vẫn giữ khi lần thêm bị lỗi."""
-    try:
-        extra_table, extra_frames = _read_one(scan, path, progress, make_room, SECOND_EXTRA_PHASE)
-    except BrokenExecutor:
-        raise
-    except Exception as exc:
-        print(
-            f"Video {video_id} hướng 2 giữ lần 0,25 giây vì lần 0,375 giây lỗi: {type(exc).__name__}",
-            flush=True,
-        )
-        return table, frames
-    return merge_tables(table, extra_table), list(frames) + list(extra_frames)
-
-
 def _direction_three(db_path: Path, scan, path: Path, table: Table, frames: list, progress, make_room, video_id: int):
-    """Đọc lại số còn thiếu tên hoặc @id, đúng mốc hướng 1 và hai mốc kề."""
+    """Đọc lại số còn thiếu tên hoặc @id, đúng mốc hướng 1 và hai mốc kề.
+
+    Ảnh giữ đúng giây. Video hướng 1 đang chờ thì nhường trước khi tách khung.
+    """
     try:
+        if fresh_video_waiting(db_path):
+            raise YieldToFresh()
         moments = gap_times(db_path, video_id)
         if not moments:
             return table, frames
         anchor = settings.data_dir / "frames"
         anchor.mkdir(parents=True, exist_ok=True)
         with tempfile.TemporaryDirectory(prefix="gap-", dir=anchor) as folder:
-            stills = extract_gap_stills(path, Path(folder), moments)
+            stills = extract_gap_stills(path, Path(folder), moments, hold=_hold_for(db_path))
             if not stills:
                 return table, frames
-            extra_table, extra_frames = _read_one(scan, stills, progress, make_room, 0.0)
-    except BrokenExecutor:
+            ordered = sorted(stills, key=lambda item: item[1])
+            clocks = {str(still): at for still, at in ordered}
+            extra_table, extra_frames = _read_one(
+                scan,
+                [still for still, _at in ordered],
+                progress,
+                make_room,
+                0.0,
+                clocks=clocks,
+            )
+    except (BrokenExecutor, YieldToFresh):
         raise
     except Exception as exc:
         print(
@@ -290,19 +322,22 @@ def run_job(db_path: Path, job: dict[str, object], scan=scan_paths) -> str | Non
         progress = ProgressWriter(db_path, video_id, lease=lease or "")
         make_room = lambda need: _free_for_frames(db_path, need)
         phase = catchup_phase(check)
-        table, frames = _read_one(scan, path, progress, make_room, phase)
-        if check == 0 and _uses_reader(scan):
-            try:
-                save_phone_times(db_path, video_id, frames, table)
-            except Exception as exc:
-                print(f"Video {video_id} chưa nhớ được mốc số: {type(exc).__name__}", flush=True)
+        hold = _hold_for(db_path) if check in (PASS_SECOND, PASS_THIRD) else None
         if check == PASS_SECOND and _uses_reader(scan):
-            table, frames = _direction_two(scan, path, table, frames, progress, make_room, video_id)
+            table, frames = _read_one(
+                scan, path, progress, make_room, phase, also_phase=SECOND_EXTRA_PHASE, hold=hold
+            )
+        else:
+            table, frames = _read_one(scan, path, progress, make_room, phase)
         if check == PASS_THIRD and _uses_reader(scan):
             table, frames = _direction_three(db_path, scan, path, table, frames, progress, make_room, video_id)
-        if not finish(db_path, video_id, table, lease=lease):
+        if not finish(db_path, video_id, table, lease=lease, frames=frames if _uses_reader(scan) else None):
             print(f"Video {video_id} không còn thuộc lượt đọc này. Không ghi đè kết quả.", flush=True)
             return None
+    except YieldToFresh:
+        requeue(db_path, video_id, lease)
+        print(f"Video {video_id} nhường video mới. Sẽ đọc tiếp khi tới lượt.", flush=True)
+        return "yield"
     except BrokenExecutor:
         requeue(db_path, video_id, lease)
         raise
@@ -394,7 +429,11 @@ def _feed(db_path: Path, pool: ProcessPoolExecutor, work_dir: Path, stop: thread
             current = claim(db_path, os.getpid())
             if current is None:
                 try:
-                    if offer_second_pass(db_path) is None and offer_third_pass(db_path) is None:
+                    if (
+                        offer_second_pass(db_path) is None
+                        and offer_second_retry(db_path) is None
+                        and offer_third_pass(db_path) is None
+                    ):
                         offer_catchup_retry(db_path)
                 except Exception as exc:
                     print(f"Chưa xếp được lượt đọc sau: {type(exc).__name__}", flush=True)
@@ -425,6 +464,8 @@ def _feed(db_path: Path, pool: ProcessPoolExecutor, work_dir: Path, stop: thread
 def main() -> None:
     db_path = settings.video_db_path
     init_db(db_path)
+    note_reader_build(db_path)
+    booted = time.time()
     merge_close_results(db_path)
     requeue_running(db_path, os.getpid())
     work_dir = settings.data_dir / "frames"
@@ -439,6 +480,7 @@ def main() -> None:
         print(f"Đọc {feeders} video cùng lúc, bằng {count} tiến trình.", flush=True)
     stop = threading.Event()
     broken = threading.Event()
+    restart = False
     last_sweep = 0.0
     context = multiprocessing.get_context("spawn")
     # Không dùng max_tasks_per_child: khi mọi tiến trình đọc cùng hết lượt, nhóm không mở tiến trình mới
@@ -473,11 +515,18 @@ def main() -> None:
                 keep_newest_videos(db_path)
                 backfill_video_counts(db_path)
                 confirm_open_profiles(db_path)
+                if reader_sources_newer(booted) and not reader_is_busy(db_path, os.getpid()):
+                    print("Có bản đọc mới và không có video đang đọc. Khởi động lại bộ đọc.", flush=True)
+                    restart = True
+                    stop.set()
+                    break
             for index, thread in enumerate(threads):
                 if not thread.is_alive() and not broken.is_set():
                     threads[index] = start_feeder()
             time.sleep(2)
         stop.set()
+    if restart:
+        raise SystemExit(0)
     # Một tiến trình đọc chết giữa chừng làm hỏng cả nhóm. Thoát để systemd khởi động lại sạch sẽ.
     raise SystemExit(1)
 

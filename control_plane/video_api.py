@@ -316,6 +316,7 @@ class PcResultBody(BaseModel):
     rows: list[dict] = Field(default_factory=list)
     review: list[dict] = Field(default_factory=list)
     unopened: list[dict] = Field(default_factory=list)
+    sights: list[dict] = Field(default_factory=list, max_length=2000)
     download_s: float | None = None
     read_s: float | None = None
 
@@ -1392,7 +1393,7 @@ def pc_result(video_id: int, body: PcResultBody, authorization: str | None = Hea
         table = table_from_payload({"rows": body.rows, "review": body.review, "unopened": body.unopened})
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
-    saved = finish(settings.video_db_path, video_id, table, lease=body.lease)
+    saved = finish(settings.video_db_path, video_id, table, lease=body.lease, sights=body.sights)
     if not saved:
         raise HTTPException(status_code=409, detail="Video không còn dành cho PC này.")
     record_pc_result(settings.video_db_path, video_id, body.download_s, body.read_s)
