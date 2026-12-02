@@ -50,7 +50,7 @@
 <main>
   <p class="note"><a href="/">Về trang đọc video</a></p>
   <h1>Bảng kết quả đọc được</h1>
-  <p class="lead">Gom mọi dòng đã đọc: đã lưu, cần xem và chưa mở hồ sơ. @id là dữ liệu chính: mỗi @id chỉ hiện lần quét đầu trên toàn bộ thời gian, lần sau không hiện lại. Dòng chưa có @id vẫn hiện. Bộ lọc thống kê đổi cả số tổng hợp và bảng từng dòng. Tải file lấy đủ dòng đang hiện. Nạp file đưa kết quả vào bảng hàng loạt.</p>
+  <p class="lead">Gom mọi dòng đã đọc: đã lưu, cần xem và chưa mở hồ sơ. @id là dữ liệu chính: cùng @id và cùng số chỉ hiện lần quét đầu. Hai số khác nhau cùng @id thì hiện cả hai. Dòng cần xem vì nhiều số cùng tên có nút chọn một cặp. Dòng chưa có @id vẫn hiện. Bộ lọc thống kê đổi cả số tổng hợp và bảng từng dòng. Tải file lấy đủ dòng đang hiện. Nạp file đưa kết quả vào bảng hàng loạt.</p>
 
   <section>
     <h2>Bộ lọc thống kê</h2>
@@ -341,6 +341,13 @@
     paintSummary(body);
   }
 
+  async function choosePair(id) {
+    if (!id) return;
+    var response = await api("/v1/results/" + id + "/choose", { method: "POST" });
+    if (!response.ok) return;
+    loadPage(true);
+  }
+
   function paintRows() {
     var note = document.getElementById("resultCount");
     var box = document.getElementById("results");
@@ -357,9 +364,18 @@
       var reason = item.reason ? "<div class='note'>" + escapeHtml(item.reason) + "</div>" : "";
       var who = String(item.helper || "").trim() || "VPS";
       var video = item.video_id ? String(item.video_id) : "";
-      html += "<tr><td>" + escapeHtml(item.phone) + "</td><td>" + escapeHtml(item.name) + "</td><td>" + escapeHtml(item.username) + "</td><td>" + escapeHtml(item.bucket) + reason + "</td><td>" + escapeHtml(who) + "</td><td>" + escapeHtml(vnStamp(item.created_at)) + "</td><td>" + escapeHtml(video) + "</td></tr>";
+      var shared = item.shared ? "<div class='note'>@id này gắn với nhiều số</div>" : "";
+      var pick = item.reason === "nhiều số cùng tên" && item.id
+        ? "<button class='ghost' type='button' data-choose='" + item.id + "'>Chọn cặp này</button>"
+        : "";
+      html += "<tr><td>" + escapeHtml(item.phone) + "</td><td>" + escapeHtml(item.name) + "</td><td>" + escapeHtml(item.username) + shared + "</td><td>" + escapeHtml(item.bucket) + reason + pick + "</td><td>" + escapeHtml(who) + "</td><td>" + escapeHtml(vnStamp(item.created_at)) + "</td><td>" + escapeHtml(video) + "</td></tr>";
     });
     box.innerHTML = html + "</table>";
+    box.querySelectorAll("[data-choose]").forEach(function (button) {
+      button.addEventListener("click", function () {
+        choosePair(Number(button.getAttribute("data-choose")));
+      });
+    });
     more.style.display = cursor && shown.length < total ? "" : "none";
   }
 

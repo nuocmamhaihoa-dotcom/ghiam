@@ -12,17 +12,13 @@ from fastapi.responses import Response
 
 from control_plane.settings import settings
 from control_plane.phone_vn import normalize_vn
-from control_plane.video_store import ResultFilter, iter_results, username_key
+from control_plane.video_store import ResultFilter, connect, iter_results, username_key
 
 BOARD_COOKIE = "bang_khach"
 BOARD_SECONDS = 7 * 24 * 3600
 _LOGIN_ERROR = "Mật khẩu không đúng."
 _NEED_PASSWORD = "Bảng khách cần BOARD_PASSWORD."
 _LOCKED = "Cần đăng nhập."
-_TOO_MANY = "Thử lại sau vài phút."
-_WINDOW_SECONDS = 600
-_MAX_TRIES = 8
-_TRIES: dict[str, list[float]] = {}
 
 
 def board_password() -> str:
@@ -49,24 +45,6 @@ def client_key(request: Request) -> str:
     forwarded = request.headers.get("x-forwarded-for", "").split(",")[0].strip()
     host = forwarded or (request.client.host if request.client else "")
     return host or "unknown"
-
-
-def too_many_tries(key: str, now: float | None = None) -> bool:
-    moment = time.time() if now is None else now
-    recent = [item for item in _TRIES.get(key, []) if moment - item < _WINDOW_SECONDS]
-    _TRIES[key] = recent[-_MAX_TRIES:]
-    return len(recent) >= _MAX_TRIES
-
-
-def note_failure(key: str, now: float | None = None) -> None:
-    moment = time.time() if now is None else now
-    recent = [item for item in _TRIES.get(key, []) if moment - item < _WINDOW_SECONDS]
-    recent.append(moment)
-    _TRIES[key] = recent[-_MAX_TRIES:]
-
-
-def clear_tries(key: str) -> None:
-    _TRIES.pop(key, None)
 
 
 def _secret() -> bytes:
@@ -135,34 +113,64 @@ def reject_password() -> None:
     raise HTTPException(status_code=401, detail=_LOGIN_ERROR)
 
 
-def customer_page(db_path, query: str, offset: int = 0, limit: int = 500) -> dict[str, object]:
-    """Mỗi @id và mỗi số một lần. Trang trả từng cụm, dòng mới ở trên, đủ khi ghép hết các cụm."""
-    page_size = max(1, min(int(limit), 500))
-    start = max(0, int(offset))
-    seen_users: set[str] = set()
+_BOARD_TTL = 5.0
+_BOARD_CACHE: dict[tuple[str, str, str], tuple[float, list[dict[str, str]]]] = {}
+
+
+def _board_revision(db_path) -> str:
+    with connect(db_path, readonly=True) as conn:
+        row = conn.execute(
+            "SELECT COUNT(*) AS n, COALESCE(MAX(id), 0) AS id, COALESCE(MAX(updated_at), '') AS updated FROM results"
+        ).fetchone()
+    return f"{int(row['n'])}|{int(row['id'])}|{row['updated']}"
+
+
+def _board_rows(db_path, query: str) -> list[dict[str, str]]:
+    """Mỗi số một lần. Cùng @id mà khác số thì giữ cả hai và đánh dấu."""
     seen_phones: set[str] = set()
+    user_phones: dict[str, set[str]] = {}
     kept: list[dict[str, str]] = []
     for item in iter_results(db_path, ResultFilter(query=query)):
         phone = str(item.get("phone") or "")
         username = str(item.get("username") or "")
         user_key = username_key(username)
         digits = normalize_vn(phone) or "".join(ch for ch in phone if ch.isdigit())
-        if user_key and user_key in seen_users:
-            continue
         if digits and digits in seen_phones:
             continue
-        if user_key:
-            seen_users.add(user_key)
+        row = {"phone": phone, "username": username, "name": str(item.get("name") or ""), "_user": user_key, "_digits": digits}
+        kept.append(row)
         if digits:
             seen_phones.add(digits)
-        kept.append(
-            {
-                "phone": phone,
-                "username": username,
-                "name": str(item.get("name") or ""),
-            }
-        )
-    kept.reverse()
+            if user_key:
+                user_phones.setdefault(user_key, set()).add(digits)
+    visible: list[dict[str, str]] = []
+    for row in kept:
+        user_key = str(row.pop("_user") or "")
+        digits = str(row.pop("_digits") or "")
+        if user_key and not digits and user_phones.get(user_key):
+            continue
+        if user_key and len(user_phones.get(user_key, ())) > 1:
+            row["note"] = "@id này gắn với nhiều số"
+        visible.append(row)
+    visible.reverse()
+    return visible
+
+
+def customer_page(db_path, query: str, offset: int = 0, limit: int = 500) -> dict[str, object]:
+    """Mỗi số một lần. Cụm sau cắt từ danh sách vừa gom, không đọc lại cả bảng trong vài giây."""
+    page_size = max(1, min(int(limit), 500))
+    start = max(0, int(offset))
+    revision = _board_revision(db_path)
+    key = (str(db_path), query, revision)
+    now = time.monotonic()
+    cached = _BOARD_CACHE.get(key)
+    if cached is not None and now - cached[0] < _BOARD_TTL:
+        kept = cached[1]
+    else:
+        kept = _board_rows(db_path, query)
+        if len(_BOARD_CACHE) > 8:
+            _BOARD_CACHE.clear()
+        _BOARD_CACHE[key] = (now, kept)
     page = kept[start : start + page_size]
     next_offset = start + len(page)
     done = next_offset >= len(kept)

@@ -208,6 +208,12 @@ class FilterExportTests(unittest.TestCase):
         self.assertEqual(again["added"], 0)
         self.assertEqual(again["skipped"], 2)
         self.assertEqual(again["invalid"], 2)
+        landline = import_results(
+            self.db,
+            parse_import("Số điện thoại,Tên,Username,Loại\n0241234567,Ban,@ban,Đã lưu\n".encode(), "ban.csv"),
+        )
+        self.assertEqual(landline["invalid"], 1)
+        self.assertEqual(landline["added"], 0)
         upgrade = (
             "Số điện thoại;Tên;Username;Loại;Đọc bởi\n"
             "0913333444;Bé Hai;@behai;Đã lưu;May Quet\n"

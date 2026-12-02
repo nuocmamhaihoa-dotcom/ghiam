@@ -211,7 +211,7 @@
   <section id="huong-2">
     <h2>Hướng 2</h2>
     <p>Hướng 2 đọc hai lần trên cả video, vẫn 2 khung mỗi giây và cùng chất lượng ảnh. Lần một lấy giây 0,25 và 0,75. Lần hai lấy giây 0,375 và 0,875. Mọi dòng hai lần đọc được đều được lưu. Sau mỗi ba video mới, một video hướng 2 được đọc trước video mới thường. Video bấm Đọc gấp vẫn đi trước.</p>
-    <p class="note">Hướng 2 không xóa dòng đã lưu và không đổi @id đã có. Ô đang trống thì được điền. Tên đã lưu được nối dài khi tên mới bắt đầu bằng đúng tên đó. @id đã quét thì không hiện lại ở bảng kết quả. PC không nhận video hướng 2. Hướng 3 chỉ bắt đầu sau khi hướng 2 đã đọc xong.</p>
+    <p class="note">Hướng 2 không xóa dòng đã lưu và không đổi @id đã có. Ô đang trống thì được điền. Tên đã lưu được nối dài khi tên mới bắt đầu bằng đúng tên đó. Cùng @id và cùng số thì không hiện lại. Hai số khác nhau cùng @id thì hiện cả hai. PC không nhận video hướng 2. Hướng 3 chỉ bắt đầu sau khi hướng 2 đã đọc xong.</p>
   </section>
 
   <section id="huong-3">
@@ -245,7 +245,7 @@
 
   <section id="ket-qua-da-luu">
     <h2>Kết quả đã lưu</h2>
-    <p class="note">@id là dữ liệu chính. Mỗi @id chỉ hiện một lần, là lần quét đầu trong toàn bộ thời gian. Đã từng quét được thì không hiện lại, kể cả khi lọc ngày mới. Dòng chưa có @id vẫn hiện. Dòng mới nhất ở trên. Cột Đọc bởi ghi video nào do PC nào đọc, video nào do VPS đọc. Số chuẩn và nhà mạng tính lúc hiện, số đã lưu giữ nguyên.</p>
+    <p class="note">@id là dữ liệu chính. Cùng @id và cùng số chỉ hiện lần quét đầu. Hai số khác nhau cùng một @id thì hiện cả hai, để còn sửa. Dòng chưa có @id vẫn hiện. Dòng mới nhất ở trên. Cột Đọc bởi ghi video nào do PC nào đọc, video nào do VPS đọc. Số chuẩn và nhà mạng tính lúc hiện, số đã lưu giữ nguyên.</p>
     <p class="note"><a href="/ket-qua">Mở bảng kết quả đọc được</a>. Bảng đó có bộ lọc thống kê theo hôm nay, toàn bộ thời gian, ngày quét, máy quét và loại dòng, rồi tải hoặc nạp file.</p>
     <p class="note"><a href="/bang">Bảng khách</a>: link chỉ có số điện thoại, ID TikTok và tên. Mở link rồi nhập mật khẩu.</p>
     <input id="query" type="search" placeholder="Đầu số, tên (không cần dấu), hoặc @username" />
@@ -1046,7 +1046,7 @@
     var note = document.getElementById("resultVideoNote");
     var label = name || ("Video " + videoId);
     if (status === "done" || status === "error") {
-      note.textContent = "Kết quả " + label + " đọc được. @id đã quét ở video trước không hiện lại.";
+      note.textContent = "Kết quả " + label + " đọc được. Cùng @id và cùng số không hiện lại. Hai số khác nhau cùng @id thì hiện cả hai.";
     } else {
       note.textContent = label + " chưa đọc xong. Dòng đã đọc được sẽ hiện ở đây.";
     }
@@ -2159,15 +2159,17 @@
     var body = await response.json();
     var counts = body.counts || {};
     passReadItems = body.items || [];
-    note.textContent = "Hướng 1 lưu " + (counts["1"] || 0) + " dòng. Hướng 2 lưu " + (counts["2"] || 0) + " dòng. Hướng 3 lưu " + (counts["3"] || 0) + " dòng. Ba hướng tự chạy lần lượt. Bảng bên dưới vẫn một số một dòng. File tải về giữ mọi dòng cả ba hướng đọc được.";
+    var earlier = passReadItems.some(function (row) { return row.earlier; });
+    note.textContent = "Hướng 1 lưu " + (counts["1"] || 0) + " dòng. Hướng 2 lưu " + (counts["2"] || 0) + " dòng. Hướng 3 lưu " + (counts["3"] || 0) + " dòng. Ba hướng tự chạy lần lượt. Bảng bên dưới vẫn một số một dòng. File tải về giữ lần mới và lần ngay trước của mỗi hướng."
+      + (earlier ? " Đang có lần đọc ngay trước để đối chiếu." : "");
     save.hidden = passReadItems.length === 0;
   }
 
   document.getElementById("passSave").addEventListener("click", function () {
     if (!passReadItems.length) return;
-    var lines = ["Hướng,Số điện thoại,Tên,@id,Loại"];
+    var lines = ["Hướng,Số điện thoại,Tên,@id,Loại,Lần"];
     passReadItems.forEach(function (row) {
-      lines.push([passName(row.pass), row.phone, row.name, row.username, row.bucket].map(function (value) {
+      lines.push([passName(row.pass), row.phone, row.name, row.username, row.bucket, row.earlier ? "Trước" : "Mới"].map(function (value) {
         return '"' + String(value || "").replace(/"/g, '""') + '"';
       }).join(","));
     });

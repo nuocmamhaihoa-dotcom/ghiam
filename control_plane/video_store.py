@@ -23,7 +23,7 @@ from typing import Iterator
 from urllib.parse import quote
 from zoneinfo import ZoneInfo
 
-from doc_video.text import handle_aliases, handle_matches_name, lookalike_handles, name_key
+from doc_video.text import handle_aliases, handle_matches_name, lookalike_handles, name_key, normalize_phone
 
 from control_plane.phone_vn import carrier, normalize_vn, phone_columns
 from control_plane.screen_table import Review, Table, joined_name, name_extends, pair_close_names
@@ -38,8 +38,8 @@ READER_SQL = (
     "CASE WHEN TRIM(COALESCE(NULLIF(r.reader, ''), v.helper, '')) = '' "
     "THEN 'VPS' ELSE TRIM(COALESCE(NULLIF(r.reader, ''), v.helper, '')) END"
 )
-# @id chỉ hiện ở dòng quét đầu tiên trên toàn bộ thời gian. Dòng không có @id giữ nguyên.
-# So trên mọi dòng đã lưu, không thu theo ngày hay video đang lọc.
+# @id trùng và cùng một số thì chỉ hiện lần quét đầu. Hai số khác nhau cùng @id thì hiện cả hai.
+# Dòng không có @id giữ nguyên. So trên mọi dòng đã lưu, không thu theo ngày hay video đang lọc.
 # earlier.username != '' bắt chỉ mục một phần idx_results_username_id. Thiếu điều kiện đó,
 # SQLite 3.31 quét khóa chính theo id và trang kết quả không trả lời.
 FRESH_USERNAME_SQL = """(
@@ -50,6 +50,7 @@ FRESH_USERNAME_SQL = """(
       WHERE earlier.username = r.username
         AND earlier.username != ''
         AND earlier.id < r.id
+        AND (r.phone = '' OR earlier.phone = r.phone)
     )
     AND NOT EXISTS (
       SELECT 1 FROM results earlier
@@ -57,8 +58,21 @@ FRESH_USERNAME_SQL = """(
         AND earlier.username_key != ''
         AND r.username_key != ''
         AND earlier.id < r.id
+        AND (r.phone = '' OR earlier.phone = r.phone)
     )
   )
+)"""
+SHARED_USERNAME_SQL = """(
+  CASE
+    WHEN substr(r.username, 1, 1) != '@' OR r.username_key = '' THEN 0
+    WHEN (
+      SELECT COUNT(DISTINCT other.phone) FROM results other
+      WHERE other.username_key = r.username_key
+        AND other.username_key != ''
+        AND other.phone != ''
+    ) > 1 THEN 1
+    ELSE 0
+  END
 )"""
 IMPORT_ROW_LIMIT = 100_000
 # PC giữ video ở trạng thái pc, không phải running. Bộ đọc trên máy chủ chỉ nhận queued
@@ -95,7 +109,7 @@ SLOT_PAUSE_KEY = "slot_pause"
 # Cửa sổ đếm số mới, ô được điền và tên dài hơn. Trang đọc số này, không ghi cứng.
 PASS_WINDOW = 30
 # Bản bộ đọc. Tiến trình đang chạy ghi vào meta. Khác bản này thì trang báo bộ đọc cũ.
-READER_BUILD = "2026-12-02-audit-twenty"
+READER_BUILD = "2026-12-02-upgrade-list"
 
 
 def utcnow() -> str:
@@ -119,25 +133,53 @@ def username_key(username: str) -> str:
 VN_TZ = ZoneInfo("Asia/Ho_Chi_Minh")
 
 
-# Số cuối tên iPhone là số máy. Chữ phía trước là tên nhân viên: Ly14 và Ly 2 cùng là Ly.
+# Số cuối là số máy của nhân viên: Ly14 và Ly 2 cùng là Ly.
+# Tên máy như iPhone 15 không cắt, để iPhone 14 và iPhone 15 không thành một người.
 _EMPLOYEE_MACHINE = re.compile(r"^(?P<name>.*?)(?:\s+)?(?P<machine>[0-9]+)$")
+_DEVICE_WORDS = frozenset(
+    {
+        "iphone",
+        "ipad",
+        "samsung",
+        "galaxy",
+        "pixel",
+        "oppo",
+        "vivo",
+        "xiaomi",
+        "redmi",
+        "realme",
+        "nokia",
+        "huawei",
+        "honor",
+        "poco",
+        "phone",
+    }
+)
 
 
-def employee_name(device: str) -> str:
-    """Tên nhân viên trên tên iPhone. Không có số cuối thì cả tên là tên nhân viên."""
+def _employee_match(device: str) -> tuple[str, re.Match[str] | None]:
     text = " ".join(str(device or "").split())
     match = _EMPLOYEE_MACHINE.match(text)
     if match is None:
-        return text
+        return text, None
     name = match.group("name").strip()
-    return name or text
+    if not name or name.casefold() in _DEVICE_WORDS:
+        return text, None
+    return text, match
+
+
+def employee_name(device: str) -> str:
+    """Tên nhân viên trên tên điện thoại. Không có số máy thì cả tên là tên nhân viên."""
+    text, match = _employee_match(device)
+    if match is None:
+        return text
+    return match.group("name").strip() or text
 
 
 def employee_machine(device: str) -> int | None:
-    """Số thứ tự máy ở cuối tên iPhone. Không có số thì None."""
-    text = " ".join(str(device or "").split())
-    match = _EMPLOYEE_MACHINE.match(text)
-    if match is None or not match.group("name").strip():
+    """Số thứ tự máy ở cuối tên nhân viên. Tên máy như iPhone 15 thì None."""
+    _text, match = _employee_match(device)
+    if match is None:
         return None
     return int(match.group("machine"))
 
@@ -183,8 +225,6 @@ def employee_rows(items: list[dict[str, object]]) -> list[dict[str, object]]:
     for slot in grouped.values():
         uploaded = int(slot["uploaded"])
         results = int(slot["results"])
-        if uploaded == 0 and results == 0:
-            continue
         phones = slot["phones"]
         listed = sorted(
             {str(phone) for phone in phones},
@@ -463,6 +503,22 @@ def _ensure_pass_reads(conn: sqlite3.Connection) -> None:
     )
     conn.execute(
         "CREATE INDEX IF NOT EXISTS idx_pass_reads_phone ON pass_reads(phone) WHERE phone != ''"
+    )
+    columns = {str(row["name"]) for row in conn.execute("PRAGMA table_info(pass_reads)")}
+    if "generation" not in columns:
+        conn.execute("ALTER TABLE pass_reads ADD COLUMN generation INTEGER NOT NULL DEFAULT 0")
+    conn.execute(
+        """
+        CREATE TABLE IF NOT EXISTS auth_failures (
+          id INTEGER PRIMARY KEY,
+          bucket TEXT NOT NULL,
+          client TEXT NOT NULL,
+          at TEXT NOT NULL
+        )
+        """
+    )
+    conn.execute(
+        "CREATE INDEX IF NOT EXISTS idx_auth_failures ON auth_failures(bucket, client, at)"
     )
     conn.execute(
         """
@@ -2370,11 +2426,19 @@ def _username_known(conn: sqlite3.Connection, username: str) -> bool:
 
 
 def _archive_pass(conn: sqlite3.Connection, video_id: int, read_pass: int, table: Table) -> int:
-    """Ghi mọi dòng một hướng vừa đọc. Không xóa lần đọc trước."""
+    """Ghi mọi dòng một hướng vừa đọc. Giữ thêm đúng một lần ngay trước để đối chiếu."""
     now = utcnow()
     saved = 0
     conn.execute(
-        "DELETE FROM pass_reads WHERE video_id = ? AND read_pass = ?",
+        """
+        UPDATE pass_reads
+        SET generation = COALESCE(generation, 0) + 1
+        WHERE video_id = ? AND read_pass = ?
+        """,
+        (video_id, read_pass),
+    )
+    conn.execute(
+        "DELETE FROM pass_reads WHERE video_id = ? AND read_pass = ? AND generation > 1",
         (video_id, read_pass),
     )
     found: list[tuple[str, str, str, int, str]] = []
@@ -2398,8 +2462,8 @@ def _archive_pass(conn: sqlite3.Connection, video_id: int, read_pass: int, table
         conn.execute(
             """
             INSERT INTO pass_reads (
-              video_id, read_pass, phone, name, username, username_key, bucket, reason, created_at
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+              video_id, read_pass, phone, name, username, username_key, bucket, reason, created_at, generation
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 0)
             """,
             (video_id, read_pass, phone, name, username, username_key(username), bucket, reason, now),
         )
@@ -2734,10 +2798,10 @@ def video_pass_reads(db_path: Path, video_id: int) -> dict[str, object]:
     with connect(db_path) as conn:
         rows = conn.execute(
             """
-            SELECT read_pass, phone, name, username, bucket, reason
+            SELECT read_pass, phone, name, username, bucket, reason, COALESCE(generation, 0) AS generation
             FROM pass_reads
             WHERE video_id = ?
-            ORDER BY read_pass, id
+            ORDER BY read_pass, generation, id
             """,
             (video_id,),
         ).fetchall()
@@ -2745,7 +2809,8 @@ def video_pass_reads(db_path: Path, video_id: int) -> dict[str, object]:
     items: list[dict[str, object]] = []
     for row in rows:
         read_pass = int(row["read_pass"])
-        if read_pass in counts:
+        earlier = int(row["generation"] or 0) > 0
+        if read_pass in counts and not earlier:
             counts[read_pass] += 1
         items.append(
             {
@@ -2755,6 +2820,7 @@ def video_pass_reads(db_path: Path, video_id: int) -> dict[str, object]:
                 "username": str(row["username"] or ""),
                 "bucket": BUCKET_LABEL.get(int(row["bucket"]), ""),
                 "reason": str(row["reason"] or ""),
+                "earlier": earlier,
             }
         )
     return {
@@ -4010,7 +4076,7 @@ def result_page(
     khi trang đầy và đang đi xuống, để lấy trang kế. 0 nghĩa là hết trang.
     query là đầu số, đầu @username, hoặc một phần tên (không cần gõ dấu).
 
-    @id là dữ liệu chính. Mỗi @id chỉ hiện ở lần quét đầu trên toàn bộ thời gian.
+    @id là dữ liệu chính. Cùng @id và cùng số chỉ hiện lần quét đầu. Hai số khác nhau cùng @id thì hiện cả hai.
     Lần quét sau của cùng @id vẫn được lưu nhưng không hiện, kể cả khi đang lọc ngày mới.
     Dòng chưa có @id vẫn hiện từng dòng.
     """
@@ -4033,7 +4099,7 @@ def result_page(
             f"""
             SELECT r.id, r.phone, r.name, r.username, r.bucket, r.reason, r.video_id, r.created_at,
                    {READER_SQL} AS helper, COALESCE(r.checked, '') AS checked,
-                   COALESCE(v.device, '') AS device
+                   COALESCE(v.device, '') AS device, {SHARED_USERNAME_SQL} AS shared
             FROM results r
             LEFT JOIN videos v ON v.id = r.video_id
             {where}{cursor_sql}
@@ -4065,7 +4131,8 @@ def iter_results(db_path: Path, filters: ResultFilter) -> Iterator[dict[str, obj
             f"""
             SELECT r.id, r.phone, r.name, r.username, r.bucket, r.reason, r.video_id, r.created_at,
                    {READER_SQL} AS helper, COALESCE(r.checked, '') AS checked,
-                   COALESCE(v.device, '') AS device, COALESCE(v.name, '') AS video
+                   COALESCE(v.device, '') AS device, COALESCE(v.name, '') AS video,
+                   {SHARED_USERNAME_SQL} AS shared
             FROM results r
             LEFT JOIN videos v ON v.id = r.video_id
             {where}
@@ -4324,7 +4391,7 @@ def import_results(db_path: Path, rows: list[dict[str, str]]) -> dict[str, int]:
         conn.execute("BEGIN IMMEDIATE")
         try:
             for row in rows:
-                phone = normalize_vn(row.get("phone", ""))
+                phone = normalize_phone(str(row.get("phone", "") or ""))
                 if not phone:
                     invalid += 1
                     continue
@@ -4555,6 +4622,8 @@ def _public_result(row: sqlite3.Row) -> dict[str, object]:
         "normalized": normalized,
         "carrier": network,
         "phone_note": note,
+        "id": int(row["id"]) if "id" in keys else 0,
+        "shared": bool(int(row["shared"] or 0)) if "shared" in keys else False,
     }
 
 
@@ -4574,6 +4643,73 @@ def _csv_line(fields: list[str]) -> str:
             text = '"' + text.replace('"', '""') + '"'
         escaped.append(text)
     return ",".join(escaped) + "\n"
+
+
+def choose_review_pair(db_path: Path, result_id: int) -> bool:
+    """Chọn một cặp số và @id đang cần xem vì nhiều số cùng tên. Lưu đúng dòng đó là đã đủ.
+
+    Các dòng cần xem khác giữ nguyên để còn chọn lại. Không tự ghép khi còn hai khả năng.
+    """
+    init_db(db_path)
+    with connect(db_path) as conn:
+        row = conn.execute(
+            "SELECT id, phone, username, bucket, reason FROM results WHERE id = ?",
+            (result_id,),
+        ).fetchone()
+        if row is None or int(row["bucket"]) != BUCKET_REVIEW:
+            return False
+        if str(row["reason"] or "") != "nhiều số cùng tên":
+            return False
+        if not str(row["phone"] or "") or not str(row["username"] or ""):
+            return False
+        conn.execute(
+            """
+            UPDATE results
+            SET bucket = ?, reason = '', updated_at = ?
+            WHERE id = ? AND bucket = ?
+            """,
+            (BUCKET_OK, utcnow(), result_id, BUCKET_REVIEW),
+        )
+    return True
+
+
+_AUTH_WINDOW = timedelta(seconds=600)
+_AUTH_LIMIT = 8
+
+
+def auth_is_limited(db_path: Path, bucket: str, client: str) -> bool:
+    """Đủ số lần sai trong 10 phút thì khóa. Đếm chung mọi tiến trình, còn sau khi khởi động lại."""
+    init_db(db_path)
+    cutoff = (datetime.now(timezone.utc) - _AUTH_WINDOW).isoformat()
+    with connect(db_path) as conn:
+        row = conn.execute(
+            """
+            SELECT COUNT(*) AS n FROM auth_failures
+            WHERE bucket = ? AND client = ? AND at >= ?
+            """,
+            (bucket, client[:80], cutoff),
+        ).fetchone()
+    return int(row["n"] or 0) >= _AUTH_LIMIT
+
+
+def note_auth_failure(db_path: Path, bucket: str, client: str) -> None:
+    init_db(db_path)
+    cutoff = (datetime.now(timezone.utc) - _AUTH_WINDOW).isoformat()
+    with connect(db_path) as conn:
+        conn.execute("DELETE FROM auth_failures WHERE at < ?", (cutoff,))
+        conn.execute(
+            "INSERT INTO auth_failures (bucket, client, at) VALUES (?, ?, ?)",
+            (bucket, client[:80], utcnow()),
+        )
+
+
+def clear_auth_failures(db_path: Path, bucket: str, client: str) -> None:
+    init_db(db_path)
+    with connect(db_path) as conn:
+        conn.execute(
+            "DELETE FROM auth_failures WHERE bucket = ? AND client = ?",
+            (bucket, client[:80]),
+        )
 
 
 def _alive(pid: object) -> bool:
