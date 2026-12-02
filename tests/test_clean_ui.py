@@ -38,6 +38,7 @@ class CleanUITests(unittest.TestCase):
             home=self.home,
             temp_dir=self.temp,
             include_system=False,
+            maintenance=False,
         )
         self.server = build_server(ui, "127.0.0.1", 0)
         self.thread = threading.Thread(target=self.server.serve_forever, daemon=True)
@@ -73,69 +74,35 @@ class CleanUITests(unittest.TestCase):
         assert header is not None
         return header.split(";", 1)[0]
 
-    def test_guest_cannot_clean_and_confirm_is_required(self) -> None:
-        status, payload, _header = self._call("POST", "/api/apply", {"confirm": True, "only": ["temp"]})
+    def test_switch_runs_every_safe_clean(self) -> None:
+        status, payload, _header = self._call("POST", "/api/state", {"on": True})
         self.assertEqual(status, 401)
         self.assertIn("mã", payload["error"].casefold())
         self.assertTrue(self.old.exists())
 
-        status, _payload, _header = self._call("POST", "/api/login", {"token": "sai-mat-khau-qua"})
-        self.assertEqual(status, 401)
-
         cookie = self._login()
-        status, payload, _header = self._call("POST", "/api/apply", {"only": ["temp"]}, cookie)
-        self.assertEqual(status, 400)
-        self.assertTrue(self.old.exists())
-        self.assertTrue((self.project / ".env").read_text(encoding="utf-8").startswith("TOKEN="))
-
-        status, preview, _header = self._call("POST", "/api/preview", {"only": ["temp"]}, cookie)
+        status, off, _header = self._call("POST", "/api/state", {"on": False}, cookie)
         self.assertEqual(status, 200)
-        self.assertGreater(preview["files"], 0)
+        self.assertFalse(off["on"])
         self.assertTrue(self.old.exists())
 
-        status, applied, _header = self._call(
-            "POST",
-            "/api/apply",
-            {"confirm": True, "only": ["temp"]},
-            cookie,
-        )
+        status, on, _header = self._call("POST", "/api/state", {"on": True}, cookie)
         self.assertEqual(status, 200)
+        self.assertTrue(on["on"])
         self.assertFalse(self.old.exists())
-        self.assertGreater(applied["quarantined_files"], 0)
         self.assertEqual((self.project / ".env").read_text(encoding="utf-8"), "TOKEN=secret\n")
+        self.assertGreater((on["last"]["deleted_files"] or 0) + (on["last"]["quarantined_files"] or 0), 0)
 
-        status, restored, _header = self._call("POST", "/api/restore", {"confirm": True, "ids": []}, cookie)
-        self.assertEqual(status, 400)
-        listed, rows, _header = self._call("GET", "/api/quarantine", cookie=cookie)
-        self.assertEqual(listed, 200)
-        self.assertEqual(len(rows["items"]), 1)
-        status, restored, _header = self._call(
-            "POST",
-            "/api/restore",
-            {"confirm": True, "ids": [rows["items"][0]["id"]]},
-            cookie,
-        )
+        status, again, _header = self._call("GET", "/api/state", cookie=cookie)
         self.assertEqual(status, 200)
-        self.assertEqual(restored["restored"], 1)
-        self.assertEqual(self.old.read_bytes(), b"junk-data")
+        self.assertTrue(again["on"])
 
-    def test_empty_selection_deletes_nothing(self) -> None:
-        cookie = self._login()
-        status, _payload, _header = self._call(
-            "POST",
-            "/api/apply",
-            {"confirm": True, "only": []},
-            cookie,
-        )
-        self.assertEqual(status, 200)
-        self.assertTrue(self.old.exists())
-
-    def test_page_loads(self) -> None:
+    def test_page_is_only_a_switch(self) -> None:
         request = urllib.request.Request(self.base + "/")
         with urllib.request.urlopen(request, timeout=10) as response:
             html = response.read().decode("utf-8")
-        self.assertIn("Dọn rác máy", html)
-        self.assertIn("Cookie", html)
+        self.assertIn("Bật để dọn tất cả", html)
+        self.assertNotIn("Chọn nhóm", html)
 
 
 if __name__ == "__main__":

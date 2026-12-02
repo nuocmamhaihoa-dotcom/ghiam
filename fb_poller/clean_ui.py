@@ -11,7 +11,6 @@ import hmac
 import json
 import secrets
 import threading
-from datetime import datetime, timezone
 from http import HTTPStatus
 from http.cookies import SimpleCookie
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -20,17 +19,12 @@ from typing import Any
 from urllib.parse import urlparse
 
 from fb_poller.cleaner import (
-    CATEGORIES,
     CleanReport,
     bound_retention_days,
-    list_quarantine,
-    purge_quarantine,
-    quarantine_dir_for,
-    report_dict,
-    restore_quarantine,
+    disk_status,
     run_clean,
 )
-from fb_poller.pc_maintenance import RuleOverrides, load_rule_file
+from fb_poller.pc_maintenance import RuleOverrides, apply_system, inspect_system, load_rule_file, vacuum_databases
 
 _PAGE = Path(__file__).with_name("clean_page.html")
 _MAX_BODY = 64 * 1024
@@ -48,6 +42,7 @@ class CleanUI:
         home: Path | None = None,
         temp_dir: Path | None = None,
         include_system: bool = True,
+        maintenance: bool = True,
     ) -> None:
         if len(token) < 16:
             raise ValueError("Mã vào cửa phải dài ít nhất 16 ký tự")
@@ -56,6 +51,8 @@ class CleanUI:
         self.home = home
         self.temp_dir = temp_dir
         self.include_system = include_system
+        self.maintenance = maintenance
+        self._stop = threading.Event()
         self._sessions: set[str] = set()
         self._guard = threading.Lock()
         self._job = threading.Lock()
@@ -77,25 +74,98 @@ class CleanUI:
         retention = rules.retention_days if rules.retention_days is not None else 3
         return rules, bound_retention_days(retention)
 
-    def _groups(self, chosen: set[str] | None) -> tuple[set[str] | None, set[str] | None]:
-        """Danh sách rỗng nghĩa là không dọn nhóm nào. None nghĩa là mọi nhóm đang bật."""
-        if chosen is None:
-            return None, None
-        if not chosen:
-            return None, set(CATEGORIES)
-        return chosen, None
+    def _state_path(self) -> Path:
+        return self.project / "data" / "clean-switch.json"
 
-    def preview(self, chosen: set[str] | None, *, when_low: bool) -> dict[str, Any]:
-        rules, retention = self._rules()
-        only, skip = self._groups(chosen)
-        report = self._scan(rules, retention, only=only, skip=skip, when_low=when_low, apply=False)
-        return self._payload(report, retention)
+    def is_on(self) -> bool:
+        return bool(self._read_state().get("on"))
 
-    def apply(self, chosen: set[str] | None, *, when_low: bool) -> dict[str, Any]:
+    def _read_state(self) -> dict[str, Any]:
+        path = self._state_path()
+        if path.is_symlink() or not path.is_file():
+            return {"on": False}
+        try:
+            if path.stat().st_size > _MAX_BODY:
+                return {"on": False}
+            payload = json.loads(path.read_text(encoding="utf-8"))
+        except (OSError, json.JSONDecodeError, UnicodeError):
+            return {"on": False}
+        if not isinstance(payload, dict):
+            return {"on": False}
+        return payload
+
+    def _write_state(self, payload: dict[str, Any]) -> None:
+        path = self._state_path()
+        path.parent.mkdir(parents=True, exist_ok=True)
+        if path.is_symlink():
+            raise OSError("file công tắc là symlink")
+        temporary = path.with_name(path.name + ".tmp")
+        temporary.write_text(json.dumps(payload, ensure_ascii=False), encoding="utf-8")
+        temporary.replace(path)
+
+    def status(self) -> dict[str, Any]:
+        state = self._read_state()
+        level = None
+        free = None
+        try:
+            disk = disk_status(self.project)
+            level = disk.level
+            free = disk.free
+        except OSError:
+            disk = None
+        return {
+            "on": state.get("on") is True,
+            "free": free,
+            "level": level,
+            "level_label": _LEVELS.get(level or "", "Chưa đọc được ổ"),
+            "last": state.get("last") if isinstance(state.get("last"), dict) else None,
+        }
+
+    def set_on(self, on: bool) -> dict[str, Any]:
+        if not on:
+            current = self._read_state()
+            self._write_state({"on": False, "last": current.get("last")})
+            return self.status()
+        self.run_all()
+        return self.status()
+
+    def run_all(self) -> dict[str, Any]:
+        """Bật mọi việc dọn đang có: mọi nhóm an toàn, vacuum, cache gói và journal."""
         rules, retention = self._rules()
-        only, skip = self._groups(chosen)
-        report = self._scan(rules, retention, only=only, skip=skip, when_low=when_low, apply=True)
-        return self._payload(report, retention)
+        report = self._scan(rules, retention, only=None, skip=None, when_low=False, apply=True)
+        applied = report.applied
+        vacuumed = 0
+        system_freed = 0
+        if self.maintenance:
+            free = None if report.disk is None else report.disk.free
+            rows = vacuum_databases(self.project, apply=True, free_bytes=free)
+            vacuumed = sum(1 for row in rows if row.status == "vacuumed")
+            system = apply_system(inspect_system(), apt_archives=Path("/var/cache/apt/archives"))
+            system_freed = system.bytes_freed
+        summary = {
+            "deleted_files": 0 if applied is None else applied.deleted_files,
+            "quarantined_files": 0 if applied is None else applied.quarantined_files,
+            "trimmed_files": 0 if applied is None else applied.trimmed_files,
+            "bytes_freed": 0 if applied is None else applied.bytes_freed,
+            "vacuumed": vacuumed,
+            "system_freed": system_freed,
+            "retention_days": retention,
+            "advice": report.advice,
+        }
+        self._write_state({"on": True, "last": summary})
+        return summary
+
+    def start_repeat(self, interval_seconds: float = 3600) -> None:
+        """Khi công tắc bật, lặp lại toàn bộ việc dọn."""
+
+        def loop() -> None:
+            while not self._stop.wait(interval_seconds):
+                if not self.is_on():
+                    continue
+                with self._job:
+                    self.run_all()
+
+        threading.Thread(target=loop, name="clean-repeat", daemon=True).start()
 
     def _scan(
         self,
@@ -125,65 +195,6 @@ class CleanUI:
         )
         report.plan.warnings.extend(rules.warnings)
         return report
-
-    def quarantine(self) -> dict[str, Any]:
-        _rules, retention = self._rules()
-        now = datetime.now(timezone.utc)
-        rows = []
-        for record in list_quarantine(quarantine_dir_for(self.project), project_root=self.project):
-            age_days = (now - record.quarantined_at).days
-            rows.append(
-                {
-                    "id": record.id,
-                    "path": str(record.original),
-                    "bytes": record.size,
-                    "category": record.category,
-                    "days_left": retention - age_days,
-                }
-            )
-        return {"retention_days": retention, "items": rows}
-
-    def restore(self, ids: set[str] | None) -> dict[str, Any]:
-        result = restore_quarantine(
-            quarantine_dir_for(self.project),
-            project_root=self.project,
-            ids=ids,
-        )
-        return {"restored": result.restored, "bytes": result.bytes_restored, "errors": result.errors}
-
-    def purge(self) -> dict[str, Any]:
-        _rules, retention = self._rules()
-        removed, freed = purge_quarantine(
-            quarantine_dir_for(self.project),
-            project_root=self.project,
-            now=datetime.now(timezone.utc),
-            retention_days=retention,
-        )
-        return {"purged": removed, "bytes": freed}
-
-    def _payload(self, report: CleanReport, retention: int) -> dict[str, Any]:
-        payload = report_dict(report)
-        level = None if report.disk is None else report.disk.level
-        payload["level_label"] = "Chưa đọc được ổ" if level is None else _LEVELS[level]
-        payload["retention_days"] = retention
-        descriptions = CATEGORIES
-        categories = payload.get("categories")
-        if isinstance(categories, list):
-            for row in categories:
-                if isinstance(row, dict):
-                    name = str(row.get("category") or "")
-                    row["description"] = descriptions.get(name, "")
-        return payload
-
-
-def _chosen_groups(payload: dict[str, Any]) -> set[str] | None:
-    if "only" not in payload:
-        return None
-    raw = payload["only"]
-    if not isinstance(raw, list) or not all(isinstance(item, str) for item in raw):
-        raise ValueError("only phải là danh sách tên nhóm")
-    return {item.strip().casefold() for item in raw if item.strip()}
-
 
 def _flag(payload: dict[str, Any], name: str) -> bool:
     value = payload.get(name, False)
@@ -216,10 +227,10 @@ def build_server(ui: CleanUI, host: str, port: int) -> ThreadingHTTPServer:
                     return
                 self._json(HTTPStatus.OK, {"ok": True})
                 return
-            if path == "/api/quarantine":
+            if path == "/api/state":
                 if self._refuse_guest():
                     return
-                self._run(lambda: ui.quarantine())
+                self._json(HTTPStatus.OK, ui.status())
                 return
             self._json(HTTPStatus.NOT_FOUND, {"error": "Không có trang này"})
 
@@ -230,17 +241,10 @@ def build_server(ui: CleanUI, host: str, port: int) -> ThreadingHTTPServer:
                 return
             if self._refuse_guest():
                 return
-            routes = {
-                "/api/preview": self._preview,
-                "/api/apply": self._apply,
-                "/api/restore": self._restore,
-                "/api/purge": self._purge,
-            }
-            handler = routes.get(path)
-            if handler is None:
-                self._json(HTTPStatus.NOT_FOUND, {"error": "Không có trang này"})
+            if path == "/api/state":
+                self._switch()
                 return
-            handler()
+            self._json(HTTPStatus.NOT_FOUND, {"error": "Không có trang này"})
 
         def _login(self) -> None:
             try:
@@ -257,56 +261,14 @@ def build_server(ui: CleanUI, host: str, port: int) -> ThreadingHTTPServer:
                 return
             self._json(HTTPStatus.OK, {"ok": True}, session=session)
 
-        def _preview(self) -> None:
+        def _switch(self) -> None:
             try:
                 payload = self._body()
-                chosen = _chosen_groups(payload)
-                when_low = _flag(payload, "when_low")
+                on = _flag(payload, "on")
             except ValueError as exc:
                 self._json(HTTPStatus.BAD_REQUEST, {"error": str(exc)})
                 return
-            self._run(lambda: ui.preview(chosen, when_low=when_low))
-
-        def _apply(self) -> None:
-            try:
-                payload = self._body()
-                if payload.get("confirm") is not True:
-                    raise ValueError("Chưa xác nhận. Không dọn.")
-                chosen = _chosen_groups(payload)
-                when_low = _flag(payload, "when_low")
-            except ValueError as exc:
-                self._json(HTTPStatus.BAD_REQUEST, {"error": str(exc)})
-                return
-            self._run(lambda: ui.apply(chosen, when_low=when_low))
-
-        def _restore(self) -> None:
-            try:
-                payload = self._body()
-                if payload.get("confirm") is not True:
-                    raise ValueError("Chưa xác nhận. Không trả file.")
-                raw = payload.get("ids")
-                if raw is None:
-                    ids = None
-                elif isinstance(raw, list) and all(isinstance(item, str) for item in raw):
-                    ids = {item for item in raw if item}
-                    if not ids:
-                        raise ValueError("Chưa chọn bản nào để trả")
-                else:
-                    raise ValueError("ids phải là danh sách mã")
-            except ValueError as exc:
-                self._json(HTTPStatus.BAD_REQUEST, {"error": str(exc)})
-                return
-            self._run(lambda: ui.restore(ids))
-
-        def _purge(self) -> None:
-            try:
-                payload = self._body()
-                if payload.get("confirm") is not True:
-                    raise ValueError("Chưa xác nhận. Không xoá kho.")
-            except ValueError as exc:
-                self._json(HTTPStatus.BAD_REQUEST, {"error": str(exc)})
-                return
-            self._run(ui.purge)
+            self._run(lambda: ui.set_on(on))
 
         def _run(self, work: Any) -> None:
             if not ui._job.acquire(blocking=False):
@@ -398,6 +360,7 @@ def main() -> None:
     if args.host not in {"127.0.0.1", "::1"}:
         raise SystemExit("Chỉ nghe 127.0.0.1. Hãy đưa nginx vào cổng này.")
     ui = CleanUI(args.project, _read_token(args.token_file))
+    ui.start_repeat()
     server = build_server(ui, args.host, args.port)
     server.serve_forever()
 
