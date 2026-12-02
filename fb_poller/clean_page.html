@@ -97,18 +97,7 @@
 </head>
 <body>
   <main>
-    <section id="gate">
-      <h1>Dọn rác máy</h1>
-      <p class="muted">Nhập mã vào cửa.</p>
-      <div class="card">
-        <label for="token">Mã vào cửa</label>
-        <input id="token" type="password" autocomplete="current-password" />
-        <button id="enter" type="button">Vào</button>
-        <p id="gate-error" class="warn"></p>
-      </div>
-    </section>
-
-    <section id="app" hidden>
+    <section id="app">
       <h1>Dọn rác máy</h1>
       <p id="disk" class="muted">…</p>
       <div class="card">
@@ -125,8 +114,6 @@
     </section>
   </main>
   <script>
-    const gate = document.querySelector("#gate");
-    const app = document.querySelector("#app");
     const power = document.querySelector("#power");
 
     function bytes(size) {
@@ -175,17 +162,6 @@
       show(await api("api/state"));
     }
 
-    document.querySelector("#enter").addEventListener("click", async () => {
-      try {
-        await api("api/login", { token: document.querySelector("#token").value });
-        gate.hidden = true;
-        app.hidden = false;
-        await load();
-      } catch (error) {
-        document.querySelector("#gate-error").textContent = error.message;
-      }
-    });
-
     power.addEventListener("change", async () => {
       const want = power.checked;
       power.disabled = true;
@@ -199,11 +175,9 @@
       }
     });
 
-    api("api/me").then(async () => {
-      gate.hidden = true;
-      app.hidden = false;
-      await load();
-    }).catch(() => {});
+    load().catch((error) => {
+      document.querySelector("#result").textContent = error.message;
+    });
   </script>
 </body>
 </html>

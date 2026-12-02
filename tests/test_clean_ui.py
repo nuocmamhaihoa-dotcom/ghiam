@@ -1,4 +1,4 @@
-"""Giao diện dọn rác: phải có mã, phải xác nhận, và không nhận đường dẫn xoá."""
+"""Giao diện dọn rác: một công tắc, không nhận đường dẫn xoá."""
 
 from __future__ import annotations
 
@@ -31,10 +31,8 @@ class CleanUITests(unittest.TestCase):
         stamp = time.time() - 10 * 24 * 3600
         os.utime(self.old, (stamp, stamp))
         (self.project / ".env").write_text("TOKEN=secret\n", encoding="utf-8")
-        self.token = "ma-vao-cua-du-dai-123"
         ui = CleanUI(
             self.project,
-            self.token,
             home=self.home,
             temp_dir=self.temp,
             include_system=False,
@@ -67,33 +65,20 @@ class CleanUITests(unittest.TestCase):
             payload = json.loads(exc.read().decode("utf-8"))
             return exc.code, payload, exc.headers.get("Set-Cookie")
 
-    def _login(self) -> str:
-        status, _payload, header = self._call("POST", "/api/login", {"token": self.token})
-        self.assertEqual(status, 200)
-        self.assertIsNotNone(header)
-        assert header is not None
-        return header.split(";", 1)[0]
-
     def test_switch_runs_every_safe_clean(self) -> None:
-        status, payload, _header = self._call("POST", "/api/state", {"on": True})
-        self.assertEqual(status, 401)
-        self.assertIn("mã", payload["error"].casefold())
-        self.assertTrue(self.old.exists())
-
-        cookie = self._login()
-        status, off, _header = self._call("POST", "/api/state", {"on": False}, cookie)
+        status, off, _header = self._call("POST", "/api/state", {"on": False})
         self.assertEqual(status, 200)
         self.assertFalse(off["on"])
         self.assertTrue(self.old.exists())
 
-        status, on, _header = self._call("POST", "/api/state", {"on": True}, cookie)
+        status, on, _header = self._call("POST", "/api/state", {"on": True})
         self.assertEqual(status, 200)
         self.assertTrue(on["on"])
         self.assertFalse(self.old.exists())
         self.assertEqual((self.project / ".env").read_text(encoding="utf-8"), "TOKEN=secret\n")
         self.assertGreater((on["last"]["deleted_files"] or 0) + (on["last"]["quarantined_files"] or 0), 0)
 
-        status, again, _header = self._call("GET", "/api/state", cookie=cookie)
+        status, again, _header = self._call("GET", "/api/state")
         self.assertEqual(status, 200)
         self.assertTrue(again["on"])
 
@@ -102,6 +87,7 @@ class CleanUITests(unittest.TestCase):
         with urllib.request.urlopen(request, timeout=10) as response:
             html = response.read().decode("utf-8")
         self.assertIn("Bật để dọn và giữ máy chạy đều", html)
+        self.assertNotIn("Mã vào cửa", html)
         self.assertNotIn("Chọn nhóm", html)
 
 

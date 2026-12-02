@@ -7,12 +7,9 @@ Mọi lần dọn đều đi qua thư viện fb_poller.cleaner.
 from __future__ import annotations
 
 import argparse
-import hmac
 import json
-import secrets
 import threading
 from http import HTTPStatus
-from http.cookies import SimpleCookie
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any
@@ -48,37 +45,19 @@ class CleanUI:
     def __init__(
         self,
         project: Path,
-        token: str,
         *,
         home: Path | None = None,
         temp_dir: Path | None = None,
         include_system: bool = True,
         maintenance: bool = True,
     ) -> None:
-        if len(token) < 16:
-            raise ValueError("Mã vào cửa phải dài ít nhất 16 ký tự")
         self.project = project
-        self.token = token
         self.home = home
         self.temp_dir = temp_dir
         self.include_system = include_system
         self.maintenance = maintenance
         self._stop = threading.Event()
-        self._sessions: set[str] = set()
-        self._guard = threading.Lock()
         self._job = threading.Lock()
-
-    def login(self, given: str) -> str | None:
-        if not hmac.compare_digest(given.encode(), self.token.encode()):
-            return None
-        session = secrets.token_urlsafe(32)
-        with self._guard:
-            self._sessions.add(session)
-        return session
-
-    def logged_in(self, session: str) -> bool:
-        with self._guard:
-            return bool(session) and session in self._sessions
 
     def _rules(self) -> tuple[RuleOverrides, int]:
         rules = load_rule_file(self.project / "data" / "clean-rules.json")
@@ -245,45 +224,17 @@ def build_server(ui: CleanUI, host: str, port: int) -> ThreadingHTTPServer:
             if path == "/api/health":
                 self._json(HTTPStatus.OK, {"ok": True})
                 return
-            if path == "/api/me":
-                if self._session() is None:
-                    self._json(HTTPStatus.UNAUTHORIZED, {"ok": False})
-                    return
-                self._json(HTTPStatus.OK, {"ok": True})
-                return
             if path == "/api/state":
-                if self._refuse_guest():
-                    return
                 self._json(HTTPStatus.OK, ui.status())
                 return
             self._json(HTTPStatus.NOT_FOUND, {"error": "Không có trang này"})
 
         def do_POST(self) -> None:  # noqa: N802
             path = urlparse(self.path).path
-            if path == "/api/login":
-                self._login()
-                return
-            if self._refuse_guest():
-                return
             if path == "/api/state":
                 self._switch()
                 return
             self._json(HTTPStatus.NOT_FOUND, {"error": "Không có trang này"})
-
-        def _login(self) -> None:
-            try:
-                payload = self._body()
-                given = payload.get("token")
-                if not isinstance(given, str):
-                    raise ValueError("Thiếu mã vào cửa")
-            except ValueError as exc:
-                self._json(HTTPStatus.BAD_REQUEST, {"error": str(exc)})
-                return
-            session = ui.login(given)
-            if session is None:
-                self._json(HTTPStatus.UNAUTHORIZED, {"error": "Mã vào cửa không đúng"})
-                return
-            self._json(HTTPStatus.OK, {"ok": True}, session=session)
 
         def _switch(self) -> None:
             try:
@@ -308,26 +259,6 @@ def build_server(ui: CleanUI, host: str, port: int) -> ThreadingHTTPServer:
             finally:
                 ui._job.release()
 
-        def _refuse_guest(self) -> bool:
-            if self._session() is not None:
-                return False
-            self._json(HTTPStatus.UNAUTHORIZED, {"error": "Hãy nhập mã vào cửa"})
-            return True
-
-        def _session(self) -> str | None:
-            raw = self.headers.get("Cookie")
-            if not raw:
-                return None
-            jar = SimpleCookie()
-            jar.load(raw)
-            morsel = jar.get("clean_ui")
-            if morsel is None:
-                return None
-            value = morsel.value
-            if ui.logged_in(value):
-                return value
-            return None
-
         def _body(self) -> dict[str, Any]:
             length = int(self.headers.get("Content-Length") or "0")
             if length < 0 or length > _MAX_BODY:
@@ -341,21 +272,16 @@ def build_server(ui: CleanUI, host: str, port: int) -> ThreadingHTTPServer:
                 raise ValueError("Nội dung phải là một object")
             return payload
 
-        def _json(self, status: HTTPStatus, payload: dict[str, Any], *, session: str | None = None) -> None:
+        def _json(self, status: HTTPStatus, payload: dict[str, Any]) -> None:
             body = json.dumps(payload, ensure_ascii=False).encode("utf-8")
-            self._send(status, body, "application/json; charset=utf-8", session=session)
+            self._send(status, body, "application/json; charset=utf-8")
 
-        def _send(self, status: HTTPStatus, body: bytes, content_type: str, *, session: str | None = None) -> None:
+        def _send(self, status: HTTPStatus, body: bytes, content_type: str) -> None:
             self.send_response(status)
             self.send_header("Content-Type", content_type)
             self.send_header("Content-Length", str(len(body)))
             self.send_header("Cache-Control", "no-store")
             self.send_header("X-Content-Type-Options", "nosniff")
-            if session is not None:
-                self.send_header(
-                    "Set-Cookie",
-                    f"clean_ui={session}; HttpOnly; SameSite=Strict; Path=/; Max-Age=43200",
-                )
             self.end_headers()
             self.wfile.write(body)
 
@@ -364,26 +290,15 @@ def build_server(ui: CleanUI, host: str, port: int) -> ThreadingHTTPServer:
     return server
 
 
-def _read_token(path: Path) -> str:
-    if path.is_symlink() or not path.is_file():
-        raise SystemExit(f"Không đọc được mã vào cửa: {path}")
-    text = path.read_text(encoding="utf-8").strip()
-    for line in text.splitlines():
-        if line.startswith("CLEAN_UI_TOKEN="):
-            return line.split("=", 1)[1].strip()
-    return text
-
-
 def main() -> None:
     parser = argparse.ArgumentParser(description="Giao diện dọn rác fb-poller")
     parser.add_argument("--host", default="127.0.0.1")
     parser.add_argument("--port", type=int, default=8091)
-    parser.add_argument("--token-file", type=Path, required=True)
     parser.add_argument("--project", type=Path, default=Path(__file__).resolve().parents[1])
     args = parser.parse_args()
     if args.host not in {"127.0.0.1", "::1"}:
         raise SystemExit("Chỉ nghe 127.0.0.1. Hãy đưa nginx vào cổng này.")
-    ui = CleanUI(args.project, _read_token(args.token_file), home=Path.home())
+    ui = CleanUI(args.project, home=Path.home())
     ui.start_repeat()
     server = build_server(ui, args.host, args.port)
     server.serve_forever()

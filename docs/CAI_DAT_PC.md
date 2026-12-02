@@ -139,7 +139,7 @@ Chạy bằng root thì không dọn `/tmp` và `/var/tmp`. `TEMP`/`TMP`/`TMPDIR
 
 `fb-poller.out` (và log agent/service) không bị xoá vì poller đang ghi; nếu file lớn hơn 128 MB thì chỉ cắt, giữ 8 MB cuối, cùng inode, sau khi đã fsync bản đuôi. File đang bị khoá được bỏ qua và không tính là đã giải phóng. Bảng file lớn nhất in trước khi xoá và không liệt kê file của user khác trong thư mục tạm dùng chung. `--startup` mới đọc crontab, và giá trị token trong lệnh được che. Cookie, mật khẩu, database, `.env`, URL, proxy, mã nguồn và bộ cài Playwright được giữ.
 
-Giao diện web nằm ở `/clean/` trên máy đã cài `fb-poller-clean-ui`. Mã vào cửa nằm trong `control_data/clean-ui.token`. Trang chỉ có một công tắc. Bật là dọn mọi nhóm an toàn, thu database, dọn cache gói và journal, rồi giữ tốc độ PC: poller nhường CPU khi máy nặng và lần chạy sau dùng ít worker hơn. Máy rảnh thì poller chạy đủ tốc độ. Tắt thì dừng và trả ưu tiên cũ. Không xả RAM, không dọn registry. Không gõ đường dẫn để xoá.
+Giao diện web nằm ở `/clean/` trên máy đã cài `fb-poller-clean-ui`. Trang mở thẳng công tắc, không có mã vào cửa. Bật là dọn mọi nhóm an toàn, thu database, dọn cache gói và journal, rồi giữ tốc độ PC: poller nhường CPU khi máy nặng và lần chạy sau dùng ít worker hơn. Máy rảnh thì poller chạy đủ tốc độ. Tắt thì dừng và trả ưu tiên cũ. Không xả RAM, không dọn registry. Không gõ đường dẫn để xoá.
 
 ## Luồng sử dụng hàng ngày
 

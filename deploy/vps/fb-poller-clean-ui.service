@@ -7,7 +7,7 @@ Wants=network-online.target
 Type=simple
 User=root
 WorkingDirectory=/opt/fb-poller
-ExecStart=/opt/fb-poller/.venv/bin/python -m fb_poller.clean_ui --host 127.0.0.1 --port 8091 --token-file /opt/fb-poller/control_data/clean-ui.token
+ExecStart=/opt/fb-poller/.venv/bin/python -m fb_poller.clean_ui --host 127.0.0.1 --port 8091
 Restart=always
 RestartSec=3
 
