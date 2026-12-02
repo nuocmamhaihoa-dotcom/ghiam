@@ -316,12 +316,24 @@ def _ffmpeg_frames(cmd: list[str], folder: Path, pattern: str) -> tuple[subproce
     return done, files
 
 
+# Hướng 2 lệch nửa khoảng của 2 khung/giây. Hướng 1 lấy 0, 0.5, 1.0 giây. Hướng 2 lấy 0.25, 0.75, 1.25.
+SECOND_PHASE = 0.25
+
+
+def _frame_filter(fps: float, phase: float) -> str:
+    """Bộ lọc khung. phase bằng 0 giữ đúng lệnh hướng 1: fps và -q:v 2 không đổi."""
+    if phase <= 0:
+        return f"fps={fps}"
+    return f"trim=start={phase:.3f},setpts=PTS-STARTPTS,fps={fps}"
+
+
 def _ffmpeg_command(
     video: Path,
     pattern: Path,
     fps: float,
     start: float | None = None,
     length: float | None = None,
+    phase: float = 0.0,
 ) -> list[str]:
     """Lệnh tách khung. -ss đứng trước -i; ffmpeg tua tới đúng thời điểm rồi mới ghi."""
     command = [
@@ -337,18 +349,18 @@ def _ffmpeg_command(
     command += ["-i", str(video)]
     if length is not None:
         command += ["-t", f"{length:.3f}"]
-    command += ["-vf", f"fps={fps}", "-q:v", "2", str(pattern)]
+    command += ["-vf", _frame_filter(fps, phase), "-q:v", "2", str(pattern)]
     return command
 
 
-def extract_frames(video: Path, folder: Path, fps: float) -> list[tuple[Path, float]]:
+def extract_frames(video: Path, folder: Path, fps: float, phase: float = 0.0) -> list[tuple[Path, float]]:
     if shutil.which("ffmpeg") is None:
         raise RuntimeError("Chưa cài ffmpeg. Ubuntu: sudo apt install ffmpeg")
     pattern = folder / "f_%06d.jpg"
-    done, files = _ffmpeg_frames(_ffmpeg_command(video, pattern, fps), folder, "f_*.jpg")
+    done, files = _ffmpeg_frames(_ffmpeg_command(video, pattern, fps, phase=phase), folder, "f_*.jpg")
     if done.returncode != 0 and not files:
         raise RuntimeError(f"Không mở được video {video.name}: {done.stderr.strip()[:300]}")
-    return [(path, index / fps) for index, path in enumerate(files)]
+    return [(path, phase + index / fps) for index, path in enumerate(files)]
 
 
 def ready_jpegs(names: list[str], process_done: bool) -> list[str]:
@@ -376,6 +388,7 @@ def _capture_kept(
     folder: Path,
     fps: float,
     on_kept: Callable[[Path, float], None],
+    phase: float = 0.0,
 ) -> list[tuple[Path, float]]:
     """Tách cả video và gọi on_kept ngay khi một khung được giữ.
 
@@ -388,7 +401,7 @@ def _capture_kept(
     err_path = folder / ".ffmpeg-err"
     err_handle = err_path.open("w", encoding="utf-8")
     proc = subprocess.Popen(
-        _ffmpeg_command(video, pattern, fps),
+        _ffmpeg_command(video, pattern, fps, phase=phase),
         stdout=subprocess.DEVNULL,
         stderr=err_handle,
     )
@@ -402,7 +415,7 @@ def _capture_kept(
             done = proc.poll() is not None
             for name in pending_jpegs(names, done, seen):
                 seen.add(name)
-                chosen, last = _select_frames([(folder / name, jpeg_time(name, fps))], last, True)
+                chosen, last = _select_frames([(folder / name, phase + jpeg_time(name, fps))], last, True)
                 for item in chosen:
                     kept.append(item)
                     on_kept(item[0], item[1])
@@ -430,20 +443,20 @@ def _capture_kept(
 
 
 def _extract_span(
-    video: Path, folder: Path, fps: float, start: float, length: float
+    video: Path, folder: Path, fps: float, start: float, length: float, phase: float = 0.0
 ) -> list[tuple[Path, float]]:
     """Cắt một đoạn. -ss đứng trước -i; ffmpeg mặc định tua tới đúng thời điểm rồi mới ghi."""
     if shutil.which("ffmpeg") is None:
         raise RuntimeError("Chưa cài ffmpeg. Ubuntu: sudo apt install ffmpeg")
     pattern = folder / "f_%06d.jpg"
     done, files = _ffmpeg_frames(
-        _ffmpeg_command(video, pattern, fps, start, length),
+        _ffmpeg_command(video, pattern, fps, start, length, phase),
         folder,
         "f_*.jpg",
     )
     if done.returncode != 0 and not files:
         raise RuntimeError(f"Không mở được video {video.name}: {done.stderr.strip()[:300]}")
-    return [(path, start + index / fps) for index, path in enumerate(files)]
+    return [(path, start + phase + index / fps) for index, path in enumerate(files)]
 
 
 def _thumb(path: Path) -> np.ndarray | None:
@@ -496,15 +509,16 @@ def _span_with_retry(
     anchor: Path,
     need: int,
     make_room: Callable[[int], None] | None,
+    phase: float = 0.0,
 ) -> list[tuple[Path, float]]:
     try:
-        return _extract_span(video, piece, fps, start, length)
+        return _extract_span(video, piece, fps, start, length, phase)
     except OSError as exc:
         if not disk_full(exc):
             raise
         _empty_dir(piece)
         _ensure_room(anchor, need, make_room)
-        return _extract_span(video, piece, fps, start, length)
+        return _extract_span(video, piece, fps, start, length, phase)
 
 
 def _replace_frame(
@@ -530,6 +544,7 @@ def _extract_slices(
     duration: float,
     make_room: Callable[[int], None] | None,
     on_kept: Callable[[Path, float], None] | None = None,
+    phase: float = 0.0,
 ) -> list[tuple[Path, float]]:
     """Cắt 20 giây một, xóa khung trùng ngay, chỉ giữ khung khác ảnh ở thư mục chính.
 
@@ -555,7 +570,7 @@ def _extract_slices(
                 raise
             _ensure_room(folder, need, make_room)
             piece.mkdir(parents=True, exist_ok=True)
-        extracted = _span_with_retry(video, piece, fps, start, length, folder, need, make_room)
+        extracted = _span_with_retry(video, piece, fps, start, length, folder, need, make_room, phase)
         if extracted:
             saw = True
         chosen, last = _select_frames(extracted, last, True)
@@ -580,6 +595,7 @@ def _frames_for(
     fps: float,
     make_room: Callable[[int], None] | None,
     on_kept: Callable[[Path, float], None] | None = None,
+    phase: float = 0.0,
 ) -> list[tuple[Path, float]]:
     duration = probe_duration(path)
     budget = frame_budget(duration, fps) if duration is not None else ONE_SHOT_CAP
@@ -587,7 +603,7 @@ def _frames_for(
     _ensure_room(folder, need, make_room)
     if duration is not None and use_slices(budget, _free_bytes(folder)):
         print(f"Tách khung từng đoạn {path.name} vì đĩa không đủ chỗ cho cả video.", flush=True)
-        return _extract_slices(path, folder, fps, duration, make_room, on_kept)
+        return _extract_slices(path, folder, fps, duration, make_room, on_kept, phase)
     published = False
 
     def publish(frame: Path, at: float) -> None:
@@ -598,16 +614,16 @@ def _frames_for(
 
     try:
         if on_kept is None:
-            extracted = extract_frames(path, folder, fps)
+            extracted = extract_frames(path, folder, fps, phase)
         else:
-            return _capture_kept(path, folder, fps, publish)
+            return _capture_kept(path, folder, fps, publish, phase)
     except OSError as exc:
         if not disk_full(exc) or duration is None or published:
             raise
         print(f"Tách khung từng đoạn {path.name} vì đĩa không đủ chỗ cho cả video.", flush=True)
         _ensure_room(folder, need, make_room)
         _empty_dir(folder)
-        return _extract_slices(path, folder, fps, duration, make_room, on_kept)
+        return _extract_slices(path, folder, fps, duration, make_room, on_kept, phase)
     kept = drop_repeats(extracted, unlink_dropped=True)
     if extracted and not kept:
         raise RuntimeError(f"Không đọc được khung hình nào của {path.name}. File có thể bị cắt hoặc hỏng.")
@@ -936,6 +952,7 @@ def read_inputs(
     task_timeout: float | None = None,
     progress: Callable[[str, int, int], None] | None = None,
     make_room: Callable[[int], None] | None = None,
+    phase: float = 0.0,
 ) -> list[FrameRead]:
     """Đọc ảnh và video theo đúng thứ tự đưa vào. Thứ tự này dùng để biết hồ sơ mở sau danh bạ nào.
 
@@ -989,6 +1006,7 @@ def read_inputs(
                         fps,
                         make_room,
                         keep if submit is not None else None,
+                        phase,
                     )
                     jobs.extend((str(frame), at) for frame, at in frames)
                     if submit is None:

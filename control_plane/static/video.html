@@ -98,6 +98,7 @@
         <b>Đọc video</b>
         <a href="#them-video">Thêm video</a>
         <a href="#hang-doi">Hàng đợi</a>
+        <a href="#huong-2">Hướng 2</a>
       </div>
       <div class="frame">
         <b>Kết quả</b>
@@ -204,6 +205,12 @@
     <p class="note">Nhiều danh sách tải cùng lúc đều vào đây và chờ đến lượt đọc. Cột Điện thoại là máy đã tải video đó. Cột Đủ 3 ô hiện sau khi đọc xong: số kết quả có đủ số điện thoại, tên và id, trên tổng số điện thoại trong video. Video mới được giữ trên máy chủ. Khi ổ đĩa đầy 80%, video cũ nhất tự xóa để còn chỗ. Kết quả đã đọc vẫn giữ. Video còn trên máy chủ có nút Đọc lại để đọc lại bằng bộ đọc mới nhất. Nút Xem kết quả cạnh tên video mở đúng các dòng video đó đọc được.</p>
     <p class="note">Thứ tự đọc: video bấm <b>Đọc gấp</b> trước. Còn lại xoay vòng theo điện thoại: mỗi máy lần lượt được đọc một video, nên một máy tải cả chục video không làm video của máy khác phải chờ hết đợt đó.</p>
     <div id="queue"></div>
+  </section>
+
+  <section id="huong-2">
+    <h2>Hướng 2</h2>
+    <p>Khi không còn video mới đang tải hoặc đang chờ, máy chủ tự đọc lại từng video hướng 1 đã đọc xong. Lần này lấy các khung nằm giữa các khung hướng 1 đã xem, vẫn 2 khung mỗi giây và cùng chất lượng ảnh, để bắt số hoặc @id bị sót.</p>
+    <p class="note">Video mới luôn được đọc trước. Hướng 2 không sửa và không xóa dòng hướng 1 đã lưu. Số đã có thì giữ nguyên. @id đã quét thì không hiện lại. PC không nhận video hướng 2, nên máy đọc vẫn dành cho video mới.</p>
   </section>
 
   <section id="kiem-ba-o">
@@ -366,13 +373,21 @@
 
   function statusText(item) {
     var status = item && item.status ? item.status : item;
-    var checking = item && Number(item.check_pass) === 1;
-    if (status === "queued") return checking ? "Chờ kiểm" : "Đang chờ";
-    if (status === "running") return checking ? "Đang kiểm" : "Đang đọc";
+    var pass = item && Number(item.check_pass);
+    if (status === "queued") {
+      if (pass === 1) return "Chờ kiểm";
+      if (pass === 2) return "Chờ hướng 2";
+      return "Đang chờ";
+    }
+    if (status === "running") {
+      if (pass === 1) return "Đang kiểm";
+      if (pass === 2) return "Đang đọc hướng 2";
+      return "Đang đọc";
+    }
     if (status === "done") return "Xong";
     if (status === "error") return "Lỗi";
     if (status === "uploading") return "Đang tải lên";
-    if (status === "pc") return checking ? "PC đang kiểm" : "PC đang đọc";
+    if (status === "pc") return pass === 1 ? "PC đang kiểm" : "PC đang đọc";
     return status;
   }
 

@@ -20,7 +20,7 @@ from pathlib import Path
 
 from doc_video.frame import FrameRead
 from doc_video.pipeline import read_video
-from doc_video.video import disk_full
+from doc_video.video import SECOND_PHASE, disk_full
 
 from control_plane.results_out import webhook_loop
 from control_plane.self_heal import heal_once
@@ -32,6 +32,7 @@ from control_plane.video_store import (
     backfill_video_counts,
     claim,
     confirm_open_profiles,
+    offer_second_pass,
     drop_orphan_small,
     guard_disk,
     defer_for_disk,
@@ -44,6 +45,7 @@ from control_plane.video_store import (
     next_to_shrink,
     prune_old_videos,
     report_progress,
+    abandon_second_pass,
     requeue,
     requeue_running,
     shrink_failed,
@@ -58,6 +60,7 @@ def scan_paths(
     work_dir: Path | None = None,
     progress=None,
     make_room=None,
+    phase: float = 0.0,
 ) -> tuple[Table, list[FrameRead]]:
     """Đọc bằng doc_video rồi đổi sang dạng bảng mà kho kết quả đang lưu."""
     extra: dict[str, object] = {}
@@ -65,6 +68,8 @@ def scan_paths(
         extra["progress"] = progress
     if make_room is not None:
         extra["make_room"] = make_room
+    if phase:
+        extra["phase"] = phase
     result, frames = read_video(paths, submit=submit, work_dir=work_dir, **extra)
     table = Table(
         rows=[Row(row.phone, row.name, row.handle) for row in result.rows],
@@ -222,11 +227,13 @@ def run_job(db_path: Path, job: dict[str, object], scan=scan_paths) -> str | Non
     started = time.monotonic()
     try:
         _free_for_frames(db_path, FRAME_ROOM)
+        phase = SECOND_PHASE if int(job.get("check") or 0) == 2 else 0.0
         if scan is scan_paths or isinstance(scan, functools.partial) and scan.func is scan_paths:
             table, frames = scan(
                 [path],
                 progress=ProgressWriter(db_path, video_id, lease=lease or ""),
                 make_room=lambda need: _free_for_frames(db_path, need),
+                phase=phase,
             )
         else:
             table, frames = scan([path])
@@ -251,6 +258,14 @@ def run_job(db_path: Path, job: dict[str, object], scan=scan_paths) -> str | Non
             )
             return None
         message = str(exc) or "Không đọc được video."
+        if int(job.get("check") or 0) == 2:
+            if abandon_second_pass(db_path, video_id, lease):
+                print(
+                    f"Video {video_id} hướng 2 bỏ qua sau {time.monotonic() - started:.0f} giây. "
+                    "Kết quả hướng 1 giữ nguyên.",
+                    flush=True,
+                )
+            return None
         if fail(db_path, video_id, message, lease):
             print(f"Video {video_id} lỗi sau {time.monotonic() - started:.0f} giây: {message[:300]}", flush=True)
         else:
@@ -262,6 +277,12 @@ def run_job(db_path: Path, job: dict[str, object], scan=scan_paths) -> str | Non
         keep_newest_videos(db_path)
         return None
     keep_newest_videos(db_path)
+    if int(job.get("check") or 0) == 2:
+        print(
+            f"Video {video_id} hướng 2 xong trong {time.monotonic() - started:.0f} giây, {len(frames)} khung.",
+            flush=True,
+        )
+        return None
     if job.get("check"):
         print(
             f"Video {video_id} kiểm xong trong {time.monotonic() - started:.0f} giây, {len(frames)} khung.",
@@ -289,6 +310,10 @@ def _feed(db_path: Path, pool: ProcessPoolExecutor, work_dir: Path, stop: thread
             touch_heartbeat(heartbeat_path())
             current = claim(db_path, os.getpid())
             if current is None:
+                try:
+                    offer_second_pass(db_path)
+                except Exception as exc:
+                    print(f"Chưa xếp được hướng 2: {type(exc).__name__}", flush=True)
                 stop.wait(1.0)
                 continue
             video_id = int(current["id"])
