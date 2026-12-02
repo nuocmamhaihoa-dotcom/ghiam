@@ -2,6 +2,16 @@
 
 VPS này có 1.9 GB RAM. Đọc tài liệu ngắn được. Huấn luyện model thì chưa.
 
+## Học hết nguồn lệnh một lần
+
+Chạy trên VPS (không cần API model). Lần lượt tải OPEN_SOURCES và catalog, ghi vào `var/workspace/learn/`:
+
+```bash
+cd /opt/coderd
+export WORKSPACE_ROOT=/opt/coderd/var/workspace
+.venv/bin/python -m worker.study --ingest-all --refresh
+```
+
 ## Đang có trong workspace
 
 - learn/muc-luc.md
