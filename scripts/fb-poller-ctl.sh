@@ -172,6 +172,12 @@ EnvironmentFile=$ROOT/.env
 ExecStart=$VENV_FB run
 Restart=on-failure
 RestartSec=5
+MemoryHigh=60%
+MemoryMax=75%
+MemorySwapMax=0
+TasksMax=1024
+LimitNOFILE=8192
+OOMScoreAdjust=500
 StandardOutput=append:$ROOT/logs/fb-poller.service.log
 StandardError=append:$ROOT/logs/fb-poller.service.log
 
@@ -214,7 +220,7 @@ Commands:
   import            Import posts.txt + proxies + rebalance-hot
   probe [n] [w]     Probe n bài với w workers
   doctor            Kiểm tra tài nguyên PC + cấu hình
-  clean [args]      Xem rác (thêm --apply --yes để dọn thật)
+  clean [args]      Xem rác (thêm --when-low --apply --yes để dọn khi ổ đầy)
   install-service   Cài systemd user service (tự chạy)
   uninstall-service Gỡ systemd service
   help              Trợ giúp
