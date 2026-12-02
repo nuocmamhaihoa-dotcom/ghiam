@@ -40,6 +40,7 @@ from control_plane.video_store import (
     gap_times,
     offer_second_retry,
     offer_catchup_retry,
+    offer_third_retry,
     offer_second_pass,
     offer_third_pass,
     park_third_pass,
@@ -282,7 +283,7 @@ def _direction_three(db_path: Path, scan, path: Path, table: Table, frames: list
     extra_frames: list = []
     try:
         if fresh_video_waiting(db_path):
-            return table, frames
+            raise YieldToFresh()
         moments = gap_times(db_path, video_id)
         if not moments:
             return table, frames
@@ -443,6 +444,7 @@ def _feed(db_path: Path, pool: ProcessPoolExecutor, work_dir: Path, stop: thread
                         offer_second_pass(db_path) is None
                         and offer_second_retry(db_path) is None
                         and offer_third_pass(db_path) is None
+                        and offer_third_retry(db_path) is None
                     ):
                         offer_catchup_retry(db_path)
                 except Exception as exc:

@@ -11,18 +11,32 @@ from fastapi import HTTPException
 from fastapi.responses import Response
 
 from control_plane.settings import settings
-from control_plane.video_store import ResultFilter, iter_results
+from control_plane.phone_vn import normalize_vn
+from control_plane.video_store import ResultFilter, iter_results, username_key
 
 BOARD_COOKIE = "bang_khach"
 BOARD_SECONDS = 7 * 24 * 3600
 _LOGIN_ERROR = "Mật khẩu không đúng."
 _LOCKED = "Cần đăng nhập."
+_DEFAULT_BOARD_PASSWORD = "123456"
 
 
 def board_password() -> str:
     """Mật khẩu link bảng khách. Mặc định 123456 khi chưa đặt biến môi trường."""
-    chosen = os.environ.get("BOARD_PASSWORD", "123456")
-    return chosen or "123456"
+    chosen = os.environ.get("BOARD_PASSWORD", "").strip()
+    if chosen:
+        return chosen
+    enforce = os.environ.get("CONTROL_ENFORCE_SECRETS", "").strip().lower()
+    if enforce in {"1", "true", "yes", "on"}:
+        raise RuntimeError(
+            "Bảng khách cần BOARD_PASSWORD khi CONTROL_ENFORCE_SECRETS bật."
+        )
+    return _DEFAULT_BOARD_PASSWORD
+
+
+def board_password_is_default() -> bool:
+    chosen = os.environ.get("BOARD_PASSWORD", "").strip()
+    return not chosen or chosen == _DEFAULT_BOARD_PASSWORD
 
 
 def password_ok(given: str) -> bool:
@@ -83,14 +97,29 @@ def reject_password() -> None:
 
 
 def customer_page(db_path, query: str) -> dict[str, object]:
-    """Mọi dòng đang hiện, không chia trang. Mỗi @id một lần, dòng mới ở trên."""
-    items = [
-        {
-            "phone": str(item.get("phone") or ""),
-            "username": str(item.get("username") or ""),
-            "name": str(item.get("name") or ""),
-        }
-        for item in iter_results(db_path, ResultFilter(query=query))
-    ]
+    """Mọi dòng đang hiện, không chia trang. Mỗi @id và mỗi số một lần, dòng mới ở trên."""
+    seen_users: set[str] = set()
+    seen_phones: set[str] = set()
+    items: list[dict[str, str]] = []
+    for item in iter_results(db_path, ResultFilter(query=query)):
+        phone = str(item.get("phone") or "")
+        username = str(item.get("username") or "")
+        user_key = username_key(username)
+        digits = normalize_vn(phone) or "".join(ch for ch in phone if ch.isdigit())
+        if user_key and user_key in seen_users:
+            continue
+        if digits and digits in seen_phones:
+            continue
+        if user_key:
+            seen_users.add(user_key)
+        if digits:
+            seen_phones.add(digits)
+        items.append(
+            {
+                "phone": phone,
+                "username": username,
+                "name": str(item.get("name") or ""),
+            }
+        )
     items.reverse()
     return {"items": items, "total": len(items), "before": 0, "complete": True}

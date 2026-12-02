@@ -37,6 +37,7 @@ from control_plane.video_store import (
     defer_for_disk,
     CATCHUP_EXTRA,
     CATCHUP_TRIES,
+    PASS_TRY_CAP,
     finish,
     gap_times,
     init_db,
@@ -48,6 +49,8 @@ from control_plane.video_store import (
     offer_second_pass,
     offer_second_retry,
     offer_third_pass,
+    offer_third_retry,
+    _result_by_phone,
     park_third_pass,
     pc_queue_ready,
     queue_order,
@@ -412,6 +415,7 @@ class ThirdPassTests(unittest.TestCase):
             )
         self.assertTrue(abandon_second_pass(self.db, stubborn, "phieu"))
         self.assertEqual(CATCHUP_EXTRA, 2)
+        self.assertEqual(PASS_TRY_CAP, CATCHUP_TRIES + CATCHUP_EXTRA)
         self.assertEqual(offer_second_retry(self.db), stubborn)
         self.assertEqual(offer_third_pass(self.db), None)
         with connect(self.db) as conn:
@@ -827,6 +831,38 @@ class ThirdPassTests(unittest.TestCase):
             outcome = run_job(self.db, job, functools.partial(scan_paths))
         self.assertEqual(outcome, "yield")
         self.assertEqual(self._flags(third)[:2], ("queued", PASS_THIRD))
+
+
+    def test_result_lookup_matches_spaced_phone(self) -> None:
+        video_id = self._video("lk.mp4", "running")
+        self.assertTrue(
+            finish(self.db, video_id, Table(rows=[Row("090 111 1222", "An", "@an")]))
+        )
+        with connect(self.db) as conn:
+            row = _result_by_phone(conn, "0901111222", "phone, name, username")
+        self.assertIsNotNone(row)
+        assert row is not None
+        self.assertEqual(str(row["phone"]), "090 111 1222")
+
+    def test_stats_counts_extra_pass_attempts(self) -> None:
+        vid = self._video("st.mp4", "done", second_done=1)
+        with connect(self.db) as conn:
+            conn.execute(
+                "UPDATE videos SET second_tries = 4, third_tries = 2 WHERE id = ?",
+                (vid,),
+            )
+        counted = stats(self.db)
+        self.assertEqual(counted["need_second"], 0)
+        self.assertEqual(counted["need_third"], 1)
+
+    def test_third_retry_queues_between_cap_and_tries(self) -> None:
+        vid = self._video("r3.mp4", "done", second_done=1)
+        with connect(self.db) as conn:
+            conn.execute(
+                "UPDATE videos SET third_tries = ? WHERE id = ?",
+                (CATCHUP_TRIES, vid),
+            )
+        self.assertEqual(offer_third_retry(self.db), vid)
 
 
 if __name__ == "__main__":

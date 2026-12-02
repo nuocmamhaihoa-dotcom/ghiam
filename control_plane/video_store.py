@@ -82,8 +82,9 @@ PASS_SECOND = 2
 PASS_THIRD = 3
 # Một video lỗi vài lần thì nhường video khác. Hết lượt này vẫn được đọc lại khi hàng đã trống.
 CATCHUP_TRIES = 3
-# Thêm từng này lần đọc lại hướng 2 sau khi đã lỗi đủ CATCHUP_TRIES, trước hướng 3 của video khác.
+# Thêm từng này lần đọc lại hướng 2 và hướng 3 sau khi đã lỗi đủ CATCHUP_TRIES.
 CATCHUP_EXTRA = 2
+PASS_TRY_CAP = CATCHUP_TRIES + CATCHUP_EXTRA
 # Sau từng này video hướng 1, một video hướng 2 được đọc trước video mới thường. Video gấp vẫn trước.
 SLOT_EVERY = 3
 NEW_READS_KEY = "new_reads"
@@ -92,7 +93,7 @@ SLOT_PAUSE_KEY = "slot_pause"
 # Cửa sổ đếm số mới, ô được điền và tên dài hơn. Trang đọc số này, không ghi cứng.
 PASS_WINDOW = 30
 # Bản bộ đọc. Tiến trình đang chạy ghi vào meta. Khác bản này thì trang báo bộ đọc cũ.
-READER_BUILD = "2026-12-02-audit-gaps"
+READER_BUILD = "2026-12-02-audit-full"
 
 
 def utcnow() -> str:
@@ -1131,7 +1132,7 @@ def stats(db_path: Path, *, readonly: bool = False) -> dict[str, int]:
                 THEN 1 ELSE 0 END) AS pass_held
             FROM videos
             """,
-            (CATCHUP_TRIES, CATCHUP_TRIES, CATCHUP_TRIES),
+            (PASS_TRY_CAP, PASS_TRY_CAP, PASS_TRY_CAP),
         ).fetchone()
         yield_counts = _recent_pass_yield(conn)
         running_build = conn.execute("SELECT value FROM meta WHERE key = 'reader_build'").fetchone()
@@ -2418,23 +2419,41 @@ def _phone_key(value: str) -> str:
     return _cell(value)
 
 
-def _result_by_phone(conn: sqlite3.Connection, phone: str, columns: str) -> sqlite3.Row | None:
-    """Tìm dòng đã lưu theo số. Cách viết khác vẫn cùng một số, không đổi số đã ghi."""
+def _phone_lookup_keys(phone: str) -> list[str]:
+    """Các dạng số có thể đã ghi trong CSDL."""
     text = _cell(phone)
     if not text:
-        return None
-    row = conn.execute(
-        f"SELECT {columns} FROM results WHERE phone = ? AND phone != ''",
-        (text,),
-    ).fetchone()
-    if row is not None:
-        return row
-    key = normalize_vn(text)
-    if not key or key == text:
+        return []
+    keys: list[str] = []
+    for candidate in (text, normalize_vn(text), _phone_key(text)):
+        if candidate and candidate not in keys:
+            keys.append(candidate)
+    digits = "".join(ch for ch in text if ch.isdigit())
+    if len(digits) >= 9 and digits not in keys:
+        keys.append(digits)
+    return keys
+
+
+def _result_by_phone(conn: sqlite3.Connection, phone: str, columns: str) -> sqlite3.Row | None:
+    """Tìm dòng đã lưu theo số. Cách viết khác vẫn cùng một số, không đổi số đã ghi."""
+    for key in _phone_lookup_keys(phone):
+        row = conn.execute(
+            f"SELECT {columns} FROM results WHERE phone = ? AND phone != ''",
+            (key,),
+        ).fetchone()
+        if row is not None:
+            return row
+    digits = "".join(ch for ch in _cell(phone) if ch.isdigit())
+    if len(digits) < 9:
         return None
     return conn.execute(
-        f"SELECT {columns} FROM results WHERE phone = ? AND phone != ''",
-        (key,),
+        f"""
+        SELECT {columns} FROM results
+        WHERE phone != ''
+          AND replace(replace(replace(phone, ' ', ''), '-', ''), '.', '') = ?
+        LIMIT 1
+        """,
+        (digits,),
     ).fetchone()
 
 
@@ -2868,7 +2887,24 @@ def _second_retry_owed(conn: sqlite3.Connection) -> bool:
           AND COALESCE(second_tries, 0) < ?
         LIMIT 1
         """,
-        (CATCHUP_TRIES, CATCHUP_TRIES + CATCHUP_EXTRA),
+        (CATCHUP_TRIES, PASS_TRY_CAP),
+    ).fetchone()
+    return row is not None
+
+
+def _third_retry_owed(conn: sqlite3.Connection) -> bool:
+    """Hướng 3 đã lỗi đủ số lần chính và còn lượt EXTRA trước khi bỏ hẳn."""
+    row = conn.execute(
+        """
+        SELECT 1 FROM videos
+        WHERE status = 'done' AND path != ''
+          AND COALESCE(third_done, 0) = 0
+          AND COALESCE(third_absent, 0) = 0
+          AND COALESCE(third_tries, 0) >= ?
+          AND COALESCE(third_tries, 0) < ?
+        LIMIT 1
+        """,
+        (CATCHUP_TRIES, PASS_TRY_CAP),
     ).fetchone()
     return row is not None
 
@@ -2878,7 +2914,7 @@ def _third_still_waiting(conn: sqlite3.Connection) -> bool:
 
     Video hướng 2 lỗi đủ số lần vẫn được đọc lại thêm CATCHUP_EXTRA lần trước hướng 3 của video khác.
     """
-    if _second_retry_owed(conn):
+    if _second_retry_owed(conn) or _third_retry_owed(conn):
         return True
     row = conn.execute(
         """
@@ -2894,7 +2930,7 @@ def _third_still_waiting(conn: sqlite3.Connection) -> bool:
         )
         LIMIT 1
         """,
-        (PASS_THIRD, CATCHUP_TRIES + CATCHUP_EXTRA),
+        (PASS_THIRD, PASS_TRY_CAP),
     ).fetchone()
     return row is not None
 
@@ -2957,7 +2993,7 @@ def offer_third_pass(db_path: Path) -> int | None:
             f"""
             AND (
               COALESCE(second_done, 0) = 1
-              OR COALESCE(second_tries, 0) >= {CATCHUP_TRIES + CATCHUP_EXTRA}
+              OR COALESCE(second_tries, 0) >= {PASS_TRY_CAP}
             )
             """,
         )
@@ -2995,7 +3031,7 @@ def offer_second_retry(db_path: Path) -> int | None:
             ORDER BY id
             LIMIT 20
             """,
-            (CATCHUP_TRIES, CATCHUP_TRIES + CATCHUP_EXTRA),
+            (CATCHUP_TRIES, PASS_TRY_CAP),
         ).fetchall()
         chosen: int | None = None
         for row in rows:
@@ -3004,6 +3040,55 @@ def offer_second_retry(db_path: Path) -> int | None:
                 _mark_pass_absent(conn, video_id, "second_done")
                 continue
             if _queue_catchup(conn, video_id, "second_done", PASS_SECOND, 0):
+                chosen = video_id
+                break
+        conn.execute("COMMIT")
+        return chosen
+
+
+def offer_third_retry(db_path: Path) -> int | None:
+    """Đọc lại một video hướng 3 đã lỗi đủ số lần, trước khi xếp video khác."""
+    init_db(db_path)
+    with connect(db_path) as conn:
+        conn.execute("BEGIN IMMEDIATE")
+        if _direction_one_busy(conn) or _second_retry_owed(conn):
+            conn.execute("ROLLBACK")
+            return None
+        active = conn.execute(
+            """
+            SELECT 1 FROM videos
+            WHERE COALESCE(check_pass, 0) = ? AND status IN ('queued', 'running', 'pc')
+            LIMIT 1
+            """,
+            (PASS_THIRD,),
+        ).fetchone()
+        if active is not None:
+            conn.execute("ROLLBACK")
+            return None
+        rows = conn.execute(
+            """
+            SELECT id, path FROM videos
+            WHERE status = 'done' AND path != ''
+              AND COALESCE(third_done, 0) = 0
+              AND COALESCE(third_absent, 0) = 0
+              AND COALESCE(third_tries, 0) >= ?
+              AND COALESCE(third_tries, 0) < ?
+              AND (
+                COALESCE(second_done, 0) = 1
+                OR COALESCE(second_tries, 0) >= ?
+              )
+            ORDER BY id
+            LIMIT 20
+            """,
+            (CATCHUP_TRIES, PASS_TRY_CAP, PASS_TRY_CAP),
+        ).fetchall()
+        chosen: int | None = None
+        for row in rows:
+            video_id = int(row["id"])
+            if not Path(str(row["path"] or "")).is_file():
+                _mark_pass_absent(conn, video_id, "third_done")
+                continue
+            if _queue_catchup(conn, video_id, "third_done", PASS_THIRD, -1):
                 chosen = video_id
                 break
         conn.execute("COMMIT")
@@ -3111,7 +3196,7 @@ def offer_catchup_retry(db_path: Path) -> int | None:
             ORDER BY which, id
             LIMIT 10
             """,
-            (CATCHUP_TRIES, CATCHUP_TRIES, CATCHUP_TRIES),
+            (CATCHUP_TRIES, CATCHUP_TRIES, PASS_TRY_CAP),
         ).fetchall()
         chosen: int | None = None
         for row in rows:

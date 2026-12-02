@@ -903,9 +903,12 @@ def _sights(frames) -> list[dict]:
                 continue
             seen.add(phone_key)
             found.append({"phone": phone, "at": at, "handle": ""})
-            if len(found) >= 4000:
-                return found
-    return found
+    if len(found) <= 4000:
+        return found
+    if len(found) == 1:
+        return found
+    step = (len(found) - 1) / (4000 - 1)
+    return [found[round(index * step)] for index in range(4000)]
 
 
 def _payload(result, frames=None) -> dict:

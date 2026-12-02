@@ -518,7 +518,7 @@ def lattice_targets(duration: float, phases: list[float]) -> list[float]:
     for phase in phases:
         moment = max(0.0, phase)
         while moment < duration - 1e-3:
-            if all(abs(moment - old) > 0.04 for old in targets):
+            if all(abs(moment - old) > SELECT_WINDOW for old in targets):
                 targets.append(moment)
             moment += 0.5
     targets.sort()
@@ -537,7 +537,7 @@ def extract_lattices(video: Path, folder: Path, phases: list[float]) -> list[tup
         return None
     targets = lattice_targets(duration, phases)
     if not targets:
-        return []
+        return None
     pattern = folder / "lat_%06d.jpg"
     command = [
         "ffmpeg",
@@ -576,7 +576,8 @@ def extract_lattices(video: Path, folder: Path, phases: list[float]) -> list[tup
             _unlink_quiet(path)
         return None
     found = _closest_moments(list(zip(files, times[: len(files)])), targets)
-    if not found or len(found) < max(1, len(targets) // 4):
+    min_hits = max(2, len(targets) // 6)
+    if not found or len(found) < min_hits:
         for path, _at in found:
             _unlink_quiet(path)
         return None
@@ -925,7 +926,7 @@ def _frames_for_lattices(
             if not disk_full(exc):
                 raise
             found = None
-        if found is not None:
+        if found:
             kept = drop_lattice_repeats(found, unlink_dropped=True)
             if on_kept is not None:
                 for frame, at in kept:
