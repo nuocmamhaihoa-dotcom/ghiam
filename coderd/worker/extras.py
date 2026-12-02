@@ -424,7 +424,7 @@ def search_learn_docs(root: Path, query: str, limit: int = 8) -> list[tuple[str,
         snippet = ""
         for line in text.splitlines():
             line_stripped = line.strip()
-            if len(line_stripped) < 4:
+            if len(line_stripped) < 4 or line_stripped.startswith("#") or line_stripped.startswith("nguồn:"):
                 continue
             line_low = line_stripped.lower()
             if any(tok in line_low for tok in tokens):

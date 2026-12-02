@@ -18,7 +18,7 @@ from worker.adopt import (
     undo_last,
 )
 from worker.scene import is_safe, needs_model_tools, plan_scene, render_scene
-from worker.extras import active_model
+from worker.extras import active_model, search_learn_docs
 from worker.page import edit_last_page, make_demo, wants_demo, wants_edit
 from worker.picture import dodges_picture, list_pictures, make_picture, wants_gallery, wants_picture
 from worker.tools import run_cmd, run_tool, schemas
@@ -206,8 +206,9 @@ def answer_from_store(root: Path, text: str) -> tuple[str, list[str]]:
     from worker.scene import command_counts
 
     rows = [row for row in search_commands(root, text, limit=6) if row[0] >= 6]
+    docs = search_learn_docs(root, text, limit=4)
     total = sum(count for _name, _title, count in command_counts(root))
-    if not rows:
+    if not rows and not docs:
         return (
             f"Tôi chạy độc lập, kho đang có {total} lệnh, chưa có câu khớp «{text.strip()[:80]}». "
             "Nói tên lệnh, ví dụ «git status» hoặc «phiên bản python».",
@@ -219,8 +220,12 @@ def answer_from_store(root: Path, text: str) -> tuple[str, list[str]]:
         lines.append(f"- `{command}` — {meaning} — learn/lenh/{group}.md")
         if len(runnable) < 2 and is_safe(command, root):
             runnable.append(command)
-    if not runnable:
+    if rows and not runnable:
         lines.append("Các lệnh này không nằm trong nhóm tự chạy. Gõ đúng một lệnh đọc như «git status».")
+    if docs:
+        lines.append("Tài liệu đã nhớ:")
+        for rel, snippet in docs:
+            lines.append(f"- {rel}: {snippet}")
     return "\n".join(lines), runnable
 
 
@@ -381,6 +386,12 @@ def run_turn(
             return
         remember(workspace.root, task_question(text, scene, workspace.root), scene)
         emit("text", render_scene(scene, workspace.root))
+        docs = search_learn_docs(workspace.root, text, limit=3)
+        if docs:
+            emit(
+                "text",
+                "Tài liệu đã nhớ:\n" + "\n".join(f"- {rel}: {snippet}" for rel, snippet in docs),
+            )
         for step in scene.steps:
             if cancel.is_set():
                 finish("cancelled", "")

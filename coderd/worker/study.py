@@ -378,6 +378,55 @@ _LISTINGS_EXTRA = (
     ("https://api.github.com/repos/helm/helm-www/contents/docs/helm?ref=main", "helm-doc"),
     ("https://api.github.com/repos/hashicorp/terraform/contents/website/docs/cli/commands?ref=v1.5.7", "terraform-cli"),
 )
+# Nguồn lớn chưa có trong catalog: sách, tài liệu ngôn ngữ, web, vận hành.
+_LISTINGS_MAX = (
+    ("https://api.github.com/repos/rust-lang/book/contents/src?ref=main", "rust-book"),
+    ("https://api.github.com/repos/rust-lang/rust-by-example/contents/src?ref=master", "rust-example"),
+    ("https://api.github.com/repos/OWASP/CheatSheetSeries/contents/cheatsheets?ref=master", "owasp"),
+    ("https://api.github.com/repos/nodejs/node/contents/doc/api?ref=main", "node-api"),
+    ("https://api.github.com/repos/python/peps/contents/peps?ref=main", "pep"),
+    ("https://api.github.com/repos/vim/vim/contents/runtime/doc?ref=master", "vim-doc"),
+    ("https://api.github.com/repos/neovim/neovim/contents/runtime/doc?ref=master", "nvim-doc"),
+    ("https://api.github.com/repos/adambard/learnxinyminutes-docs/contents/?ref=master", "learnx"),
+    ("https://api.github.com/repos/django/django/contents/docs/intro?ref=main", "django-intro"),
+    ("https://api.github.com/repos/django/django/contents/docs/topics?ref=main", "django-topics"),
+    ("https://api.github.com/repos/django/django/contents/docs/howto?ref=main", "django-howto"),
+    ("https://api.github.com/repos/django/django/contents/docs/ref?ref=main", "django-ref"),
+    ("https://api.github.com/repos/fastapi/fastapi/contents/docs/en/docs/tutorial?ref=master", "fastapi-tut"),
+    ("https://api.github.com/repos/huggingface/course/contents/chapters?ref=main", "hf-course"),
+    ("https://api.github.com/repos/donnemartin/system-design-primer/contents/?ref=master", "sysdesign"),
+    ("https://api.github.com/repos/codecrafters-io/build-your-own-x/contents/?ref=master", "byox"),
+    ("https://api.github.com/repos/EbookFoundation/free-programming-books/contents/books?ref=main", "free-books"),
+    ("https://api.github.com/repos/google/styleguide/contents/?ref=gh-pages", "google-style"),
+    ("https://api.github.com/repos/airbnb/javascript/contents/?ref=master", "airbnb-js"),
+    ("https://api.github.com/repos/golang/website/contents/content/doc?ref=master", "go-doc"),
+    ("https://api.github.com/repos/fish-shell/fish-shell/contents/doc_src?ref=master", "fish-doc"),
+    ("https://api.github.com/repos/BurntSushi/ripgrep/contents/?ref=master", "ripgrep"),
+    ("https://api.github.com/repos/jqlang/jq/contents/docs?ref=master", "jq-docs"),
+    ("https://api.github.com/repos/junegunn/fzf/contents/?ref=master", "fzf"),
+    ("https://api.github.com/repos/sharkdp/fd/contents/doc?ref=master", "fd-doc"),
+    ("https://api.github.com/repos/sharkdp/bat/contents/?ref=master", "bat"),
+    ("https://api.github.com/repos/ossu/computer-science/contents/?ref=master", "ossu-cs"),
+    ("https://api.github.com/repos/ossu/math/contents/?ref=master", "ossu-math"),
+    ("https://api.github.com/repos/ossu/data-science/contents/?ref=master", "ossu-ds"),
+    ("https://api.github.com/repos/d2l-ai/d2l-en/contents/?ref=master", "d2l"),
+    ("https://api.github.com/repos/prometheus/docs/contents/content/docs?ref=main", "prom-docs"),
+    ("https://api.github.com/repos/kubernetes/website/contents/content/en/docs/concepts?ref=main", "k8s-concepts"),
+    ("https://api.github.com/repos/TheAlgorithms/Python/contents/?ref=master", "algo-py"),
+    ("https://api.github.com/repos/practical-tutorials/project-based-learning/contents/?ref=master", "pbl"),
+    ("https://api.github.com/repos/public-apis/public-apis/contents/?ref=master", "public-apis"),
+    ("https://api.github.com/repos/tmux/tmux/contents/?ref=master", "tmux"),
+)
+_DIRECT_SOURCES = (
+    ("hf-course-readme", "https://raw.githubusercontent.com/huggingface/course/main/README.md"),
+    ("threejs-readme", "https://raw.githubusercontent.com/mrdoob/three.js/dev/README.md"),
+    ("free-books-readme", "https://raw.githubusercontent.com/EbookFoundation/free-programming-books/main/README.md"),
+    ("byox-readme", "https://raw.githubusercontent.com/codecrafters-io/build-your-own-x/master/README.md"),
+    ("sysdesign-readme", "https://raw.githubusercontent.com/donnemartin/system-design-primer/master/README.md"),
+    ("ossu-cs-readme", "https://raw.githubusercontent.com/ossu/computer-science/master/README.md"),
+    ("ossu-math-readme", "https://raw.githubusercontent.com/ossu/math/master/README.md"),
+    ("mdn-svg-index", "https://raw.githubusercontent.com/mdn/content/main/files/en-us/web/svg/index.md"),
+)
 _BARE_PREFIXES = frozenset({"cheat", "cheatsheets"})
 _DOC_SUFFIX = (
     ".rst",
@@ -394,6 +443,7 @@ _DOC_SUFFIX = (
     ".1",
     ".x",
     ".mdx",
+    ".markdown",
 )
 
 
@@ -473,7 +523,12 @@ def extract_notes(text: str, limit: int = 8) -> list[str]:
 
 def fetch_text(url: str) -> str:
     cap = 2_000_000 if "api.github.com" in url else 300_000
-    request = urllib.request.Request(url, headers={"User-Agent": "coderd-study"})
+    headers = {"User-Agent": "coderd-study"}
+    token = os.environ.get("GITHUB_TOKEN") or os.environ.get("GH_TOKEN") or ""
+    if token and "api.github.com" in url:
+        headers["Authorization"] = f"Bearer {token}"
+        headers["Accept"] = "application/vnd.github+json"
+    request = urllib.request.Request(url, headers=headers)
     with urllib.request.urlopen(request, timeout=12) as response:
         data = response.read(cap)
     return data.decode("utf-8", "replace")
@@ -655,7 +710,9 @@ def merge_extra_catalog(root: Path, fetch=fetch_text) -> int:
             found = []
             seen = set()
     before = len(found)
-    _absorb_listings(add, fetch, _LISTINGS_EXTRA)
+    _absorb_listings(add, fetch, _LISTINGS_EXTRA + _LISTINGS_MAX)
+    for name, url in _DIRECT_SOURCES:
+        add(name, url)
     cache.parent.mkdir(parents=True, exist_ok=True)
     cache.write_text(json.dumps(found, ensure_ascii=False), encoding="utf-8")
     return len(found) - before
@@ -692,7 +749,7 @@ def ingest_all(root: Path, fetch=fetch_text, refresh: bool = False, only_missing
             stats["skipped"] += 1
             continue
         try:
-            added, skill = _ingest_one(root, name, url, fetch, store=not only_missing)
+            added, skill = _ingest_one(root, name, url, fetch, store=True)
             stats["commands"] += added
             stats["open_ok"] += 1
             if skill:
@@ -713,7 +770,7 @@ def ingest_all(root: Path, fetch=fetch_text, refresh: bool = False, only_missing
             stats["skipped"] += 1
             continue
         try:
-            added, skill = _ingest_one(root, name, url, fetch, store=not only_missing)
+            added, skill = _ingest_one(root, name, url, fetch, store=True)
             stats["commands"] += added
             stats["catalog_ok"] += 1
             if skill:
