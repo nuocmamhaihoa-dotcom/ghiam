@@ -15,11 +15,19 @@ import zlib
 from pathlib import Path
 from typing import Any, BinaryIO
 
-from fastapi import APIRouter, File, Form, Header, HTTPException, Query, Request, UploadFile
+from fastapi import APIRouter, Cookie, File, Form, Header, HTTPException, Query, Request, UploadFile
 from fastapi.responses import FileResponse, JSONResponse, Response, StreamingResponse
 from pydantic import BaseModel, Field
 from starlette.concurrency import run_in_threadpool
 
+from control_plane.board_link import (
+    apply_cookie,
+    clear_cookie,
+    customer_page,
+    password_ok,
+    reject_password,
+    require_board,
+)
 from control_plane.settings import derive_secret, settings
 from control_plane.upload_parts import (
     UploadRejected,
@@ -58,6 +66,7 @@ from control_plane.pc_reader import (
     weights_file,
     weights_info,
 )
+from control_plane.row_grade import recent_grades
 from control_plane.results_out import (
     api_key_ok,
     create_api_key,
@@ -832,6 +841,17 @@ def results(
     return page
 
 
+@router.get("/v1/results/grade")
+def results_grade(
+    authorization: str | None = Header(default=None),
+    limit: int = Query(default=200, ge=1, le=500),
+) -> dict[str, object]:
+    """Độ chắc của các dòng mới nhất. Không quét cả bảng."""
+    _auth(authorization)
+    init_db(settings.video_db_path)
+    return recent_grades(settings.video_db_path, limit)
+
+
 @router.get("/v1/results/summary")
 def results_board(
     authorization: str | None = Header(default=None),
@@ -899,12 +919,43 @@ def export_download(
     init_db(settings.video_db_path)
     chosen = _filters(q, day_from, day_to, device, video, bucket, checked, reader)
     payload = export_xlsx(settings.video_db_path, chosen)
-    filename = time.strftime("ket-qua-%Y%m%d-%H%M.xlsx")
+    stamp = time.strftime("%Y%m%d-%H%M")
+    filename = f"toan-bo-ket-qua-{stamp}.xlsx" if chosen.empty() else f"ket-qua-{stamp}.xlsx"
     return Response(
         content=payload,
         media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
         headers={"Content-Disposition": f'attachment; filename="{filename}"', "Cache-Control": "no-store"},
     )
+
+
+class BoardLogin(BaseModel):
+    password: str = Field(min_length=1, max_length=100)
+
+
+@router.post("/v1/bang/login")
+def board_login(body: BoardLogin, response: Response) -> dict[str, bool]:
+    """Đăng nhập link bảng khách. Cookie chỉ mở ba cột, không mở trang điều khiển."""
+    if not password_ok(body.password):
+        reject_password()
+    apply_cookie(response)
+    return {"ok": True}
+
+
+@router.post("/v1/bang/logout")
+def board_logout(response: Response) -> dict[str, bool]:
+    clear_cookie(response)
+    return {"ok": True}
+
+
+@router.get("/v1/bang/rows")
+def board_rows(
+    bang_khach: str | None = Cookie(default=None),
+    q: str = "",
+) -> dict[str, object]:
+    """Toàn bộ danh sách khách đang hiện, đủ 100%, chỉ ba cột."""
+    require_board(bang_khach)
+    init_db(settings.video_db_path)
+    return customer_page(settings.video_db_path, q.strip())
 
 
 @router.get("/v1/results/missing")

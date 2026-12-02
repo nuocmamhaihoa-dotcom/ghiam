@@ -1,0 +1,169 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <meta http-equiv="Cache-Control" content="no-cache, no-store, must-revalidate" />
+  <title>Bảng khách</title>
+  <style>
+    :root { color-scheme: light; --ink: #17202a; --muted: #5c6770; --line: #e4e7ec; --bg: #f4f6f8; --card: #fff; --blue: #0b6bcb; }
+    * { box-sizing: border-box; }
+    body { margin: 0; font: 16px/1.45 "Segoe UI", system-ui, sans-serif; color: var(--ink); background: var(--bg); }
+    main { max-width: 860px; margin: 0 auto; padding: 1.25rem 1rem 3rem; }
+    h1 { font-size: 1.6rem; margin: 0 0 0.35rem; }
+    p { margin: 0; }
+    section { background: var(--card); border: 1px solid var(--line); border-radius: 14px; padding: 1rem; margin: 0 0 0.8rem; }
+    label { display: block; font-weight: 650; margin: 0 0 0.35rem; }
+    input[type="password"], input[type="search"] {
+      width: 100%; font: inherit; padding: 0.7rem 0.75rem; border: 1px solid #cfd5dc; border-radius: 10px; background: #fff;
+    }
+    .row { display: flex; gap: 0.5rem; flex-wrap: wrap; align-items: center; }
+    button {
+      font: inherit; font-weight: 700; border: 0; border-radius: 10px; min-height: 46px; padding: 0 1rem; cursor: pointer;
+    }
+    button.primary { background: var(--blue); color: #fff; }
+    button.ghost { background: #eef1f4; color: var(--ink); }
+    table { width: 100%; border-collapse: collapse; }
+    th, td { text-align: left; padding: 0.55rem 0.35rem; border-bottom: 1px solid var(--line); vertical-align: top; }
+    th { color: var(--muted); font-weight: 650; }
+    .note { color: var(--muted); margin-top: 0.55rem; }
+    .warn { color: #8a2b2b; font-weight: 650; }
+    .scroll { overflow-x: auto; }
+    .phone { font-variant-numeric: tabular-nums; white-space: nowrap; }
+  </style>
+</head>
+<body>
+<main>
+  <h1>Bảng khách</h1>
+  <p class="note">Số điện thoại, ID TikTok và tên. Bảng tải đủ 100% danh sách. Mỗi ID TikTok chỉ hiện một lần, là lần đọc đầu.</p>
+
+  <section id="loginBox">
+    <label for="boardPassword">Mật khẩu</label>
+    <input id="boardPassword" type="password" autocomplete="current-password" />
+    <p class="row" style="margin-top:0.7rem">
+      <button id="login" class="primary" type="button">Đăng nhập</button>
+    </p>
+    <p id="loginNote" class="note"></p>
+  </section>
+
+  <section id="boardBox" hidden>
+    <p class="row">
+      <input id="query" type="search" placeholder="Tìm số, ID TikTok, hoặc tên" />
+      <button id="lock" class="ghost" type="button">Khóa</button>
+    </p>
+    <p id="count" class="note"></p>
+    <div class="scroll">
+      <table>
+        <thead>
+          <tr>
+            <th>Số điện thoại</th>
+            <th>ID TikTok</th>
+            <th>Tên khách</th>
+          </tr>
+        </thead>
+        <tbody id="boardTable"></tbody>
+      </table>
+    </div>
+    <p id="boardNote" class="note"></p>
+  </section>
+</main>
+<script>
+  var shown = [];
+  var total = 0;
+  var queryTimer = 0;
+
+  function escapeHtml(value) {
+    return String(value || "").replace(/[&<>"']/g, function (ch) {
+      return { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[ch];
+    });
+  }
+
+  function showLogin(message) {
+    document.getElementById("loginBox").hidden = false;
+    document.getElementById("boardBox").hidden = true;
+    document.getElementById("loginNote").textContent = message || "";
+    document.getElementById("loginNote").className = message ? "note warn" : "note";
+  }
+
+  function showBoard() {
+    document.getElementById("loginBox").hidden = true;
+    document.getElementById("boardBox").hidden = false;
+  }
+
+  function render() {
+    var html = "";
+    for (var i = 0; i < shown.length; i++) {
+      var item = shown[i];
+      html += "<tr><td class='phone'>" + escapeHtml(item.phone) + "</td><td>" + escapeHtml(item.username) + "</td><td>" + escapeHtml(item.name) + "</td></tr>";
+    }
+    document.getElementById("boardTable").innerHTML = html || "<tr><td colspan='3'>Chưa có khách nào.</td></tr>";
+    document.getElementById("count").textContent = shown.length
+      ? "Đủ 100% danh sách: " + shown.length + " khách."
+      : "Chưa có khách nào.";
+  }
+
+  async function load() {
+    var note = document.getElementById("boardNote");
+    note.textContent = "Đang tải toàn bộ danh sách...";
+    note.className = "note";
+    var query = document.getElementById("query").value.trim();
+    var path = "/v1/bang/rows" + (query ? "?q=" + encodeURIComponent(query) : "");
+    var response = await fetch(path, { credentials: "same-origin" });
+    if (response.status === 401) {
+      showLogin("");
+      return;
+    }
+    if (!response.ok) {
+      note.textContent = "Chưa tải được bảng. Thử lại sau vài giây.";
+      note.className = "note warn";
+      return;
+    }
+    var body = await response.json();
+    shown = body.items || [];
+    total = body.total || shown.length;
+    if (shown.length !== total) {
+      note.textContent = "Bảng chưa đủ. Tải lại trang.";
+      note.className = "note warn";
+    } else {
+      note.textContent = "";
+    }
+    showBoard();
+    render();
+  }
+
+  document.getElementById("login").addEventListener("click", async function () {
+    var note = document.getElementById("loginNote");
+    var response = await fetch("/v1/bang/login", {
+      method: "POST",
+      credentials: "same-origin",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ password: document.getElementById("boardPassword").value })
+    });
+    if (!response.ok) {
+      note.textContent = "Mật khẩu không đúng.";
+      note.className = "note warn";
+      return;
+    }
+    document.getElementById("boardPassword").value = "";
+    await load();
+  });
+
+  document.getElementById("boardPassword").addEventListener("keydown", function (event) {
+    if (event.key === "Enter") document.getElementById("login").click();
+  });
+
+  document.getElementById("query").addEventListener("input", function () {
+    clearTimeout(queryTimer);
+    queryTimer = setTimeout(load, 250);
+  });
+
+  document.getElementById("lock").addEventListener("click", async function () {
+    await fetch("/v1/bang/logout", { method: "POST", credentials: "same-origin" });
+    shown = [];
+    showLogin("");
+  });
+
+  load();
+</script>
+</body>
+</html>

@@ -297,6 +297,14 @@ def result_board() -> HTMLResponse:
     return page
 
 
+@app.get("/bang", response_class=HTMLResponse)
+def customer_board() -> HTMLResponse:
+    """Link bảng khách: số điện thoại, ID TikTok và tên. Dữ liệu khóa bằng mật khẩu riêng."""
+    page = _html("bang.html")
+    page.headers["Cache-Control"] = "no-cache, no-store, must-revalidate"
+    return page
+
+
 @app.get("/phone", response_class=HTMLResponse)
 def phone() -> HTMLResponse:
     """Khung điện thoại trên PC. Trang trong khung là dashboard, chuột được ghi như ngón tay."""
