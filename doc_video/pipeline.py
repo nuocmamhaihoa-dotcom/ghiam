@@ -22,10 +22,12 @@ def read_video(
     work_dir: Path | None = None,
     progress=None,
     make_room=None,
+    phase: float = 0.0,
 ) -> tuple[Result, list[FrameRead]]:
     """Đọc video hoặc ảnh và ghép bảng số, tên, id. progress chỉ để hiện tiến độ, không đổi kết quả.
 
     make_room được gọi khi đĩa chặt lúc tách khung. PC không truyền thì vẫn đọc như trước.
+    phase chỉ dùng cho hướng 2. Mặc định 0 là đúng các khung hướng 1 đang đọc.
     """
     frames = read_inputs(
         paths,
@@ -34,5 +36,6 @@ def read_video(
         task_timeout=FRAME_TIMEOUT_SECONDS,
         progress=progress,
         make_room=make_room,
+        phase=phase,
     )
     return build(frames), frames
