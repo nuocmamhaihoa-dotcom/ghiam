@@ -1,7 +1,9 @@
 from __future__ import annotations
 
 import asyncio
+import json
 import os
+import sys
 from pathlib import Path
 from typing import Optional
 
@@ -10,7 +12,8 @@ from rich.console import Console
 from rich.table import Table
 from sqlalchemy import func, select
 
-from fb_poller.config import get_settings
+from fb_poller.cleaner import CleanReport, apply_plan, format_bytes, report_dict, run_clean, summarize
+from fb_poller.config import ROOT, get_settings
 from fb_poller.journal import list_local, remember, remember_quietly
 from fb_poller.orchestrator.runner import run_poller
 from fb_poller.storage.db import init_db, session_scope
@@ -219,6 +222,49 @@ def doctor_cmd() -> None:
     run_doctor()
 
 
+@app.command("clean")
+def clean_cmd(
+    apply: bool = typer.Option(False, "--apply", help="Xoá thật. Mặc định chỉ xem trước."),
+    yes: bool = typer.Option(False, "--yes", help="Không hỏi lại khi đã có --apply."),
+    min_temp_hours: int = typer.Option(24, min=1, help="Chỉ xoá file tạm cũ hơn số giờ này."),
+    log_keep_days: int = typer.Option(7, min=1, help="Giữ log poller mới hơn số ngày này."),
+    cache_min_hours: int = typer.Option(1, min=0, help="Chỉ xoá cache trình duyệt cũ hơn số giờ này."),
+    json_out: bool = typer.Option(False, "--json", help="In JSON để script đọc."),
+) -> None:
+    """Dọn file tạm, cache trình duyệt và log cũ để PC chạy ổn định."""
+    if not json_out:
+        console.print("Đang quét rác an toàn (chưa xoá)...")
+    report = run_clean(
+        project_root=ROOT,
+        min_temp_hours=min_temp_hours,
+        log_keep_days=log_keep_days,
+        cache_min_hours=cache_min_hours,
+    )
+    if apply and report.plan.items:
+        if not yes:
+            if not sys.stdin.isatty():
+                console.print("[yellow]Chưa dọn.[/yellow] Thêm --yes khi chạy không có người trực.")
+                raise typer.Exit(code=2)
+            reclaim = format_bytes(report.plan.reclaimable_bytes())
+            if not typer.confirm(f"Dọn {len(report.plan.items)} file, giải phóng khoảng {reclaim}?"):
+                console.print("Đã huỷ. Không xoá gì.")
+                raise typer.Exit(code=2)
+        result = apply_plan(report.plan)
+        report.applied = result
+        remember_quietly(
+            summary=(
+                f"Dọn rác: xoá {result.deleted_files} file, cắt {result.trimmed_files} log, "
+                f"giải phóng {format_bytes(result.bytes_freed)}"
+            ),
+            kind="cli",
+            source="cli",
+        )
+    if json_out:
+        console.print(json.dumps(report_dict(report), ensure_ascii=False, indent=2))
+        return
+    _print_clean(report, requested_apply=apply)
+
+
 @app.command("kpi")
 def kpi_cmd(
     tail: int = typer.Option(500, help="Last N metric rows to analyze"),
@@ -351,6 +397,50 @@ def actions_cmd(
     for row in rows:
         table.add_row(str(row.get("at") or ""), str(row.get("kind") or ""), str(row.get("summary") or ""))
     console.print(table)
+
+
+def _print_clean(report: CleanReport, *, requested_apply: bool) -> None:
+    rows = summarize(report.plan)
+    if rows:
+        table = Table(title="Rác có thể dọn")
+        table.add_column("Hạng mục")
+        table.add_column("File", justify="right")
+        table.add_column("Dung lượng", justify="right")
+        for row in rows:
+            table.add_row(row.title, str(row.files), format_bytes(row.bytes))
+        console.print(table)
+        console.print(
+            f"Tổng: {len(report.plan.items)} file, khoảng {format_bytes(report.plan.reclaimable_bytes())}"
+        )
+    else:
+        console.print("[green]Không thấy rác đủ cũ để dọn.[/green]")
+    disk = report.disk
+    if disk is not None:
+        console.print(
+            f"Ổ đĩa trống: {format_bytes(disk.free)} ({disk.free_ratio * 100:.0f}%) — {disk.path}"
+        )
+    console.print(report.advice)
+    extra = report.plan.warnings
+    for note in extra[:8]:
+        console.print(f"[yellow]{note}[/yellow]")
+    if len(extra) > 8:
+        console.print(f"[yellow]... và {len(extra) - 8} cảnh báo khác[/yellow]")
+    console.print(
+        "Giữ nguyên: cookie, mật khẩu, database, .env, URL/proxy, mã nguồn, bộ cài Playwright."
+    )
+    applied = report.applied
+    if applied is None:
+        if report.plan.items and not requested_apply:
+            console.print("Chưa xoá gì. Dọn thật: [bold]fb-poller clean --apply --yes[/bold]")
+        return
+    console.print(
+        f"[green]Đã xoá {applied.deleted_files} file, cắt {applied.trimmed_files} log, "
+        f"gỡ {applied.removed_dirs} thư mục rỗng, giải phóng {format_bytes(applied.bytes_freed)}.[/green]"
+    )
+    for err in applied.errors[:10]:
+        console.print(f"[yellow]{err}[/yellow]")
+    if len(applied.errors) > 10:
+        console.print(f"[yellow]... và {len(applied.errors) - 10} lỗi khác (file đang mở thì bỏ qua).[/yellow]")
 
 
 if __name__ == "__main__":

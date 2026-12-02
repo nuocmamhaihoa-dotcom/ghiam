@@ -122,6 +122,7 @@ fb-poller run
 | `fb-poller status` | Số liệu + poll_runs gần nhất |
 | `fb-poller kpi` | Gate trước khi hạ Hot xuống 30s |
 | `fb-poller run` | Scheduler + workers |
+| `fb-poller clean` | Xem rác PC; thêm `--apply --yes` để dọn file tạm, cache, log cũ |
 
 Chạy theo máy:
 
