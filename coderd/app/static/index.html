@@ -1,26 +1,35 @@
 <!doctype html>
 <html lang="vi">
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#ffffff">
 <title>coderd</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%23111111'/%3E%3Ctext x='16' y='21' text-anchor='middle' font-size='16' fill='white' font-family='system-ui'%3Ec%3C/text%3E%3C/svg%3E">
 <style>
   :root {
     color-scheme: light;
-    --bg: #ffffff;
-    --sidebar: #f9f9f9;
-    --line: #ececec;
-    --text: #0d0d0d;
-    --muted: #6e6e6e;
-    --user: #f4f4f4;
+    --bg: #f7f7f8;
+    --panel: #ffffff;
+    --sidebar: #f3f3f4;
+    --line: #e6e6e8;
+    --text: #111111;
+    --muted: #6b6b70;
+    --user: #ececec;
     --danger: #b42318;
+    --shadow: 0 10px 40px rgba(17, 17, 17, .08);
   }
   * { box-sizing: border-box; }
   [hidden] { display: none !important; }
-  html, body { height: 100%; margin: 0; }
+  html, body {
+    height: 100%;
+    height: 100dvh;
+    margin: 0;
+  }
   body {
-    font: 16px/1.5 ui-sans-serif, system-ui, sans-serif;
+    font: 16px/1.5 ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif;
     color: var(--text);
     background: var(--bg);
+    overflow: hidden;
   }
   button, textarea, input { font: inherit; color: inherit; }
   button { cursor: pointer; }
@@ -30,121 +39,223 @@
     align-items: center;
     justify-content: center;
     padding: 24px;
+    padding: max(24px, env(safe-area-inset-top)) 24px max(24px, env(safe-area-inset-bottom));
   }
   #gate form {
     width: min(420px, 100%);
     display: flex;
     flex-direction: column;
     gap: 12px;
+    background: var(--panel);
+    border: 1px solid var(--line);
+    border-radius: 20px;
+    padding: 28px 22px;
+    box-shadow: var(--shadow);
   }
-  #gate h1 { margin: 0; font-size: 28px; font-weight: 600; text-align: center; }
+  #gate h1 { margin: 0; font-size: 28px; font-weight: 650; text-align: center; letter-spacing: -0.03em; }
   #gate p { margin: 0; color: var(--muted); text-align: center; }
   #gate input {
     border: 1px solid #d9d9d9;
     border-radius: 12px;
     padding: 12px 14px;
+    background: #fff;
   }
   #gate button, .new-chat {
-    border: 1px solid #d9d9d9;
+    border: 1px solid var(--line);
     background: #fff;
     border-radius: 12px;
     padding: 10px 12px;
   }
+  #gate button {
+    background: #111;
+    color: #fff;
+    border-color: #111;
+  }
+  #scrim {
+    position: fixed;
+    inset: 0;
+    background: rgba(17, 17, 17, .4);
+    z-index: 20;
+  }
   #app { display: none; height: 100%; }
-  #app.open { display: flex; }
+  #app.open { display: flex; min-height: 0; }
   aside {
-    width: 260px;
+    width: 280px;
+    flex: 0 0 280px;
     background: var(--sidebar);
     border-right: 1px solid var(--line);
     display: flex;
     flex-direction: column;
     padding: 12px;
-    gap: 12px;
+    gap: 10px;
+    min-height: 0;
   }
-  .brand { font-weight: 600; padding: 4px 8px; }
-  #sessions { overflow: auto; display: flex; flex-direction: column; gap: 4px; flex: 1; }
+  .aside-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+  }
+  .brand { font-weight: 650; padding: 8px; letter-spacing: -0.03em; }
+  #close-sidebar { display: none; }
+  .icon {
+    width: 40px;
+    height: 40px;
+    border: 0;
+    background: transparent;
+    border-radius: 10px;
+    color: var(--text);
+  }
+  .new-chat { font-weight: 600; }
+  #sessions {
+    overflow: auto;
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    flex: 1;
+    min-height: 0;
+    padding-right: 2px;
+  }
   .session {
+    display: block;
+    width: 100%;
+    max-width: 100%;
     text-align: left;
     border: 0;
     background: transparent;
     border-radius: 10px;
-    padding: 8px 10px;
+    padding: 9px 10px;
     white-space: nowrap;
     overflow: hidden;
     text-overflow: ellipsis;
+    color: var(--text);
+    font-size: 14px;
+    line-height: 1.35;
   }
-  .session.active { background: #ececec; }
-  #worker {
+  .session.active { background: #e7e7ea; }
+  #worker, #top-status {
     color: var(--muted);
-    font-size: 13px;
-    padding: 8px;
+    font-size: 12px;
+    padding: 8px 10px;
+    line-height: 1.35;
+  }
+  #worker {
+    border-top: 1px solid var(--line);
+    margin-top: auto;
   }
   main {
     flex: 1;
     display: flex;
     flex-direction: column;
     min-width: 0;
+    min-height: 0;
+    background: var(--panel);
   }
   .top { display: none; }
   #thread {
     flex: 1;
     overflow: auto;
-    padding: 24px 16px 12px;
+    padding: 24px 16px 8px;
+    min-height: 0;
   }
   .column { width: min(720px, 100%); margin: 0 auto; }
   #empty {
     min-height: 100%;
     display: flex;
+    flex-direction: column;
     align-items: center;
     justify-content: center;
-    font-size: 28px;
-    font-weight: 500;
+    gap: 8px;
+    text-align: center;
+    padding: 12px;
   }
-  .turn { margin: 0 0 20px; }
+  #empty h2 {
+    margin: 0;
+    font-size: clamp(22px, 4.5vw, 30px);
+    font-weight: 650;
+    letter-spacing: -0.04em;
+    line-height: 1.25;
+    max-width: 16ch;
+  }
+  #empty p {
+    margin: 0;
+    color: var(--muted);
+    font-size: 15px;
+    font-weight: 400;
+    max-width: 34ch;
+  }
+  .turn { margin: 0 0 22px; display: flex; flex-direction: column; gap: 8px; }
   .user {
     margin-left: auto;
     width: fit-content;
-    max-width: 85%;
+    max-width: min(85%, 520px);
     background: var(--user);
     border-radius: 18px;
     padding: 10px 14px;
     white-space: pre-wrap;
+    overflow-wrap: anywhere;
   }
-  .assistant { white-space: pre-wrap; }
+  .assistant { white-space: pre-wrap; overflow-wrap: anywhere; }
+  .reply { display: flex; flex-direction: column; gap: 8px; }
+  .scene-title {
+    font-weight: 650;
+    letter-spacing: -0.02em;
+  }
+  .scene-body {
+    color: #222;
+    background: #fafafa;
+    border: 1px solid var(--line);
+    border-radius: 14px;
+    padding: 12px 14px;
+    max-height: min(360px, 42vh);
+    overflow: auto;
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+    font-size: 14px;
+    line-height: 1.55;
+  }
   .tool {
-    margin-top: 8px;
-    background: #f7f7f7;
+    margin-top: 4px;
+    background: #f6f6f7;
     border-radius: 12px;
     padding: 8px 10px;
-    font-family: ui-monospace, monospace;
-    font-size: 13px;
+    font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+    font-size: 12px;
     white-space: pre-wrap;
+    overflow-wrap: anywhere;
+    max-height: 160px;
+    overflow: auto;
   }
-  .state { color: var(--muted); font-size: 13px; margin-top: 6px; }
+  .state { color: var(--muted); font-size: 13px; }
+  .dock {
+    width: min(720px, calc(100% - 24px));
+    margin: 0 auto;
+    padding: 0 0 max(12px, env(safe-area-inset-bottom));
+  }
   #chips {
-    width: min(720px, calc(100% - 32px));
-    margin: 0 auto 10px;
     display: flex;
     flex-wrap: wrap;
     gap: 8px;
+    margin: 0 0 10px;
+    justify-content: center;
   }
+  #app.has-messages #chips { display: none; }
   #chips button {
-    border: 1px solid #d9d9d9;
+    border: 1px solid var(--line);
     background: #fff;
     border-radius: 999px;
-    padding: 6px 12px;
-    color: var(--muted);
+    padding: 8px 12px;
+    color: #333;
     font-size: 13px;
   }
   form.composer {
-    width: min(720px, calc(100% - 32px));
-    margin: 0 auto 20px;
-    border: 1px solid #d9d9d9;
+    border: 1px solid #d5d5d8;
     border-radius: 26px;
     display: flex;
     align-items: flex-end;
     padding: 8px 8px 8px 16px;
     background: #fff;
+    box-shadow: 0 8px 24px rgba(17, 17, 17, .05);
   }
   #composer {
     flex: 1;
@@ -153,22 +264,57 @@
     max-height: 160px;
     outline: none;
     padding: 8px 0;
+    background: transparent;
+    line-height: 1.4;
+    overflow-y: hidden;
   }
   #send, #stop {
     width: 36px;
     height: 36px;
     border: 0;
     border-radius: 50%;
-    background: #0d0d0d;
+    background: #111;
     color: #fff;
+    flex: 0 0 36px;
   }
-  #stop { display: none; }
-  #error { color: var(--danger); text-align: center; margin: 0 0 8px; min-height: 0; }
+  #stop { display: none; background: #b42318; }
+  #error { color: var(--danger); text-align: center; margin: 0 0 8px; min-height: 0; font-size: 13px; }
   @media (max-width: 800px) {
-    aside { display: none; }
-    aside.show { display: flex; position: fixed; inset: 0 auto 0 0; z-index: 2; box-shadow: 0 0 24px rgba(0,0,0,.12); }
-    .top { display: flex; align-items: center; height: 48px; padding: 0 8px; }
-    .top button { border: 0; background: transparent; width: 40px; height: 40px; border-radius: 8px; }
+    aside {
+      display: none;
+      position: fixed;
+      inset: 0 auto 0 0;
+      width: min(86vw, 320px);
+      flex: none;
+      z-index: 21;
+      padding-top: max(12px, env(safe-area-inset-top));
+      padding-bottom: max(12px, env(safe-area-inset-bottom));
+      box-shadow: var(--shadow);
+    }
+    aside.show { display: flex; }
+    #close-sidebar { display: inline-flex; align-items: center; justify-content: center; }
+    .top {
+      display: flex;
+      align-items: center;
+      gap: 4px;
+      min-height: 48px;
+      padding: max(4px, env(safe-area-inset-top)) 8px 4px;
+      border-bottom: 1px solid var(--line);
+    }
+    .top-title { font-weight: 650; flex: 1; letter-spacing: -0.03em; }
+    #top-status {
+      max-width: 46%;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      padding: 0;
+      text-align: right;
+    }
+    .top button { border: 0; background: transparent; width: 40px; height: 40px; border-radius: 10px; }
+    #empty h2 { max-width: 14ch; }
+    #thread { padding: 16px 12px 8px; }
+    .dock { width: calc(100% - 16px); }
+    body.menu-open { overflow: hidden; }
   }
 </style>
 <div id="gate">
@@ -179,48 +325,67 @@
     <button type="submit">Tiếp tục</button>
   </form>
 </div>
+<div id="scrim" hidden></div>
 <div id="app">
   <aside id="sidebar">
-    <div class="brand">coderd</div>
+    <div class="aside-head">
+      <div class="brand">coderd</div>
+      <button class="icon" id="close-sidebar" type="button" aria-label="Đóng menu">✕</button>
+    </div>
     <button class="new-chat" id="new-session" type="button">Đoạn chat mới</button>
     <div id="sessions"></div>
     <div id="worker">Máy đang mở</div>
   </aside>
   <main>
-    <div class="top"><button id="menu" type="button" aria-label="Menu">☰</button></div>
+    <div class="top">
+      <button id="menu" type="button" aria-label="Menu">☰</button>
+      <div class="top-title">coderd</div>
+      <div id="top-status">Máy đang mở</div>
+      <button id="top-new" type="button" aria-label="Đoạn chat mới">＋</button>
+    </div>
     <div id="thread">
-      <div class="column" id="empty">Nói việc lập trình bằng tiếng Việt</div>
+      <div class="column" id="empty">
+        <h2>Nói việc lập trình bằng tiếng Việt</h2>
+        <p>Máy tự tìm lệnh và ghép kịch bản. Bấm một gợi ý bên dưới hoặc gõ việc cần làm.</p>
+      </div>
       <div class="column" id="messages" hidden></div>
     </div>
-    <p id="error"></p>
-    <div id="chips">
-      <button type="button" data-q="xem những file đã đổi">File đã đổi</button>
-      <button type="button" data-q="/map">Bản đồ repo</button>
-      <button type="button" data-q="/tim git commit">Tìm lệnh</button>
-      <button type="button" data-q="/cong-cu">Công cụ</button>
-      <button type="button" data-q="chạy kiểm thử">Chạy test</button>
+    <div class="dock">
+      <p id="error"></p>
+      <div id="chips">
+        <button type="button" data-q="xem những file đã đổi">File đã đổi</button>
+        <button type="button" data-q="/map">Bản đồ repo</button>
+        <button type="button" data-q="/tim git commit">Tìm lệnh</button>
+        <button type="button" data-q="/cong-cu">Công cụ</button>
+        <button type="button" data-q="chạy kiểm thử">Chạy test</button>
+      </div>
+      <form class="composer" id="send-form">
+        <textarea id="composer" rows="1" placeholder="Nói việc cần làm bằng tiếng Việt"></textarea>
+        <button id="stop" type="button" aria-label="Dừng">■</button>
+        <button id="send" type="submit" aria-label="Gửi">↑</button>
+      </form>
     </div>
-    <form class="composer" id="send-form">
-      <textarea id="composer" rows="1" placeholder="Nói việc cần làm bằng tiếng Việt"></textarea>
-      <button id="stop" type="button" aria-label="Dừng">■</button>
-      <button id="send" type="submit" aria-label="Gửi">↑</button>
-    </form>
   </main>
 </div>
 <script>
 const tokenEl = document.querySelector("#token");
 const gate = document.querySelector("#gate");
 const app = document.querySelector("#app");
+const sidebar = document.querySelector("#sidebar");
+const scrim = document.querySelector("#scrim");
 const sessionsEl = document.querySelector("#sessions");
 const messagesEl = document.querySelector("#messages");
 const emptyEl = document.querySelector("#empty");
 const composer = document.querySelector("#composer");
 const errorEl = document.querySelector("#error");
 const workerEl = document.querySelector("#worker");
+const topStatus = document.querySelector("#top-status");
 const sendBtn = document.querySelector("#send");
 const stopBtn = document.querySelector("#stop");
 let sessionId = localStorage.getItem("coderd.session") || "";
 let runningId = "";
+let lastSessionKey = "";
+let lastMessageKey = "";
 
 function headers() {
   const result = {"Content-Type": "application/json"};
@@ -233,9 +398,20 @@ function showError(text) {
   errorEl.textContent = text || "";
 }
 
+function isMobile() {
+  return window.matchMedia("(max-width: 800px)").matches;
+}
+
+function setMenu(open) {
+  sidebar.classList.toggle("show", open);
+  document.body.classList.toggle("menu-open", open);
+  scrim.hidden = !(open && isMobile());
+}
+
 function enter() {
   gate.hidden = true;
   app.classList.add("open");
+  setMenu(false);
   refreshAll();
 }
 
@@ -249,29 +425,64 @@ document.querySelector("#gate-form").onsubmit = (event) => {
 
 enter();
 
+function shortTitle(raw) {
+  const text = String(raw || "").replace(/\s+/g, " ").trim();
+  if (!text) return "Đoạn chat mới";
+  return text.length > 36 ? text.slice(0, 36) + "…" : text;
+}
+
 function renderSessions(items) {
   sessionsEl.textContent = "";
   for (const item of items) {
     const button = document.createElement("button");
     button.type = "button";
     button.className = "session" + (item.id === sessionId ? " active" : "");
-    button.textContent = item.title;
+    button.textContent = shortTitle(item.title);
+    button.title = String(item.title || "");
     button.onclick = () => {
       sessionId = item.id;
       localStorage.setItem("coderd.session", sessionId);
+      lastMessageKey = "";
       refreshMessages();
       renderSessions(items);
+      if (isMobile()) setMenu(false);
     };
     sessionsEl.append(button);
   }
 }
 
+function appendPlaybook(target, payload) {
+  const reply = document.createElement("div");
+  reply.className = "reply";
+  if (payload.startsWith("Kịch bản:")) {
+    const breakAt = payload.indexOf("\n");
+    const heading = (breakAt === -1 ? payload : payload.slice(0, breakAt)).replace(/^Kịch bản:\s*/, "");
+    const rest = breakAt === -1 ? "" : payload.slice(breakAt + 1).trim();
+    const title = document.createElement("div");
+    title.className = "scene-title";
+    title.textContent = heading;
+    reply.append(title);
+    if (rest) {
+      const body = document.createElement("div");
+      body.className = "scene-body";
+      body.textContent = rest;
+      reply.append(body);
+    }
+  } else {
+    reply.textContent = payload;
+  }
+  target.append(reply);
+}
+
 function renderMessages(messages) {
   messagesEl.textContent = "";
   runningId = "";
+  app.classList.toggle("has-messages", Boolean(messages.length));
   if (!messages.length) {
     emptyEl.hidden = false;
     messagesEl.hidden = true;
+    sendBtn.hidden = false;
+    stopBtn.style.display = "none";
     return;
   }
   emptyEl.hidden = true;
@@ -288,9 +499,7 @@ function renderMessages(messages) {
     let sawText = false;
     for (const event of message.events || []) {
       if (event.kind === "text" || event.kind === "error") {
-        const reply = document.createElement("div");
-        reply.textContent = event.payload;
-        assistant.append(reply);
+        appendPlaybook(assistant, event.payload || "");
         sawText = true;
       }
       if (event.kind === "tool") {
@@ -338,37 +547,65 @@ function renderMessages(messages) {
   thread.scrollTop = thread.scrollHeight;
 }
 
+function messageKey(messages) {
+  return JSON.stringify(
+    (messages || []).map((item) => [
+      item.id,
+      item.state,
+      (item.events || []).length,
+      ((item.events || [])[ (item.events || []).length - 1] || {}).payload || "",
+    ])
+  );
+}
+
 async function refreshSessions() {
   const response = await fetch("/v1/sessions", {headers: headers()});
   if (response.status === 401) {
     localStorage.removeItem("coderd.token");
     gate.hidden = false;
     app.classList.remove("open");
+    setMenu(false);
     showError("Token không đúng.");
     return [];
   }
   if (!response.ok) return [];
   const items = await response.json();
-  renderSessions(items);
+  const key = JSON.stringify(items.map((item) => item.id + "\n" + item.title));
+  if (key !== lastSessionKey) {
+    lastSessionKey = key;
+    renderSessions(items);
+  }
   return items;
 }
 
 async function refreshMessages() {
   if (!sessionId) {
+    lastMessageKey = "";
     renderMessages([]);
     return;
   }
   const response = await fetch("/v1/sessions/" + sessionId + "/messages", {headers: headers()});
   if (!response.ok) return;
   showError("");
-  renderMessages(await response.json());
+  const messages = await response.json();
+  const key = messageKey(messages);
+  if (key !== lastMessageKey) {
+    lastMessageKey = key;
+    renderMessages(messages);
+  }
 }
 
 async function refreshWorker() {
   const response = await fetch("/v1/status", {headers: headers()});
   if (!response.ok) return;
   const status = await response.json();
-  workerEl.textContent = status.label || "Máy đang mở";
+  const label = status.label || "Máy đang mở";
+  workerEl.textContent = label;
+  if (isMobile() && (label.includes("độc lập") || label.includes("sẵn sàng"))) {
+    topStatus.textContent = "Sẵn sàng";
+  } else {
+    topStatus.textContent = label;
+  }
 }
 
 async function refreshAll() {
@@ -376,6 +613,13 @@ async function refreshAll() {
   await refreshMessages();
   await refreshWorker();
 }
+
+function fitComposer() {
+  composer.style.height = "auto";
+  composer.style.height = Math.min(composer.scrollHeight, 160) + "px";
+}
+
+document.querySelector("#top-new").onclick = () => document.querySelector("#new-session").click();
 
 document.querySelector("#new-session").onclick = async () => {
   const response = await fetch("/v1/sessions", {method: "POST", headers: headers()});
@@ -385,6 +629,9 @@ document.querySelector("#new-session").onclick = async () => {
   }
   sessionId = (await response.json()).id;
   localStorage.setItem("coderd.session", sessionId);
+  lastMessageKey = "";
+  lastSessionKey = "";
+  setMenu(false);
   await refreshAll();
   composer.focus();
 };
@@ -393,6 +640,7 @@ document.querySelector("#chips").onclick = (event) => {
   const button = event.target.closest("button");
   if (!button) return;
   composer.value = button.getAttribute("data-q") || "";
+  fitComposer();
   document.querySelector("#send-form").requestSubmit();
 };
 
@@ -413,22 +661,27 @@ document.querySelector("#send-form").onsubmit = async (event) => {
     return;
   }
   composer.value = "";
+  fitComposer();
+  lastMessageKey = "";
+  lastSessionKey = "";
   await refreshAll();
 };
 
 stopBtn.onclick = async () => {
   if (!runningId) return;
   await fetch("/v1/messages/" + runningId + "/cancel", {method: "POST", headers: headers()});
+  lastMessageKey = "";
   await refreshMessages();
 };
 
-document.querySelector("#menu").onclick = () => {
-  document.querySelector("#sidebar").classList.toggle("show");
-};
-sessionsEl.addEventListener("click", () => {
-  document.querySelector("#sidebar").classList.remove("show");
+document.querySelector("#menu").onclick = () => setMenu(!sidebar.classList.contains("show"));
+document.querySelector("#close-sidebar").onclick = () => setMenu(false);
+scrim.onclick = () => setMenu(false);
+window.addEventListener("resize", () => {
+  if (!isMobile()) setMenu(false);
 });
 
+composer.addEventListener("input", fitComposer);
 composer.addEventListener("keydown", (event) => {
   if (event.key === "Enter" && !event.shiftKey) {
     event.preventDefault();
