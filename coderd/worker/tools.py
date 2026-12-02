@@ -8,7 +8,7 @@ import time
 from pathlib import Path
 
 from worker.adopt import denied, snapshot
-from worker.extras import lint_before_write
+from worker.extras import lint_content_before_write
 from worker.workspace import Workspace
 
 CAP = 32768
@@ -171,16 +171,19 @@ def run_tool(workspace: Workspace, name: str, args: dict, cancel: threading.Even
             content = str(args.get("content") or "")
             if len(content) > 1024 * 1024:
                 return {"error": "nội dung quá lớn"}
-            target = workspace.resolve(str(args.get("path") or ""))
+            rel = str(args.get("path") or "")
+            lint = lint_content_before_write(workspace.root, rel, content)
+            if lint:
+                return {
+                    "error": "lint trước khi ghi: " + lint,
+                    "path": rel,
+                    "lint": lint,
+                }
+            target = workspace.resolve(rel)
             target.parent.mkdir(parents=True, exist_ok=True)
             snapshot(workspace.root)
             target.write_text(content, encoding="utf-8")
-            rel = str(args.get("path") or "")
-            lint = lint_before_write(workspace.root, rel)
-            out: dict = {"path": rel, "bytes": len(content.encode("utf-8"))}
-            if lint:
-                out["lint"] = lint
-            return out
+            return {"path": rel, "bytes": len(content.encode("utf-8"))}
         if name == "run_cmd":
             return run_cmd(str(args.get("command") or ""), workspace.root, cancel, procs)
         if name == "search_text":
@@ -190,7 +193,10 @@ def run_tool(workspace: Workspace, name: str, args: dict, cancel: threading.Even
             query = str(args.get("query") or "")
             hits = search_files(workspace.root, query)
             doc_hits = search_learn_docs(workspace.root, query, limit=5)
-            combined = [{"path": path, "line": 0, "text": preview, "source": "learn"} for path, preview in doc_hits]
+            combined = [
+                {"path": path, "line": 0, "text": preview, "source": "learn", "doc": True}
+                for path, preview in doc_hits
+            ]
             combined.extend(
                 {"path": path, "line": line, "text": preview, "source": "workspace"}
                 for path, line, preview in hits

@@ -11,11 +11,11 @@ from worker.commands import GROUPS, _read_group
 from worker.extras import (
     clear_model_config,
     format_model_status,
+    lint_workspace_file,
     pin_add,
     pin_remove,
     render_doc_search,
     set_model_config,
-    user_git_commit,
 )
 from worker.scene import Scene, Step, is_safe
 
@@ -211,10 +211,25 @@ def data_to_scene(data: dict, root: Path | None = None, run: bool = False) -> Sc
     )
 
 
+_SKIP_LAST = {
+    "commit",
+    "commit_preview",
+    "pin",
+    "unpin",
+    "model",
+    "doc",
+    "lint",
+    "rename_hint",
+    "export_hint",
+    "fork_hint",
+}
+
+
 def remember(root: Path, question: str, scene: Scene) -> None:
     folder = _coderd(root)
     payload = scene_to_data(question, scene)
-    _write_json(folder / "last.json", payload)
+    if scene.kind not in _SKIP_LAST:
+        _write_json(folder / "last.json", payload)
     if scene.kind == "plan" or scene.steps:
         _write_json(folder / "plan.json", payload)
 
@@ -474,46 +489,70 @@ def wrap_plan(root: Path, question: str, core: Planner) -> Scene | None:
             title="Nhân bản đoạn chat",
             steps=[],
             extra="Bấm «Nhân bản đoạn này» trên menu, hoặc POST /v1/sessions/{id}/fork.",
-            kind="",
+            kind="fork_hint",
         )
-    if cmd in {"/commit", "/ghi-commit", "/luu-git"} or low in {"ghi commit git", "commit thật"}:
-        msg = rest if cmd else "coderd: thay đổi an toàn"
-        return Scene(
-            title="Commit git (theo yêu cầu)",
-            steps=[],
-            extra=user_git_commit(root, msg),
-            kind="",
-        )
+    if cmd in {"/commit", "/ghi-commit", "/luu-git"} or low in {"ghi commit git", "commit thật", "ghi commit"}:
+        raw_msg = rest if cmd else ""
+        if not raw_msg and low in {"ghi commit git", "commit thật", "ghi commit"}:
+            raw_msg = ""
+        msg = " ".join(raw_msg.split())[:200] or "coderd: thay đổi an toàn"
+        confirm = "--confirm" in msg or "--xac-nhan" in msg
+        msg = msg.replace("--confirm", "").replace("--xac-nhan", "").strip() or "coderd: thay đổi an toàn"
+        if not confirm:
+            return Scene(
+                title="Commit git (cần xác nhận)",
+                steps=[],
+                extra=(
+                    f"Tin nhắn dự kiến: `{msg}`\n"
+                    f"Gõ lần 2: `/commit {msg} --confirm` để commit thật "
+                    f"(không ghi `.coderd/`). Hoàn tác file: `/undo` (shadow git)."
+                ),
+                kind="commit_preview",
+            )
+        return Scene(title="Commit git", steps=[], extra=msg, kind="commit")
     if cmd in {"/ghim", "/pin"}:
-        return Scene(title="Ghim lệnh", steps=[], extra=pin_add(root, rest or text), kind="")
+        return Scene(title="Ghim lệnh", steps=[], extra=pin_add(root, rest), kind="pin")
     if cmd in {"/bo-ghim", "/unpin"}:
-        return Scene(title="Bỏ ghim", steps=[], extra=pin_remove(root, rest), kind="")
+        return Scene(title="Bỏ ghim", steps=[], extra=pin_remove(root, rest), kind="unpin")
+    model_pick = ""
+    if cmd in {"/model"}:
+        model_pick = rest
+    elif re.match(r"^đổi model\s+\S+", low):
+        model_pick = re.sub(r"^đổi model\s+", "", text, count=1, flags=re.I).strip()
     if cmd in {"/model"} or low.startswith("đổi model"):
-        if not rest or rest.lower() in {"mac-dinh", "default", "?"}:
-            if rest and rest.lower() in {"mac-dinh", "default"}:
-                return Scene(title="Model", steps=[], extra=clear_model_config(root), kind="")
-            return Scene(title="Model", steps=[], extra=format_model_status(root), kind="")
-        return Scene(title="Model", steps=[], extra=set_model_config(root, rest), kind="")
+        if not model_pick or model_pick.lower() in {"?", "mac-dinh", "default"}:
+            if model_pick and model_pick.lower() in {"mac-dinh", "default"}:
+                return Scene(title="Model", steps=[], extra=clear_model_config(root), kind="model")
+            return Scene(title="Model", steps=[], extra=format_model_status(root), kind="model")
+        return Scene(title="Model", steps=[], extra=set_model_config(root, model_pick), kind="model")
     if cmd in {"/doc", "/tim-tai-lieu", "/rag"} or low.startswith("tìm tài liệu"):
         query = rest if cmd else re.sub(r"^tìm tài liệu\s*", "", text, flags=re.I).strip()
         return Scene(
             title="Tài liệu learn/",
             steps=[],
-            extra=render_doc_search(root, query or text),
-            kind="",
+            extra=render_doc_search(root, query),
+            kind="doc",
+        )
+    if cmd in {"/lint", "/kiem-tra"}:
+        path = rest or "."
+        return Scene(
+            title="Kiểm tra file",
+            steps=[],
+            extra=lint_workspace_file(root, path),
+            kind="lint",
         )
     if cmd in {"/doi-ten"}:
         return Scene(
             title="Đổi tên đoạn chat",
             steps=[],
             extra="Bấm ✎ cạnh tên đoạn trên menu, hoặc PATCH /v1/sessions/{id} với {\"title\":\"…\"}.",
-            kind="",
+            kind="rename_hint",
         )
     if cmd in {"/xuat", "/export"}:
         return Scene(
             title="Xuất JSON",
             steps=[],
             extra="Bấm «Xuất đoạn» trên menu, hoặc GET /v1/sessions/{id}/export.",
-            kind="",
+            kind="export_hint",
         )
     return core(root, text)

@@ -44,6 +44,8 @@ Coderd lấy cách làm của các công cụ độc lập trên thị trường
 - `/giai git status --short` (explainshell local).
 - Điền `{{file}}` như navi.
 - `/tom-tat` ghi nhớ ngắn; lịch sử chat được rút trước khi gọi 0.5B.
+- `/commit … --confirm` commit git thật (không `.coderd/`); lint trước `write_file`.
+- `/ghim`, chip menu; `/model`; `/doc`; đổi tên & xuất đoạn JSON.
 
 Không làm: Tabby/Copilot Tab (GPU), OpenHands/Devin browser-agent, MCP nặng, fine-tune 0.5B, khóa API thuê.
 
@@ -235,7 +237,7 @@ def _thi_truong_scene(root: Path) -> Scene:
     if not path.is_file():
         return _tools_scene()
     body = path.read_text(encoding="utf-8").strip()
-    cap = 7500
+    cap = 12000
     if len(body) > cap:
         body = body[:cap].rstrip() + "\n\n… (đầy đủ trong `learn/thi-truong.md`)"
     return Scene(title="Phần mềm cùng kiểu — tính năng học được", steps=[], extra=body)

@@ -87,7 +87,7 @@ class ApiTests(unittest.TestCase):
         self.assertIn("close-sidebar", page.text)
         self.assertIn("top-new", page.text)
         self.assertIn("Máy tự tìm lệnh", page.text)
-        self.assertIn("ui-2026-12-02-market9", page.text)
+        self.assertIn("ui-2026-12-02-audit76", page.text)
         self.assertIn("max-height: 44px", page.text)
         self.assertIn("no-store", page.headers.get("cache-control", ""))
         self.assertNotIn("Đang chờ PC", page.text)
@@ -438,7 +438,13 @@ class WorkerTests(unittest.TestCase):
             commit = plan_scene(root, "ghi commit")
             self.assertIsNotNone(commit)
             assert commit is not None
-            self.assertTrue(any(step.command.startswith("git add") for step in commit.steps))
+            self.assertEqual(commit.kind, "commit_preview")
+            chain = plan_scene(root, "tạo commit")
+            assert chain is not None
+            self.assertTrue(
+                any(step.command.startswith("git status") for step in chain.steps),
+                "chain commit chỉ xem status, commit thật qua /commit --confirm",
+            )
             self.assertFalse(any("<" in step.command or ">" in step.command for step in commit.steps))
             self.assertIsNone(plan_scene(root, "xin chào"))
             self.assertIsNone(plan_scene(root, "chạy"))

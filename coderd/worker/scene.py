@@ -43,9 +43,9 @@ _CHAINS = (
         "Xem chỗ đã đổi",
     ),
     (
-        ("ghi commit", "ghi một mốc", "tạo commit", "commit thay đổi"),
-        ("git status --short", "git add .", 'git commit -m "mo ta"'),
-        "Ghi một mốc thay đổi",
+        ("ghi một mốc", "tạo commit", "commit thay đổi"),
+        ("git status --short",),
+        "Xem trước khi commit — dùng `/commit <tin nhắn> --confirm` để commit thật.",
     ),
     (
         ("đẩy lên", "git push", "đẩy commit"),

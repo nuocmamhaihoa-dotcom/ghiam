@@ -4,7 +4,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="theme-color" content="#ffffff">
 <title>coderd</title>
-<!-- ui-2026-12-02-market9 -->
+<!-- ui-2026-12-02-audit76 -->
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%23111111'/%3E%3Ctext x='16' y='21' text-anchor='middle' font-size='16' fill='white' font-family='system-ui'%3Ec%3C/text%3E%3C/svg%3E">
 <style>
   :root {
@@ -276,7 +276,7 @@
     margin: 0 0 10px;
     justify-content: center;
   }
-  #app.has-messages #chips { display: none; }
+  #app.has-messages #chips { margin-bottom: 6px; max-height: 72px; overflow: auto; }
   #chips button {
     border: 1px solid var(--line);
     background: #fff;
@@ -517,9 +517,9 @@ function renderSessions(items) {
     rename.textContent = "✎";
     rename.onclick = async (event) => {
       event.stopPropagation();
-      const next = window.prompt("Tên đoạn chat", item.title || "");
+      const next = window.prompt("Tên đoạn chat (tối đa 120 ký tự)", item.title || "");
       if (next === null) return;
-      const cleaned = String(next).replace(/\s+/g, " ").trim();
+      const cleaned = String(next).replace(/\s+/g, " ").trim().slice(0, 120);
       if (!cleaned) return;
       const response = await fetch("/v1/sessions/" + item.id, {
         method: "PATCH",
@@ -538,13 +538,18 @@ function renderSessions(items) {
   }
 }
 
+let lastPinKey = "";
+
 async function refreshPins() {
   const chips = document.querySelector("#chips");
   if (!chips) return;
-  chips.querySelectorAll("button[data-pin]").forEach((node) => node.remove());
   const response = await fetch("/v1/pins", {headers: headers()});
   if (!response.ok) return;
   const data = await response.json();
+  const key = JSON.stringify(data.pins || []);
+  if (key === lastPinKey) return;
+  lastPinKey = key;
+  chips.querySelectorAll("button[data-pin]").forEach((node) => node.remove());
   for (const pin of (data.pins || []).slice().reverse()) {
     const btn = document.createElement("button");
     btn.type = "button";
@@ -763,10 +768,19 @@ document.querySelector("#export-session").onclick = async () => {
     showError("không xuất được");
     return;
   }
-  const blob = new Blob([JSON.stringify(await response.json(), null, 2)], {type: "application/json"});
+  const data = await response.json();
+  const blob = new Blob([JSON.stringify(data, null, 2)], {type: "application/json"});
+  const name = "coderd-" + sessionId.slice(0, 8) + ".json";
+  if (isMobile() && navigator.share && navigator.canShare?.({files: [new File([blob], name)]})) {
+    try {
+      await navigator.share({files: [new File([blob], name, {type: "application/json"})], title: "xuất đoạn coderd"});
+      if (isMobile()) setMenu(false);
+      return;
+    } catch (_) { /* fallback download */ }
+  }
   const link = document.createElement("a");
   link.href = URL.createObjectURL(blob);
-  link.download = "coderd-" + sessionId.slice(0, 8) + ".json";
+  link.download = name;
   link.click();
   URL.revokeObjectURL(link.href);
   if (isMobile()) setMenu(false);
@@ -854,5 +868,15 @@ composer.addEventListener("keydown", (event) => {
   }
 });
 
-setInterval(() => { if (app.classList.contains("open")) refreshAll(); }, 1000);
+let refreshTick = 0;
+setInterval(() => {
+  if (!app.classList.contains("open")) return;
+  refreshTick += 1;
+  refreshSessions();
+  refreshMessages();
+  if (refreshTick % 3 === 0) {
+    refreshWorker();
+    refreshPins();
+  }
+}, 1200);
 </script>

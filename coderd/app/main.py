@@ -151,12 +151,16 @@ def create_app() -> FastAPI:
         return item
 
     @application.get("/v1/sessions/{session_id}/export")
-    def export_session(session_id: str, request: Request) -> dict:
+    def export_session(session_id: str, request: Request):
         require_user(request)
         payload = db.export_session(database, session_id)
         if payload is None:
             raise HTTPException(status_code=404, detail="không có phiên")
-        return payload
+        filename = f"coderd-{session_id[:8]}.json"
+        return JSONResponse(
+            content=payload,
+            headers={"Content-Disposition": f'attachment; filename="{filename}"'},
+        )
 
     @application.get("/v1/pins")
     def get_pins(request: Request) -> dict:
@@ -205,11 +209,17 @@ def create_app() -> FastAPI:
         workspace = hub.workspace
         if workspace is None:
             raise HTTPException(status_code=500, detail="chưa có workspace")
-        from worker.agent import collect_turn
+        from worker.agent import collect_turn, openai_complete_for_workspace
+        from worker.extras import active_model
 
-        text = await asyncio.to_thread(collect_turn, workspace, user, pick_complete())
+        complete = (
+            openai_complete_for_workspace(workspace.root)
+            if os.environ.get("MODEL_BASE_URL")
+            else pick_complete()
+        )
+        text = await asyncio.to_thread(collect_turn, workspace, user, complete)
         created = int(time.time())
-        model = os.environ.get("MODEL_NAME") or "coderd"
+        _base, model = active_model(workspace.root)
         chat_id = "chatcmpl-" + db.new_id()[:12]
         if body.get("stream"):
             chunk = {

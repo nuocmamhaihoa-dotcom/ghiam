@@ -49,20 +49,10 @@ def pick_complete():
     return worker_standalone
 
 
-def model_up() -> bool:
-    import urllib.error
-    import urllib.request
+def model_up(root: Path | None = None) -> bool:
+    from worker.extras import model_reachable
 
-    raw = os.environ.get("MODEL_BASE_URL")
-    if not raw:
-        return False
-    base = raw.rstrip("/")
-    try:
-        request = urllib.request.Request(base + "/models", method="GET")
-        with urllib.request.urlopen(request, timeout=0.4) as response:
-            return 200 <= int(response.status) < 300
-    except (OSError, urllib.error.URLError, ValueError, TimeoutError):
-        return False
+    return model_reachable(root)
 
 
 def command_total(root: Path) -> int:
@@ -79,7 +69,8 @@ def status_payload(hub: "Hub") -> dict:
     workers = db.list_workers(hub.database)
     online = any(item.get("status") == "online" for item in workers)
     local = bool(hub.local)
-    model = model_up()
+    workspace_root_path = hub.workspace.root if hub.workspace is not None else None
+    model = model_up(workspace_root_path)
     total = 0
     if hub.workspace is not None:
         total = command_total(hub.workspace.root)

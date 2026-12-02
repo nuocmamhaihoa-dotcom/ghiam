@@ -275,6 +275,28 @@ def run_turn(
             emit("text", compact_memory(workspace.root, history))
             finish("done", "")
             return
+        if scene.kind == "commit":
+            from worker.extras import user_git_commit
+
+            raw_msg = (scene.extra or "coderd: thay đổi an toàn").replace("--confirm", "").replace("--xac-nhan", "").strip()
+            emit("text", user_git_commit(workspace.root, raw_msg or "coderd: thay đổi an toàn"))
+            finish("done", "")
+            return
+        if scene.kind in {
+            "commit_preview",
+            "pin",
+            "unpin",
+            "model",
+            "doc",
+            "lint",
+            "rename_hint",
+            "export_hint",
+            "fork_hint",
+        }:
+            body = (scene.extra or "").strip()
+            emit("text", body if body else scene.title)
+            finish("done", "")
+            return
         remember(workspace.root, task_question(text, scene, workspace.root), scene)
         emit("text", render_scene(scene, workspace.root))
         for step in scene.steps:

@@ -81,12 +81,13 @@ def init_db(path: Path) -> None:
 
 
 def create_session(path: Path) -> dict:
-    item = {"id": new_id(), "created_at": now()}
+    item = {"id": new_id(), "created_at": now(), "title": None}
     with session(path) as conn:
         conn.execute(
             "INSERT INTO sessions (id, created_at) VALUES (?, ?)",
             (item["id"], item["created_at"]),
         )
+    item["title"] = "Đoạn chat mới"
     return item
 
 
@@ -97,14 +98,24 @@ def fork_session(path: Path, session_id: str) -> dict | None:
     dest = create_session(path)
     messages = list_messages(path, session_id)
     with session(path) as conn:
+        src_title = conn.execute("SELECT title FROM sessions WHERE id = ?", (session_id,)).fetchone()
+        if src_title and str(src_title["title"] or "").strip():
+            custom = str(src_title["title"]).strip()[:120]
+            conn.execute(
+                "UPDATE sessions SET title = ? WHERE id = ?",
+                (f"{custom} (bản sao)"[:120], dest["id"]),
+            )
         for item in messages:
             new_mid = new_id()
+            state = item["state"]
+            if state not in TERMINAL:
+                state = "done" if state == "running" else "done"
             conn.execute(
                 """
                 INSERT INTO messages (id, session_id, role, body, state, created_at)
                 VALUES (?, ?, ?, ?, ?, ?)
                 """,
-                (new_mid, dest["id"], item["role"], item["body"], item["state"], now()),
+                (new_mid, dest["id"], item["role"], item["body"], state, now()),
             )
             for event in item.get("events") or []:
                 conn.execute(
@@ -117,7 +128,7 @@ def fork_session(path: Path, session_id: str) -> dict | None:
                         now(),
                     ),
                 )
-    return dest
+    return get_session(path, dest["id"]) or dest
 
 
 def _session_title(conn: sqlite3.Connection, session_id: str, stored: object) -> str:
@@ -134,9 +145,13 @@ def _session_title(conn: sqlite3.Connection, session_id: str, stored: object) ->
 
 
 def set_session_title(path: Path, session_id: str, title: str) -> dict | None:
-    cleaned = " ".join((title or "").split())[:120]
-    if not cleaned:
-        return None
+    raw = (title or "").strip()
+    if raw.lower() in {"-", "default", "mac-dinh"}:
+        cleaned = None
+    else:
+        cleaned = " ".join(raw.split())[:120]
+        if not cleaned:
+            return None
     with session(path) as conn:
         row = conn.execute("SELECT id FROM sessions WHERE id = ?", (session_id,)).fetchone()
         if row is None:
@@ -146,13 +161,34 @@ def set_session_title(path: Path, session_id: str, title: str) -> dict | None:
     return updated
 
 
-def export_session(path: Path, session_id: str) -> dict | None:
+def export_session(path: Path, session_id: str, max_messages: int = 200, max_events: int = 30) -> dict | None:
     item = get_session(path, session_id)
     if item is None:
         return None
+    messages = list_messages(path, session_id)
+    if len(messages) > max_messages:
+        messages = messages[-max_messages:]
+        messages.insert(
+            0,
+            {
+                "id": "__truncated__",
+                "session_id": session_id,
+                "role": "system",
+                "body": f"(Chỉ xuất {max_messages} tin gần nhất)",
+                "state": "done",
+                "created_at": now(),
+                "events": [],
+            },
+        )
+    for entry in messages:
+        events = entry.get("events") or []
+        if len(events) > max_events:
+            entry["events"] = events[-max_events:]
+            entry["events_truncated"] = True
     return {
         "session": item,
-        "messages": list_messages(path, session_id),
+        "messages": messages,
+        "pins_note": "Ghim lệnh nằm trong workspace .coderd/pins.json",
     }
 
 
