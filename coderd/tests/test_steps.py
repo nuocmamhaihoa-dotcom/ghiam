@@ -36,6 +36,7 @@ from worker.study import (  # noqa: E402
     extract_notes,
     grounded,
     hours_done,
+    ingest_all,
     ingest_sources,
     merge_lessons,
     parse_lessons,
@@ -877,6 +878,26 @@ class WorkerTests(unittest.TestCase):
             self.assertEqual(state["offsets"]["a"], 0)
             self.assertEqual(state["deadline"], 5_000_000 + 36_000)
             self.assertFalse(hours_done(root, 10))
+
+    def test_ingest_all_walks_sources_and_fills_lenh(self) -> None:
+        from unittest.mock import patch
+
+        def fetch(_url: str) -> str:
+            return "Run `git status` and `git diff` before you commit.\n"
+
+        tiny_open = (("git-huong-dan", "https://example.test/git-doc"),)
+        tiny_catalog = [("docker-huong-dan", "https://example.test/docker")]
+
+        with TemporaryDirectory() as tmp:
+            root = Path(tmp) / "work"
+            with patch("worker.study.OPEN_SOURCES", tiny_open):
+                with patch("worker.study.discover_catalog", return_value=tiny_catalog):
+                    stats = ingest_all(root, fetch=fetch, refresh=False)
+            self.assertGreaterEqual(stats["open_ok"], 1)
+            self.assertGreaterEqual(stats["catalog_ok"], 1)
+            git_md = (root / "learn" / "lenh" / "git.md").read_text(encoding="utf-8")
+            self.assertIn("git status", git_md)
+            self.assertTrue((root / "learn" / "dung.md").is_file())
 
     def test_study_restarts_the_catalog_until_the_budget_is_spent(self) -> None:
         calls = {"n": 0}

@@ -569,6 +569,75 @@ def ingest_sources(root: Path, fetch=fetch_text) -> int:
     return render_store(root)
 
 
+def _ingest_one(root: Path, name: str, url: str, fetch) -> tuple[int, bool]:
+    text = load_source(root, name, url, fetch)
+    notes = keep_deeper(root, name, extract_notes(text, limit=OPEN_NOTE_LIMIT))
+    if notes:
+        url_now = url
+        existing = _topic_path(root, name)
+        if existing.is_file() and len(_bullets(existing.read_text(encoding="utf-8"))) == len(notes):
+            url_now = _topic_url(existing.read_text(encoding="utf-8")) or url
+        write_topic(root, name, url_now, notes)
+        examples = extract_examples(text)
+        write_skill(root, name, url_now, notes, [], examples)
+    added = store_commands(root, text, name)
+    return added, bool(notes)
+
+
+def ingest_all(root: Path, fetch=fetch_text, refresh: bool = False) -> dict[str, int]:
+    """Tải lần lượt OPEN_SOURCES rồi toàn bộ catalog, gom lệnh vào learn/lenh/."""
+    from worker.use import link_learned
+
+    learn = root / "learn"
+    learn.mkdir(parents=True, exist_ok=True)
+    (learn / "sach").mkdir(parents=True, exist_ok=True)
+    (learn / "the").mkdir(parents=True, exist_ok=True)
+    stats: dict[str, int] = {
+        "seed": seed_commands(root),
+        "open_ok": 0,
+        "catalog_ok": 0,
+        "commands": 0,
+        "skills": 0,
+        "errors": 0,
+    }
+    open_total = len(OPEN_SOURCES)
+    for index, (name, url) in enumerate(OPEN_SOURCES, start=1):
+        try:
+            added, skill = _ingest_one(root, name, url, fetch)
+            stats["commands"] += added
+            stats["open_ok"] += 1
+            if skill:
+                stats["skills"] += 1
+            print(f"[mở {index}/{open_total}] {name} +{added} lệnh", flush=True)
+        except Exception as exc:
+            stats["errors"] += 1
+            print(f"[mở {index}/{open_total}] {name}: {exc}", flush=True)
+    render_store(root)
+    catalog = discover_catalog(root, fetch, refresh=refresh)
+    cat_total = len(catalog)
+    seen_open = {name for name, _url in OPEN_SOURCES}
+    for index, (name, url) in enumerate(catalog, start=1):
+        if url.startswith("file:") or name in seen_open:
+            continue
+        try:
+            added, skill = _ingest_one(root, name, url, fetch)
+            stats["commands"] += added
+            stats["catalog_ok"] += 1
+            if skill:
+                stats["skills"] += 1
+            if added or index % 25 == 0 or index == cat_total:
+                print(f"[cat {index}/{cat_total}] {name} +{added} lệnh", flush=True)
+        except Exception as exc:
+            stats["errors"] += 1
+            if index % 25 == 0 or stats["errors"] <= 20:
+                print(f"[cat {index}/{cat_total}] {name}: {exc}", flush=True)
+    stats["harvest"] = harvest_saved(root)
+    render_store(root)
+    rebuild_index(root)
+    link_learned(root)
+    return stats
+
+
 def lesson_file(root: Path) -> Path:
     path = root / "learn" / "kinh-nghiem.md"
     path.parent.mkdir(parents=True, exist_ok=True)
@@ -1379,6 +1448,15 @@ def main() -> None:
         added = harvest_saved(root)
         link_learned(root)
         print(f"tải {loaded} gom {added}")
+        return
+    if len(sys.argv) >= 2 and sys.argv[1] == "--ingest-all":
+        refresh = "--refresh" in sys.argv[2:]
+        stats = ingest_all(root, refresh=refresh)
+        print(
+            "xong "
+            + " ".join(f"{key}={value}" for key, value in sorted(stats.items())),
+            flush=True,
+        )
         return
     if len(sys.argv) >= 2 and sys.argv[1] == "--link":
         from worker.use import link_learned
