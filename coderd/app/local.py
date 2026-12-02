@@ -29,6 +29,9 @@ def attach_workspace(hub: "Hub", prefix: Path) -> None:
 
     hub.workspace = Workspace(workspace_root(prefix))
     hub.workspace.ensure()
+    from worker.knowledge import install_knowledge
+
+    install_knowledge(hub.workspace.root)
     seed_commands(hub.workspace.root)
     if hub.local_cancel is None:
         hub.local_cancel = threading.Event()

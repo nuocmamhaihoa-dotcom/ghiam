@@ -18,6 +18,7 @@ sys.path.insert(0, str(ROOT))
 
 os.environ.setdefault("AUTH_TOKEN", "user-token")
 os.environ.setdefault("WORKER_TOKEN", "worker-token")
+os.environ.setdefault("CODERD_SKIP_KNOWLEDGE", "1")
 
 from fastapi.testclient import TestClient  # noqa: E402
 

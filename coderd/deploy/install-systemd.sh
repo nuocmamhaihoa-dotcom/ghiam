@@ -9,6 +9,10 @@ HOST="${APP_HOST:-0.0.0.0}"
 
 mkdir -p "$PREFIX/var/git" "$PREFIX/var/workspace" "$PREFIX/var/home" "$PREFIX/deploy"
 if [[ "$(cd "$PREFIX" && pwd)" != "$ROOT" ]]; then
+  mkdir -p "$PREFIX/learn"
+  if [[ -f "$ROOT/learn/kho.tar.gz" ]]; then
+    cp -a "$ROOT/learn/kho.tar.gz" "$PREFIX/learn/kho.tar.gz"
+  fi
   rm -rf "$PREFIX/app" "$PREFIX/worker"
   cp -a "$ROOT/app" "$PREFIX/app"
   cp -a "$ROOT/worker" "$PREFIX/worker"

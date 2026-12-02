@@ -13,6 +13,7 @@ sys.path.insert(0, str(ROOT))
 
 os.environ.setdefault("AUTH_TOKEN", "user-token")
 os.environ.setdefault("WORKER_TOKEN", "worker-token")
+os.environ.setdefault("CODERD_SKIP_KNOWLEDGE", "1")
 
 from fastapi.testclient import TestClient
 
@@ -149,8 +150,28 @@ class AdoptTests(unittest.TestCase):
             self.assertIn("hoàn tác", shown.lower())
             self.assertEqual(note.read_text(encoding="utf-8"), "cũ\n")
 
+    def test_install_knowledge_unpacks_once(self) -> None:
+        import tarfile
+        from unittest.mock import patch
 
-class ForkApiTests(unittest.TestCase):
+        from worker.knowledge import install_knowledge
+
+        with TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            bundle = root / "tiny.tar.gz"
+            page = root / "git.md"
+            page.write_text("git status\n", encoding="utf-8")
+            with tarfile.open(bundle, "w:gz") as archive:
+                archive.add(page, arcname="lenh/git.md")
+            work = root / "work"
+            os.environ["CODERD_SKIP_KNOWLEDGE"] = "0"
+            try:
+                with patch("worker.knowledge.bundle_path", return_value=bundle):
+                    self.assertTrue(install_knowledge(work))
+                    self.assertIn("git status", (work / "learn" / "lenh" / "git.md").read_text(encoding="utf-8"))
+                    self.assertFalse(install_knowledge(work))
+            finally:
+                os.environ["CODERD_SKIP_KNOWLEDGE"] = "1"
     def setUp(self) -> None:
         self.tmp = TemporaryDirectory()
         self.root = Path(self.tmp.name)

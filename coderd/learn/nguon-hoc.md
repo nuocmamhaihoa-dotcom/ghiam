@@ -46,7 +46,7 @@ Công cụ huấn luyện khi có GPU: LLaMA-Factory, Unsloth, Axolotl.
 
 ## Đang học mỗi vòng, lưu đoạn ngắn kèm URL
 
-Vòng học tải các file thô dưới đây, giữ vài câu mỗi file trong `learn/da-hoc.md` và `learn/sach/`, cache 24 giờ. Không chép nguyên văn vào git.
+Vòng học tải các file thô, giữ đoạn trong `learn/da-hoc.md`, `learn/sach/` và bản gốc trong `learn/cache/`. Bản đã học được đóng trong `learn/kho.tar.gz`. Khi Coderd khởi động, kho này được giải vào workspace (một lần cho mỗi bản), nên lệnh và kỹ năng còn sau khi khởi động lại.
 
 Vòng học sâu chạy liên tục đủ số giờ đã hẹn. Nếu tiến trình dừng sớm, `study-until.sh` chạy lại ngay, và `coderd-learn-watch.timer` kiểm tra mỗi 2 phút. Lệnh tìm được xếp vào `learn/lenh/` theo nhóm, `learn/lenh/tieng-viet.md` đổi câu tiếng Việt thành lệnh. Hết một lượt tài liệu thì đọc lại từ đầu cho đến khi đủ giờ.
 
