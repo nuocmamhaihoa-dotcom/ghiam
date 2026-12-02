@@ -1,0 +1,10 @@
+[Unit]
+Description=coderd pull latest and restart
+After=network-online.target
+
+[Service]
+Type=oneshot
+User=root
+WorkingDirectory=/opt/coderd
+EnvironmentFile=-/opt/coderd/coderd.env
+ExecStart=/bin/sh /opt/coderd/deploy/cap-nhat.sh

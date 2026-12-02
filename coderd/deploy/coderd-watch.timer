@@ -1,0 +1,11 @@
+[Unit]
+Description=coderd check independent stack every two minutes
+
+[Timer]
+OnBootSec=20
+OnUnitActiveSec=2min
+AccuracySec=15
+Unit=coderd-watch.service
+
+[Install]
+WantedBy=timers.target
