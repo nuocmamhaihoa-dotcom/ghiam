@@ -1,0 +1,349 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Dọn rác máy</title>
+  <style>
+    :root {
+      --bg: #10141b;
+      --card: #171d27;
+      --card2: #1e2633;
+      --line: #2c3848;
+      --text: #e7edf5;
+      --muted: #8b9bb0;
+      --accent: #4aa3f0;
+      --ink: #041018;
+      --ok: #3dcc8e;
+      --warn: #e6b84d;
+      --bad: #f07178;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      font: 16px/1.45 "Segoe UI", system-ui, sans-serif;
+      color: var(--text);
+      background: var(--bg);
+    }
+    main { max-width: 880px; margin: 0 auto; padding: 1.25rem 1rem 3rem; }
+    h1 { margin: 0 0 0.2rem; font-size: 1.6rem; }
+    h2 { margin: 0 0 0.6rem; font-size: 1.05rem; }
+    p { margin: 0.3rem 0; }
+    .muted { color: var(--muted); }
+    .card {
+      background: var(--card);
+      border: 1px solid var(--line);
+      border-radius: 14px;
+      padding: 1rem;
+      margin-top: 0.9rem;
+    }
+    .disk { display: flex; justify-content: space-between; gap: 1rem; align-items: center; }
+    .free { font-size: 1.8rem; font-weight: 700; }
+    .pill { border-radius: 999px; padding: 0.25rem 0.7rem; font-weight: 700; background: var(--card2); }
+    .pill.ok { color: var(--ok); }
+    .pill.low { color: var(--warn); }
+    .pill.critical { color: var(--bad); }
+    label.row {
+      display: flex; gap: 0.75rem; align-items: flex-start;
+      padding: 0.7rem 0; border-top: 1px solid var(--line);
+    }
+    label.row:first-of-type { border-top: 0; }
+    input[type="checkbox"] { width: 1.15rem; height: 1.15rem; margin-top: 0.2rem; }
+    .grow { flex: 1; }
+    .meta { color: var(--muted); font-size: 0.92rem; }
+    button, input[type="password"] {
+      font: inherit; border-radius: 10px; border: 1px solid var(--line);
+      min-height: 46px; padding: 0.4rem 0.9rem;
+    }
+    input[type="password"] { width: 100%; background: var(--card2); color: var(--text); }
+    button { background: var(--accent); color: var(--ink); font-weight: 700; cursor: pointer; }
+    button.ghost { background: transparent; color: var(--text); }
+    button.bad { background: #8d3a3a; color: white; }
+    .actions { display: flex; flex-wrap: wrap; gap: 0.5rem; margin-top: 0.8rem; }
+    .checkline { display: flex; gap: 0.5rem; align-items: center; margin-top: 0.6rem; }
+    ul { margin: 0.4rem 0 0; padding-left: 1.1rem; }
+    li { margin: 0.25rem 0; word-break: break-all; }
+    .warn { color: var(--warn); }
+    dialog {
+      border: 1px solid var(--line); border-radius: 14px; background: var(--card); color: var(--text);
+      max-width: 28rem; padding: 1rem;
+    }
+    dialog::backdrop { background: rgba(0, 0, 0, 0.55); }
+    [hidden] { display: none !important; }
+  </style>
+</head>
+<body>
+  <main>
+    <section id="gate">
+      <h1>Dọn rác máy</h1>
+      <p class="muted">Nhập mã vào cửa. Trang này không xoá cookie, mật khẩu, database hay mã nguồn.</p>
+      <div class="card">
+        <label for="token">Mã vào cửa</label>
+        <input id="token" type="password" autocomplete="current-password" />
+        <div class="actions">
+          <button id="enter" type="button">Vào</button>
+        </div>
+        <p id="gate-error" class="warn"></p>
+      </div>
+    </section>
+
+    <section id="app" hidden>
+      <h1>Dọn rác máy</h1>
+      <p class="muted">Xem trước những gì sẽ dọn. Bấm Dọn chỉ sau khi bạn đã thấy danh sách.</p>
+
+      <div class="card disk">
+        <div>
+          <div class="free" id="free">…</div>
+          <p id="advice" class="muted"></p>
+        </div>
+        <div class="pill" id="level">…</div>
+      </div>
+
+      <div class="card">
+        <h2>Chọn nhóm</h2>
+        <div id="groups"></div>
+        <label class="checkline">
+          <input id="when-low" type="checkbox" />
+          <span>Chỉ dọn khi ổ đang đầy</span>
+        </label>
+        <div class="actions">
+          <button id="look" type="button" class="ghost">Xem lại</button>
+          <button id="clean" type="button">Dọn các nhóm đã chọn</button>
+        </div>
+      </div>
+
+      <div class="card">
+        <h2>Sẽ đụng những file này</h2>
+        <p id="summary"></p>
+        <p id="skip" class="warn"></p>
+        <ul id="files"></ul>
+        <ul id="notes"></ul>
+      </div>
+
+      <div class="card">
+        <h2>Kho hoàn tác</h2>
+        <p class="muted">File vừa dọn nằm đây. Hết hạn thì mới xoá hẳn.</p>
+        <div id="quarantine"></div>
+        <div class="actions">
+          <button id="purge" type="button" class="ghost">Xoá bản đã quá hạn</button>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <dialog id="ask">
+    <p id="ask-text"></p>
+    <div class="actions">
+      <button id="ask-no" type="button" class="ghost">Không</button>
+      <button id="ask-yes" type="button">Tiếp tục</button>
+    </div>
+  </dialog>
+
+  <script>
+    const gate = document.querySelector("#gate");
+    const app = document.querySelector("#app");
+    const groups = document.querySelector("#groups");
+    const files = document.querySelector("#files");
+    const notes = document.querySelector("#notes");
+    const quarantine = document.querySelector("#quarantine");
+    const ask = document.querySelector("#ask");
+
+    function bytes(size) {
+      let value = Math.max(0, Number(size) || 0);
+      const units = ["B", "KB", "MB", "GB"];
+      for (const unit of units) {
+        if (value < 1024 || unit === "GB") {
+          return unit === "B" ? `${Math.round(value)} B` : `${value.toFixed(1)} ${unit}`;
+        }
+        value /= 1024;
+      }
+      return `${size} B`;
+    }
+
+    async function api(path, body) {
+      const response = await fetch(path, {
+        method: body ? "POST" : "GET",
+        headers: body ? { "Content-Type": "application/json" } : {},
+        body: body ? JSON.stringify(body) : undefined,
+      });
+      const data = await response.json().catch(() => ({}));
+      if (!response.ok) throw new Error(data.error || "Không làm được");
+      return data;
+    }
+
+    function selected() {
+      return [...groups.querySelectorAll("input:checked")].map((box) => box.value);
+    }
+
+    function requestBody() {
+      const body = { when_low: document.querySelector("#when-low").checked };
+      if (groups.querySelector("input")) body.only = selected();
+      return body;
+    }
+
+    function askUser(text, yesLabel) {
+      document.querySelector("#ask-text").textContent = text;
+      document.querySelector("#ask-yes").textContent = yesLabel;
+      ask.showModal();
+      return new Promise((resolve) => {
+        const yes = document.querySelector("#ask-yes");
+        const no = document.querySelector("#ask-no");
+        function finish(answer) {
+          yes.removeEventListener("click", onYes);
+          no.removeEventListener("click", onNo);
+          ask.close();
+          resolve(answer);
+        }
+        function onYes() { finish(true); }
+        function onNo() { finish(false); }
+        yes.addEventListener("click", onYes);
+        no.addEventListener("click", onNo);
+      });
+    }
+
+    function showReport(data) {
+      const disk = data.disk;
+      document.querySelector("#free").textContent = disk ? bytes(disk.free) + " trống" : "Không đọc được ổ";
+      const pill = document.querySelector("#level");
+      pill.textContent = data.level_label || "";
+      pill.className = "pill" + (disk ? " " + disk.level : "");
+      document.querySelector("#advice").textContent = data.advice || "";
+      document.querySelector("#skip").textContent = data.skipped_reason || "";
+      const count = data.files || 0;
+      document.querySelector("#summary").textContent = count
+        ? `Có ${count} file, khoảng ${bytes(data.bytes)}. Chúng được chuyển vào kho hoàn tác ${data.retention_days} ngày.`
+        : "Không thấy file đủ cũ trong các nhóm đang chọn.";
+      files.replaceChildren();
+      for (const item of data.largest || []) {
+        const li = document.createElement("li");
+        li.textContent = `${bytes(item.bytes)} · ${item.disposition} · ${item.path}`;
+        files.appendChild(li);
+      }
+      notes.replaceChildren();
+      for (const note of (data.warnings || []).slice(0, 6)) {
+        const li = document.createElement("li");
+        li.textContent = note;
+        notes.appendChild(li);
+      }
+      if (!groups.childElementCount) {
+        for (const row of data.categories || []) {
+          const label = document.createElement("label");
+          label.className = "row";
+          const box = document.createElement("input");
+          box.type = "checkbox";
+          box.value = row.category;
+          box.checked = !!row.enabled;
+          box.disabled = !row.enabled;
+          const text = document.createElement("div");
+          text.className = "grow";
+          const title = document.createElement("div");
+          title.textContent = row.category;
+          const desc = document.createElement("div");
+          desc.className = "meta";
+          desc.textContent = `${row.description || row.reason} · ${row.files || 0} file · ${bytes(row.bytes)}`;
+          text.append(title, desc);
+          label.append(box, text);
+          groups.appendChild(label);
+        }
+      } else {
+        for (const row of data.categories || []) {
+          const box = groups.querySelector(`input[value="${CSS.escape(row.category)}"]`);
+          const desc = box && box.parentElement.querySelector(".meta");
+          if (desc) desc.textContent = `${row.description || row.reason} · ${row.files || 0} file · ${bytes(row.bytes)}`;
+        }
+      }
+    }
+
+    async function refresh() {
+      const data = await api("api/preview", requestBody());
+      showReport(data);
+      await showQuarantine();
+    }
+
+    async function showQuarantine() {
+      const data = await api("api/quarantine");
+      quarantine.replaceChildren();
+      if (!data.items.length) {
+        const p = document.createElement("p");
+        p.className = "muted";
+        p.textContent = "Kho đang trống.";
+        quarantine.appendChild(p);
+        return;
+      }
+      for (const item of data.items) {
+        const row = document.createElement("div");
+        row.className = "actions";
+        const text = document.createElement("span");
+        text.className = "grow";
+        const left = item.days_left <= 0 ? "quá hạn" : `còn ${item.days_left} ngày`;
+        text.textContent = `${left} · ${bytes(item.bytes)} · ${item.path}`;
+        const button = document.createElement("button");
+        button.type = "button";
+        button.className = "ghost";
+        button.textContent = "Trả lại";
+        button.addEventListener("click", async () => {
+          const ok = await askUser("Trả file này về chỗ cũ?", "Trả lại");
+          if (!ok) return;
+          await api("api/restore", { confirm: true, ids: [item.id] });
+          await refresh();
+        });
+        row.append(text, button);
+        quarantine.appendChild(row);
+      }
+    }
+
+    document.querySelector("#enter").addEventListener("click", async () => {
+      try {
+        await api("api/login", { token: document.querySelector("#token").value });
+        gate.hidden = true;
+        app.hidden = false;
+        await refresh();
+      } catch (error) {
+        document.querySelector("#gate-error").textContent = error.message;
+      }
+    });
+
+    document.querySelector("#look").addEventListener("click", () => {
+      refresh().catch((error) => { document.querySelector("#summary").textContent = error.message; });
+    });
+
+    document.querySelector("#clean").addEventListener("click", async () => {
+      const names = selected();
+      if (!names.length) {
+        document.querySelector("#summary").textContent = "Hãy chọn ít nhất một nhóm.";
+        return;
+      }
+      const ok = await askUser(
+        "Dọn các nhóm đã chọn. File được chuyển vào kho hoàn tác, trừ khi ổ đang nguy kịch và file đó tạo lại được. Cookie, mật khẩu và database được giữ.",
+        "Dọn"
+      );
+      if (!ok) return;
+      try {
+        const data = await api("api/apply", {
+          confirm: true,
+          only: names,
+          when_low: document.querySelector("#when-low").checked,
+        });
+        groups.replaceChildren();
+        showReport(data);
+        await showQuarantine();
+      } catch (error) {
+        document.querySelector("#summary").textContent = error.message;
+      }
+    });
+
+    document.querySelector("#purge").addEventListener("click", async () => {
+      const ok = await askUser("Xoá các bản trong kho đã quá hạn. Việc này không hoàn tác được.", "Xoá quá hạn");
+      if (!ok) return;
+      await api("api/purge", { confirm: true });
+      await showQuarantine();
+    });
+
+    api("api/me").then(async () => {
+      gate.hidden = true;
+      app.hidden = false;
+      await refresh();
+    }).catch(() => {});
+  </script>
+</body>
+</html>
