@@ -210,14 +210,14 @@
 
   <section id="huong-2">
     <h2>Hướng 2</h2>
-    <p>Khi không còn video mới đang tải hoặc đang chờ, máy chủ tự đọc lại từng video hướng 1 đã đọc xong. Lần này lấy các khung nằm giữa các khung hướng 1 đã xem, vẫn 2 khung mỗi giây và cùng chất lượng ảnh, để bắt số hoặc @id bị sót.</p>
-    <p class="note">Video mới luôn được đọc trước. Hướng 2 không sửa và không xóa dòng hướng 1 đã lưu. Số đã có thì giữ nguyên. @id đã quét thì không hiện lại. PC không nhận video hướng 2, nên máy đọc vẫn dành cho video mới. Hướng 3 chỉ bắt đầu sau khi hướng 2 đã đọc xong.</p>
+    <p>Khi không còn video mới đang tải hoặc đang chờ, máy chủ tự đọc lại từng video hướng 1 đã đọc xong. Lần này lấy các khung nằm giữa các khung hướng 1 đã xem, vẫn 2 khung mỗi giây và cùng chất lượng ảnh. Mọi dòng hướng 2 đọc được đều được lưu.</p>
+    <p class="note">Video mới luôn được đọc trước. Hướng 2 không xóa dòng đã lưu và không đổi tên hoặc @id đã có. Ô đang trống thì được điền. @id đã quét thì không hiện lại ở bảng kết quả. PC không nhận video hướng 2. Hướng 3 chỉ bắt đầu sau khi hướng 2 đã đọc xong.</p>
   </section>
 
   <section id="huong-3">
     <h2>Hướng 3</h2>
-    <p>Khi hướng 1 không còn video đang tải hoặc đang chờ, và hướng 2 đã đọc xong những video còn file, máy chủ đọc lại từng video một lần nữa. Lần này lấy khung nằm giữa khung hướng 1 và khung hướng 2, vẫn 2 khung mỗi giây và cùng chất lượng ảnh. Hướng 1 lấy giây 0 và 0,5. Hướng 2 lấy giây 0,25 và 0,75. Hướng 3 lấy giây 0,125 và 0,625.</p>
-    <p class="note">Video mới và hướng 2 luôn được đọc trước. Hướng 3 đang chờ thì nhường ngay khi có video mới hoặc còn video hướng 2 chưa đọc. Hướng 3 không sửa và không xóa dòng đã lưu. Số đã có thì giữ nguyên. @id đã quét thì không hiện lại. PC không nhận video hướng 3.</p>
+    <p>Ba hướng tự chạy lần lượt. Hướng 1 đọc video mới. Khi hướng 1 rảnh, hướng 2 tự đọc video đã xong. Khi hướng 2 cũng xong, hướng 3 tự đọc tiếp. Hướng 3 lấy khung nằm giữa hai hướng trước, vẫn 2 khung mỗi giây và cùng chất lượng ảnh. Hướng 1 lấy giây 0 và 0,5. Hướng 2 lấy giây 0,25 và 0,75. Hướng 3 lấy giây 0,125 và 0,625. Mọi dòng hướng 3 đọc được đều được lưu.</p>
+    <p class="note">Video mới và hướng 2 luôn được đọc trước. Hướng 3 đang chờ thì nhường ngay khi có video mới hoặc còn video hướng 2 chưa đọc. Hướng 3 không xóa dòng đã lưu và không đổi tên hoặc @id đã có. Ô đang trống thì được điền. PC không nhận video hướng 3.</p>
   </section>
 
   <section id="kiem-ba-o">
@@ -282,6 +282,8 @@
     <p class="note">Nút Tải toàn bộ kết quả về PC lưu file Excel mọi dòng đã đọc, không theo bộ lọc đang chọn. File vào thư mục Tải xuống của máy tính.</p>
     <p id="exportNote" class="note"></p>
     <p id="resultVideoNote" class="note"></p>
+    <p id="passReads" class="note"></p>
+    <p><button id="passSave" class="ghost" type="button" hidden>Tải đủ 3 hướng</button></p>
     <p id="resultCount" class="note"></p>
     <div id="results"></div>
   </section>
@@ -1038,6 +1040,7 @@
       button.className = button.getAttribute("data-results") === String(videoId) ? "mini primary" : "mini ghost";
     });
     loadResults(true);
+    loadPassReads(videoId);
     var target = document.getElementById("ket-qua-da-luu");
     if (target && target.scrollIntoView) target.scrollIntoView({ behavior: "smooth", block: "start" });
   }
@@ -2113,6 +2116,56 @@
   ["resultDevice", "resultBucket", "resultChecked"].forEach(function (id) {
     document.getElementById(id).addEventListener("change", loadResults);
   });
+  var passReadItems = [];
+
+  function passName(value) {
+    if (Number(value) === 2) return "Hướng 2";
+    if (Number(value) === 3) return "Hướng 3";
+    return "Hướng 1";
+  }
+
+  async function loadPassReads(videoId) {
+    var note = document.getElementById("passReads");
+    var save = document.getElementById("passSave");
+    if (!note || !save) return;
+    var id = Number(videoId);
+    if (!id) {
+      note.textContent = "";
+      save.hidden = true;
+      passReadItems = [];
+      return;
+    }
+    var response = await api("/v1/videos/" + id + "/reads");
+    if (!response.ok) {
+      note.textContent = "";
+      save.hidden = true;
+      passReadItems = [];
+      return;
+    }
+    var body = await response.json();
+    var counts = body.counts || {};
+    passReadItems = body.items || [];
+    note.textContent = "Hướng 1 lưu " + (counts["1"] || 0) + " dòng. Hướng 2 lưu " + (counts["2"] || 0) + " dòng. Hướng 3 lưu " + (counts["3"] || 0) + " dòng. Ba hướng tự chạy lần lượt. Bảng bên dưới vẫn một số một dòng. File tải về giữ mọi dòng cả ba hướng đọc được.";
+    save.hidden = passReadItems.length === 0;
+  }
+
+  document.getElementById("passSave").addEventListener("click", function () {
+    if (!passReadItems.length) return;
+    var lines = ["Hướng,Số điện thoại,Tên,@id,Loại"];
+    passReadItems.forEach(function (row) {
+      lines.push([passName(row.pass), row.phone, row.name, row.username, row.bucket].map(function (value) {
+        return '"' + String(value || "").replace(/"/g, '""') + '"';
+      }).join(","));
+    });
+    var blob = new Blob(["\uFEFF" + lines.join("\n")], { type: "text/csv;charset=utf-8" });
+    var link = document.createElement("a");
+    link.href = URL.createObjectURL(blob);
+    var videoId = document.getElementById("resultVideo").value.trim() || "video";
+    link.download = "ba-huong-" + videoId + ".csv";
+    link.click();
+    URL.revokeObjectURL(link.href);
+  });
+
   document.getElementById("resultVideo").addEventListener("input", function () {
     var typed = Number(document.getElementById("resultVideo").value);
     if (typed !== resultVideoFocus) {
@@ -2120,6 +2173,7 @@
       var picked = document.getElementById("resultVideoNote");
       if (picked) picked.textContent = "";
     }
+    loadPassReads(typed);
     queueResultReload();
   });
   document.getElementById("exportAll").addEventListener("click", async function () {
