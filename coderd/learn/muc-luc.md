@@ -8,6 +8,7 @@
 - shell.md: lệnh trong workspace.
 - git.md: git trên máy này.
 - cac-ai.md: cách các AI khác học, và vòng học của coderd.
+- cong-cu.md: công cụ tương tự trên thị trường và chỗ coderd đã làm theo.
 - kinh-nghiem.md: bài học ngắn đưa vào mỗi lượt chat.
 - da-hoc.md: kho đầy đủ vừa học. Đừng đọc cả file này.
 - lenh/muc-luc.md: lệnh lập trình chia theo nhóm.

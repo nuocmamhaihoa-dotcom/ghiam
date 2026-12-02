@@ -43,3 +43,7 @@ Ollama dùng cùng cổng 11434 với llamafile. Trên VPS này chỉ chạy m�
 - Azure OpenAI: `https://TEN.openai.azure.com/openai/v1`
 
 Anthropic không dùng đường này. Coderd chưa gọi API Messages của Anthropic.
+
+## Công cụ khác gọi vào coderd
+
+Coderd cũng phục vụ `POST /v1/chat/completions` (Bearer `AUTH_TOKEN` hoặc cookie). Continue, Cline, Kilo, Open WebUI trỏ `base_url` về `http://máy:8090/v1`. CLI: `python -m worker.ask "/map"`. Chi tiết: `learn/cong-cu.md`.

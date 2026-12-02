@@ -1,17 +1,20 @@
 from __future__ import annotations
 
+import asyncio
+import json
 import os
 import subprocess
 import sys
 import tempfile
+import time
 from pathlib import Path
 
 from fastapi import FastAPI, HTTPException, Request, WebSocket
-from fastapi.responses import HTMLResponse, JSONResponse
+from fastapi.responses import HTMLResponse, JSONResponse, StreamingResponse
 
 from app import db
 from app.hub import Hub
-from app.local import configure, local_enabled, status_payload, stop_local
+from app.local import attach_workspace, configure, local_enabled, pick_complete, status_payload, stop_local
 
 ROOT = Path(__file__).resolve().parents[1]
 if str(ROOT) not in sys.path:
@@ -32,6 +35,26 @@ def bare_path() -> Path:
     if raw:
         return Path(raw)
     return ROOT / "var" / "git" / "workspace.git"
+
+
+def _last_user_text(messages: object) -> str:
+    if not isinstance(messages, list):
+        return ""
+    user = ""
+    for item in messages:
+        if not isinstance(item, dict) or item.get("role") != "user":
+            continue
+        content = item.get("content")
+        if isinstance(content, str):
+            user = content
+            continue
+        if isinstance(content, list):
+            parts: list[str] = []
+            for part in content:
+                if isinstance(part, dict) and part.get("type") == "text":
+                    parts.append(str(part.get("text") or ""))
+            user = "\n".join(parts)
+    return user
 
 
 def require_user(request: Request) -> None:
@@ -126,6 +149,60 @@ def create_app() -> FastAPI:
     def get_workers(request: Request) -> list[dict]:
         require_user(request)
         return db.list_workers(database)
+
+    @application.post("/v1/chat/completions")
+    async def chat_completions(request: Request):
+        require_user(request)
+        body = await request.json()
+        user = _last_user_text(body.get("messages") or [])
+        if not user.strip():
+            raise HTTPException(status_code=400, detail="tin trống")
+        hub: Hub = application.state.hub
+        if hub.workspace is None:
+            attach_workspace(hub, ROOT)
+        workspace = hub.workspace
+        if workspace is None:
+            raise HTTPException(status_code=500, detail="chưa có workspace")
+        from worker.agent import collect_turn
+
+        text = await asyncio.to_thread(collect_turn, workspace, user, pick_complete())
+        created = int(time.time())
+        model = os.environ.get("MODEL_NAME") or "coderd"
+        chat_id = "chatcmpl-" + db.new_id()[:12]
+        if body.get("stream"):
+            chunk = {
+                "id": chat_id,
+                "object": "chat.completion.chunk",
+                "created": created,
+                "model": model,
+                "choices": [
+                    {
+                        "index": 0,
+                        "delta": {"role": "assistant", "content": text},
+                        "finish_reason": "stop",
+                    }
+                ],
+            }
+
+            async def chunks():
+                yield f"data: {json.dumps(chunk, ensure_ascii=False)}\n\n"
+                yield "data: [DONE]\n\n"
+
+            return StreamingResponse(chunks(), media_type="text/event-stream")
+        return {
+            "id": chat_id,
+            "object": "chat.completion",
+            "created": created,
+            "model": model,
+            "choices": [
+                {
+                    "index": 0,
+                    "message": {"role": "assistant", "content": text},
+                    "finish_reason": "stop",
+                }
+            ],
+            "usage": {"prompt_tokens": 0, "completion_tokens": 0, "total_tokens": 0},
+        }
 
     @application.post("/v1/messages/{message_id}/cancel")
     async def cancel_message(message_id: str, request: Request) -> dict:

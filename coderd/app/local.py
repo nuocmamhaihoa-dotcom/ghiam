@@ -23,11 +23,10 @@ def workspace_root(prefix: Path) -> Path:
     return prefix / "var" / "workspace"
 
 
-def configure(hub: "Hub", prefix: Path) -> None:
+def attach_workspace(hub: "Hub", prefix: Path) -> None:
     from worker.commands import seed_commands
     from worker.workspace import Workspace
 
-    hub.local = True
     hub.workspace = Workspace(workspace_root(prefix))
     hub.workspace.ensure()
     seed_commands(hub.workspace.root)
@@ -35,6 +34,11 @@ def configure(hub: "Hub", prefix: Path) -> None:
         hub.local_cancel = threading.Event()
     if hub.local_procs is None:
         hub.local_procs = {"proc": None}
+
+
+def configure(hub: "Hub", prefix: Path) -> None:
+    attach_workspace(hub, prefix)
+    hub.local = True
 
 
 def pick_complete():

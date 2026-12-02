@@ -14,10 +14,10 @@ _WRITE = re.compile(
 _COUNT = re.compile(r"bao nhiêu|đếm|how many", re.I)
 _INDEX = re.compile(r"mục lục|muc-luc|những nhóm|các nhóm|dung\.md", re.I)
 _HELP = re.compile(
-    r"làm được gì|giúp gì|hướng dẫn dùng|hoạt động độc lập|không cần pc|chạy độc lập|dùng như nào",
+    r"^/help\b|làm được gì|giúp gì|hướng dẫn dùng|hoạt động độc lập|không cần pc|chạy độc lập|dùng như nào",
     re.I,
 )
-_STATUS = re.compile(r"tình trạng máy|máy sẵn sàng|model còn không|độc lập không", re.I)
+_STATUS = re.compile(r"^/status\b|tình trạng máy|máy sẵn sàng|model còn không|độc lập không", re.I)
 _SAFE_HEADS = (
     "git status",
     "git diff",
@@ -228,6 +228,8 @@ def _help_scene() -> Scene:
         "Máy này chạy độc lập: hub, kho lệnh và kịch bản tiếng Việt trên cùng một máy.",
         "Không cần PC, không cần API thuê. Model local chỉ dùng khi ghi file hoặc việc chưa có kịch bản.",
         "Nói việc lập trình bằng tiếng Việt, tôi tự tìm lệnh trong learn/lenh/ và ghép kịch bản.",
+        "Lấy cách Aider/Goose/navi/Cody: `/map`, `/tim git commit`, `/grep tên`, `/cong-cu`, `/test`.",
+        "Công cụ khác trỏ `POST /v1/chat/completions`. CLI: `python -m worker.ask \"xem những file đã đổi\"`.",
     ]
     return Scene(title="Chạy độc lập", steps=[], extra="\n".join(lines))
 
@@ -283,8 +285,14 @@ def plan_scene(root: Path, question: str) -> Scene | None:
     text = (question or "").strip()
     if not text or _WRITE.search(text):
         return None
+    from worker.market import plan_market
+
+    market = plan_market(root, text)
+    if market is not None:
+        return market
     low = text.lower()
-    if len(low) < 8 and not any(meaning.lower() == low for _prefix, meaning in _GLOSS):
+    short = len(low) < 8 and not text.startswith("/")
+    if short and not any(meaning.lower() == low for _prefix, meaning in _GLOSS):
         return None
     _ensure_store(root)
     groups = _load_groups(root)

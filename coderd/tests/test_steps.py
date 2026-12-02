@@ -23,7 +23,7 @@ from fastapi.testclient import TestClient  # noqa: E402
 
 from app.main import create_app  # noqa: E402
 from app import db as appdb
-from worker.agent import normalize_reply, parse_text_tools, run_turn, scripted_complete, system_prompt
+from worker.agent import collect_turn, normalize_reply, parse_text_tools, run_turn, scripted_complete, system_prompt
 from worker.commands import LIMIT, extract_commands, seed_commands, store_commands
 from worker.scene import plan_scene, render_scene
 from worker.use import link_learned, use_context
@@ -77,6 +77,9 @@ class ApiTests(unittest.TestCase):
         self.assertIn('id="composer"', page.text)
         self.assertIn("Đang chờ trợ lý", page.text)
         self.assertIn("Máy đang mở", page.text)
+        self.assertIn('id="chips"', page.text)
+        self.assertIn("/map", page.text)
+        self.assertIn("/cong-cu", page.text)
         self.assertNotIn("Đang chờ PC", page.text)
         self.assertNotIn("PC: chưa rõ", page.text)
         self.assertNotIn("user-token", page.text)
@@ -267,6 +270,38 @@ class LocalApiTests(unittest.TestCase):
         self.assertTrue(status["ready"])
         self.assertIn("độc lập", status["label"])
 
+    def test_local_market_slash_and_openai_api(self) -> None:
+        session = self.client.post("/v1/sessions", headers=AUTH).json()
+        self.client.post(
+            f"/v1/sessions/{session['id']}/messages",
+            headers=AUTH,
+            json={"text": "/cong-cu"},
+        )
+        done = self.wait_state(session["id"], "done")
+        texts = "\n".join(event["payload"] for event in done["events"] if event["kind"] == "text")
+        self.assertIn("Aider", texts)
+        self.assertIn("/map", texts)
+        denied = self.client.post("/v1/chat/completions", json={"messages": [{"role": "user", "content": "/map"}]})
+        self.assertEqual(denied.status_code, 401)
+        reply = self.client.post(
+            "/v1/chat/completions",
+            headers=AUTH,
+            json={"messages": [{"role": "user", "content": "tìm các công cụ tương tự trên thị trường"}]},
+        )
+        self.assertEqual(reply.status_code, 200)
+        body = reply.json()
+        content = body["choices"][0]["message"]["content"]
+        self.assertEqual(body["object"], "chat.completion")
+        self.assertIn("navi", content)
+        stream = self.client.post(
+            "/v1/chat/completions",
+            headers=AUTH,
+            json={"stream": True, "messages": [{"role": "user", "content": "/tim git commit"}]},
+        )
+        self.assertEqual(stream.status_code, 200)
+        self.assertIn("git commit", stream.text)
+        self.assertIn("data: [DONE]", stream.text)
+
 
 class WorkerTests(unittest.TestCase):
     def test_path_stays_inside_workspace(self) -> None:
@@ -435,6 +470,48 @@ class WorkerTests(unittest.TestCase):
             counted_text = "\n".join(payload for kind, payload in count_events if kind == "text")
             self.assertIn("learn/lenh/python.md", counted_text)
             self.assertEqual(count_events[-1][0], "done")
+            mapped = plan_scene(root, "/map")
+            self.assertIsNotNone(mapped)
+            assert mapped is not None
+            self.assertIn("Bản đồ", mapped.title)
+            found = plan_scene(root, "/tim git commit")
+            self.assertIsNotNone(found)
+            assert found is not None
+            self.assertTrue(any("commit" in step.command for step in found.steps))
+            market = plan_scene(root, "tìm các công cụ tương tự trên thị trường")
+            self.assertIsNotNone(market)
+            assert market is not None
+            self.assertIn("Open Interpreter", market.extra)
+            (root / "src").mkdir()
+            (root / "src" / "hello.py").write_text("def greet():\n    return 1\n", encoding="utf-8")
+            grepped = plan_scene(root, "/grep greet")
+            self.assertIsNotNone(grepped)
+            assert grepped is not None
+            self.assertIn("hello.py", grepped.extra or "")
+            asked = collect_turn(Workspace(root), "/help", forbidden)
+            self.assertIn("/map", asked)
+            result = run_tool(Workspace(root), "search_text", {"query": "greet"}, threading.Event(), {})
+            self.assertTrue(any(hit.get("path") == "src/hello.py" for hit in result.get("hits") or []))
+
+    def test_ask_cli_prints_market_tools(self) -> None:
+        with TemporaryDirectory() as tmp:
+            root = Path(tmp) / "work"
+            seed_commands(root)
+            env = os.environ.copy()
+            env["WORKSPACE_ROOT"] = str(root)
+            env["PYTHONPATH"] = str(ROOT)
+            env.pop("MODEL_BASE_URL", None)
+            env.pop("CODERD_SCRIPTED", None)
+            proc = subprocess.run(
+                [sys.executable, "-m", "worker.ask", "/cong-cu"],
+                cwd=str(ROOT),
+                env=env,
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+            self.assertEqual(proc.returncode, 0, proc.stderr)
+            self.assertIn("Aider", proc.stdout)
 
     def test_study_skips_model_when_chat_is_waiting(self) -> None:
         calls = {"n": 0, "ask": 0}
@@ -848,6 +925,8 @@ class WorkerTests(unittest.TestCase):
         self.assertTrue((ROOT / "learn" / "muc-luc.md").is_file())
         self.assertTrue((ROOT / "learn" / "nguon-api.md").is_file())
         self.assertIn("nguon-api.md", (ROOT / "learn" / "muc-luc.md").read_text(encoding="utf-8"))
+        self.assertIn("cong-cu.md", (ROOT / "learn" / "muc-luc.md").read_text(encoding="utf-8"))
+        self.assertTrue((ROOT / "learn" / "cong-cu.md").is_file())
         with TemporaryDirectory() as tmp:
             root = Path(tmp) / "work"
             workspace = Workspace(root)

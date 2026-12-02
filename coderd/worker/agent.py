@@ -177,6 +177,31 @@ def complete_from_env():
     raise RuntimeError("chưa cấu hình MODEL_BASE_URL")
 
 
+def fallback_complete():
+    try:
+        return complete_from_env()
+    except RuntimeError:
+        return standalone_complete
+
+
+def collect_turn(workspace: Workspace, text: str, complete=None) -> str:
+    parts: list[str] = []
+
+    def emit(kind: str, payload: str) -> None:
+        if kind in {"text", "error"} and payload:
+            parts.append(str(payload))
+
+    run_turn(
+        workspace,
+        text,
+        complete or fallback_complete(),
+        emit,
+        threading.Event(),
+        {"proc": None},
+    )
+    return "\n".join(parts).strip()
+
+
 def system_prompt(workspace: Workspace, question: str = "") -> str:
     text = SYSTEM
     try:

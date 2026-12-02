@@ -65,6 +65,18 @@ def schemas() -> list[dict]:
                 },
             },
         },
+        {
+            "type": "function",
+            "function": {
+                "name": "search_text",
+                "description": "Tìm chữ trong workspace, trả path và số dòng",
+                "parameters": {
+                    "type": "object",
+                    "properties": {"query": {"type": "string"}},
+                    "required": ["query"],
+                },
+            },
+        },
     ]
 
 
@@ -161,6 +173,14 @@ def run_tool(workspace: Workspace, name: str, args: dict, cancel: threading.Even
             return {"path": str(args.get("path")), "bytes": len(content.encode("utf-8"))}
         if name == "run_cmd":
             return run_cmd(str(args.get("command") or ""), workspace.root, cancel, procs)
+        if name == "search_text":
+            from worker.market import search_files
+
+            hits = search_files(workspace.root, str(args.get("query") or ""))
+            return {
+                "query": str(args.get("query") or ""),
+                "hits": [{"path": path, "line": line, "text": preview} for path, line, preview in hits],
+            }
         return {"error": "tool không có"}
     except PermissionError as exc:
         return {"error": str(exc)}
