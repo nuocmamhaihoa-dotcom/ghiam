@@ -6,9 +6,11 @@ Luật trong data/clean-rules.json chỉ được tắt nhóm, tăng tuổi file
 
 from __future__ import annotations
 
+import ctypes
 import json
 import os
 import re
+import shutil
 import sqlite3
 import stat
 import subprocess
@@ -20,6 +22,7 @@ from fb_poller.cleaner import (
     CATEGORIES,
     CATEGORY_FLOOR_HOURS,
     PROTECTED_FILE_NAMES,
+    bound_retention_days,
     contained,
     owned_database_files,
 )
@@ -41,6 +44,11 @@ _MAX_VACUUM_BYTES = 4 * 1024**3
 _VACUUM_MARGIN = 64 * 1024 * 1024
 _SMALL_RECLAIM = 1024 * 1024
 _JOURNAL_MIN = 50 * 1024 * 1024
+_MAX_RETENTION_DAYS = 3650
+_PROC_SCAN_CAP = 5000
+_SECRET_VALUE = re.compile(
+    r"(?i)(token|password|passwd|secret|api[_-]?key)(=|\s+)(\S+)"
+)
 _DEB_NAME = re.compile(r"^[A-Za-z0-9][A-Za-z0-9.+~_-]*\.deb$")
 _ALLOWED_RULE_KEYS = frozenset({"disable", "min_age_hours", "exclude", "retention_days"})
 _MIN_RETENTION_DAYS = 3
@@ -101,6 +109,16 @@ class SystemReport:
     journal_detail: str = ""
     user_journal_status: str = "not-run"
     user_journal_detail: str = ""
+    rpms: tuple[AptDeb, ...] = ()
+    pacman_pkgs: tuple[AptDeb, ...] = ()
+    snap_files: tuple[AptDeb, ...] = ()
+    journal_dirs: tuple[str, ...] = ()
+    dnf_root: str = ""
+    pacman_root: str = ""
+    snap_root: str = ""
+    deleted_rpms: int = 0
+    deleted_pacman: int = 0
+    deleted_snaps: int = 0
 
 
 @dataclass(frozen=True)
@@ -191,26 +209,111 @@ def _retention_days(value: object, present: bool, warnings: list[str]) -> int | 
     if isinstance(value, bool) or not isinstance(value, int):
         warnings.append("retention_days phải là số ngày nguyên")
         return None
-    if value < _MIN_RETENTION_DAYS:
-        warnings.append(f"retention_days giữ tối thiểu {_MIN_RETENTION_DAYS} ngày, không hạ xuống {value}")
-        return _MIN_RETENTION_DAYS
-    return value
+    bounded = bound_retention_days(value)
+    if bounded != value:
+        if value < _MIN_RETENTION_DAYS:
+            warnings.append(f"retention_days giữ tối thiểu {_MIN_RETENTION_DAYS} ngày, không hạ xuống {value}")
+        else:
+            warnings.append(f"retention_days giữ tối đa {_MAX_RETENTION_DAYS} ngày, không tăng lên {value}")
+    return bounded
 
 
-def _process_is_poller(pid: int) -> bool:
+def _process_text(pid: int) -> str:
+    if pid <= 0:
+        return ""
     if os.name == "nt":
-        try:
-            os.kill(pid, 0)
-        except OSError:
-            return False
-        return True
+        return _windows_image(pid)
     cmdline = Path(f"/proc/{pid}/cmdline")
     try:
         raw = cmdline.read_bytes()
     except OSError:
+        return ""
+    return raw.replace(b"\x00", b" ").decode("utf-8", errors="replace")
+
+
+def _is_poller_text(text: str) -> bool:
+    """Nhận process poller theo tên lệnh, không phải thư mục cài đặt tên fb-poller."""
+    folded = text.casefold()
+    if "fbpolleragent" in folded:
+        return True
+    tokens = folded.split()
+    for index, token in enumerate(tokens):
+        name = token.rsplit("/", 1)[-1]
+        if name in {"fb-poller", "fb-poller.exe"}:
+            nxt = tokens[index + 1] if index + 1 < len(tokens) else ""
+            return nxt != "clean"
+        if name.startswith("fb_poller"):
+            return "clean" not in tokens[index:]
+    return False
+
+
+def _is_hub_text(text: str) -> bool:
+    folded = text.casefold()
+    return "control_plane" in folded or "fb-poller-hub" in folded
+
+
+def _process_is_poller(pid: int) -> bool:
+    if pid == os.getpid():
         return False
-    text = raw.replace(b"\x00", b" ").decode("utf-8", errors="replace").casefold()
-    return "fb-poller" in text or "fb_poller" in text
+    return _is_poller_text(_process_text(pid))
+
+
+def _any_process(match: Callable[[str], bool]) -> bool:
+    if os.name != "posix":
+        return False
+    proc = Path("/proc")
+    if not proc.is_dir():
+        return False
+    me = os.getpid()
+    checked = 0
+    try:
+        entries = list(proc.iterdir())
+    except OSError:
+        return False
+    for entry in entries:
+        if not entry.name.isdigit():
+            continue
+        pid = int(entry.name)
+        if pid == me:
+            continue
+        checked += 1
+        if checked > _PROC_SCAN_CAP:
+            break
+        if match(_process_text(pid)):
+            return True
+    return False
+
+
+def _windows_image(pid: int) -> str:
+    if os.name != "nt":
+        return ""
+    try:
+        kernel = ctypes.WinDLL("kernel32", use_last_error=True)
+    except (AttributeError, OSError):
+        return ""
+    process_query = 0x1000
+    handle = kernel.OpenProcess(process_query, False, pid)
+    if not handle:
+        return ""
+    try:
+        buffer = ctypes.create_unicode_buffer(32768)
+        size = ctypes.c_ulong(len(buffer))
+        query = kernel.QueryFullProcessImageNameW
+        if not query(handle, 0, buffer, ctypes.byref(size)):
+            return ""
+        return buffer.value
+    except (AttributeError, OSError):
+        return ""
+    finally:
+        kernel.CloseHandle(handle)
+
+
+def _under_control_data(path: Path, project_root: Path) -> bool:
+    try:
+        relative = path.resolve().relative_to(project_root.resolve())
+    except (OSError, ValueError):
+        return False
+    return bool(relative.parts) and relative.parts[0] == "control_data"
 
 
 def vacuum_databases(
@@ -219,35 +322,53 @@ def vacuum_databases(
     apply: bool,
     free_bytes: int | None,
     poller_alive: bool | None = None,
+    hub_alive: bool | None = None,
 ) -> list[VacuumResult]:
-    """VACUUM tại chỗ. Poller đang chạy hoặc DB bị khoá thì bỏ qua, không thay file."""
+    """VACUUM tại chỗ. Poller hoặc hub đang giữ file thì bỏ database đó, không thay file."""
     files = owned_database_files(project_root)
-    alive = poller_running(project_root) if poller_alive is None else poller_alive
-    if alive:
-        return [
-            _vacuum(path, "skipped_locked", _file_size(path), 0, _file_size(path), "poller đang chạy, không vacuum")
-            for path in files
-        ]
-    return [_vacuum_one(path, apply=apply, free_bytes=free_bytes) for path in files]
+    poller = poller_running(project_root) if poller_alive is None else poller_alive
+    hub = hub_running() if hub_alive is None else hub_alive
+    rows: list[VacuumResult] = []
+    for path in files:
+        control = _under_control_data(path, project_root)
+        if poller and not control:
+            rows.append(
+                _vacuum(path, "skipped_locked", _file_size(path), 0, _file_size(path), "poller đang chạy, không vacuum")
+            )
+            continue
+        if hub and control:
+            rows.append(
+                _vacuum(path, "skipped_locked", _file_size(path), 0, _file_size(path), "hub đang chạy, không vacuum")
+            )
+            continue
+        rows.append(_vacuum_one(path, apply=apply, free_bytes=free_bytes))
+    return rows
+
+
+def hub_running() -> bool:
+    """Process control plane. Lệnh clean của poller không tính."""
+    return _any_process(_is_hub_text)
 
 
 def poller_running(project_root: Path, *, probe: Callable[[int], bool] | None = None) -> bool:
-    """Pid file chỉ tính khi process còn sống và dòng lệnh là fb-poller."""
+    """Pid file, rồi quét process. Service systemd không ghi pid vẫn bị nhận ra."""
     pid_file = project_root / "logs" / "fb-poller.pid"
-    if pid_file.is_symlink() or not pid_file.is_file():
+    if not pid_file.is_symlink() and pid_file.is_file():
+        try:
+            pid = int(pid_file.read_text(encoding="utf-8").strip())
+        except (OSError, ValueError):
+            pid = 0
+        if pid > 0:
+            check = _process_is_poller if probe is None else probe
+            try:
+                if bool(check(pid)):
+                    return True
+            except OSError:
+                if probe is not None:
+                    return False
+    if probe is not None:
         return False
-    try:
-        raw = pid_file.read_text(encoding="utf-8").strip()
-        pid = int(raw)
-    except (OSError, ValueError):
-        return False
-    if pid <= 0:
-        return False
-    check = _process_is_poller if probe is None else probe
-    try:
-        return bool(check(pid))
-    except OSError:
-        return False
+    return _any_process(_is_poller_text)
 
 
 def list_apt_debs(archives: Path) -> list[AptDeb]:
@@ -276,6 +397,100 @@ def list_apt_debs(archives: Path) -> list[AptDeb]:
         if resolved.parent != root or not stat.S_ISREG(st.st_mode):
             continue
         found.append(AptDeb(path=resolved, size=st.st_size))
+    return sorted(found, key=lambda item: str(item.path))
+
+
+_RPM_NAME = re.compile(r"^[A-Za-z0-9][A-Za-z0-9.+_~^-]*\.rpm$")
+_PACMAN_NAME = re.compile(r"^[A-Za-z0-9@][A-Za-z0-9.+_~@^-]*\.pkg\.tar(?:\.[A-Za-z0-9]+)?$")
+_SNAP_NAME = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._+-]*$")
+
+
+def _listed_file(path: Path, root: Path) -> AptDeb | None:
+    if path.is_symlink() or not path.is_file():
+        return None
+    try:
+        resolved = path.resolve()
+        parent = path.parent.resolve()
+        st = resolved.stat()
+    except OSError:
+        return None
+    if resolved.parent != parent or not stat.S_ISREG(st.st_mode):
+        return None
+    if not contained(resolved, root):
+        return None
+    return AptDeb(path=resolved, size=st.st_size)
+
+
+def list_rpm_files(cache: Path) -> list[AptDeb]:
+    """Chỉ file .rpm nằm trong thư mục packages dưới một cache tên dnf."""
+    try:
+        root = cache.resolve()
+    except OSError:
+        return []
+    if root.name != "dnf" or not root.is_dir() or root.is_symlink():
+        return []
+    found: list[AptDeb] = []
+    walked = 0
+    for dirpath, dirnames, filenames in os.walk(root, followlinks=False):
+        current = Path(dirpath)
+        dirnames[:] = [name for name in dirnames if not (current / name).is_symlink()]
+        if current.name != "packages":
+            continue
+        for name in filenames:
+            walked += 1
+            if walked > 10_000:
+                return found
+            if not _RPM_NAME.match(name):
+                continue
+            item = _listed_file(current / name, root)
+            if item is not None:
+                found.append(item)
+    return sorted(found, key=lambda item: str(item.path))
+
+
+def list_pacman_files(cache: Path) -> list[AptDeb]:
+    """Chỉ gói nằm đúng một cấp trong pacman/pkg."""
+    try:
+        root = cache.resolve()
+    except OSError:
+        return []
+    if root.name != "pkg" or root.parent.name != "pacman" or not root.is_dir() or root.is_symlink():
+        return []
+    found: list[AptDeb] = []
+    try:
+        children = list(root.iterdir())
+    except OSError:
+        return []
+    for child in children:
+        if not _PACMAN_NAME.match(child.name):
+            continue
+        item = _listed_file(child, root)
+        if item is not None:
+            found.append(item)
+    return sorted(found, key=lambda item: str(item.path))
+
+
+def list_snap_files(cache: Path) -> list[AptDeb]:
+    """Chỉ file thường nằm đúng một cấp trong snapd/cache. Không đụng lock."""
+    try:
+        root = cache.resolve()
+    except OSError:
+        return []
+    if root.name != "cache" or root.parent.name != "snapd" or not root.is_dir() or root.is_symlink():
+        return []
+    found: list[AptDeb] = []
+    try:
+        children = list(root.iterdir())
+    except OSError:
+        return []
+    for child in children:
+        if child.name == "lock" or child.name.startswith("."):
+            continue
+        if not _SNAP_NAME.match(child.name):
+            continue
+        item = _listed_file(child, root)
+        if item is not None:
+            found.append(item)
     return sorted(found, key=lambda item: str(item.path))
 
 
@@ -318,17 +533,29 @@ def inspect_system(
     *,
     apt_archives: Path = Path("/var/cache/apt/archives"),
     journal_dirs: tuple[Path, ...] = (Path("/var/log/journal"), Path("/run/log/journal")),
+    dnf_cache: Path = Path("/var/cache/dnf"),
+    pacman_cache: Path = Path("/var/cache/pacman/pkg"),
+    snap_cache: Path = Path("/var/lib/snapd/cache"),
 ) -> SystemReport:
     debs = tuple(list_apt_debs(apt_archives))
+    rpms = tuple(list_rpm_files(dnf_cache))
+    pacman_pkgs = tuple(list_pacman_files(pacman_cache))
+    snap_files = tuple(list_snap_files(snap_cache))
     used, note = journal_bytes(list(journal_dirs))
     other: list[tuple[str, int]] = []
-    for label, folder in _REPORT_ONLY:
-        size = _report_only_size(folder)
+    for label, folder, listed in (
+        ("dnf", dnf_cache, rpms),
+        ("pacman", pacman_cache, pacman_pkgs),
+        ("snap", snap_cache, snap_files),
+    ):
+        size = sum(item.size for item in listed)
+        if size <= 0:
+            size = _report_only_size(folder)
         if size > 0:
             other.append((label, size))
     notes: list[str] = []
     if other:
-        notes.append("Cache dnf, pacman và snap chỉ được báo. Lệnh này không gỡ phần mềm.")
+        notes.append("Chỉ xoá file gói đã tải. Không chạy autoremove và không gỡ phần mềm đang cài.")
     if not debs and apt_archives == Path("/var/cache/apt/archives") and not apt_archives.is_dir():
         notes.append("Không thấy /var/cache/apt/archives.")
     return SystemReport(
@@ -338,22 +565,28 @@ def inspect_system(
         journal_note=note,
         other=tuple(other),
         notes=tuple(notes),
+        rpms=rpms,
+        pacman_pkgs=pacman_pkgs,
+        snap_files=snap_files,
+        journal_dirs=tuple(str(path) for path in journal_dirs),
+        dnf_root=str(dnf_cache),
+        pacman_root=str(pacman_cache),
+        snap_root=str(snap_cache),
     )
 
 
-def apply_system(report: SystemReport, *, apt_archives: Path, journal: bool = True) -> SystemReport:
-    allowed = {item.path: item.size for item in list_apt_debs(apt_archives)}
-    freed = 0
+def _delete_listed(items: tuple[AptDeb, ...] | list[AptDeb], allowed: dict[Path, int], label: str) -> tuple[int, int, list[str]]:
     deleted = 0
+    freed = 0
     errors: list[str] = []
-    for deb in report.debs:
+    for item in items:
         try:
-            resolved = deb.path.resolve()
+            resolved = item.path.resolve()
         except OSError as exc:
-            errors.append(f"{deb.path}: {exc.strerror or exc}")
+            errors.append(f"{item.path}: {exc.strerror or exc}")
             continue
         if resolved not in allowed or resolved.is_symlink():
-            errors.append(f"{deb.path}: không còn là gói deb an toàn")
+            errors.append(f"{item.path}: không còn là gói {label} an toàn")
             continue
         try:
             size = resolved.stat().st_size
@@ -363,17 +596,56 @@ def apply_system(report: SystemReport, *, apt_archives: Path, journal: bool = Tr
             continue
         deleted += 1
         freed += size
+    return deleted, freed, errors
+
+
+def apply_system(
+    report: SystemReport,
+    *,
+    apt_archives: Path,
+    journal: bool = True,
+    journal_limit_bytes: int = 200 * 1024 * 1024,
+) -> SystemReport:
+    deleted, freed, errors = _delete_listed(
+        report.debs,
+        {item.path: item.size for item in list_apt_debs(apt_archives)},
+        "deb",
+    )
+    deleted_rpms, rpm_freed, rpm_errors = _delete_listed(
+        report.rpms,
+        {item.path: item.size for item in list_rpm_files(Path(report.dnf_root))} if report.dnf_root else {},
+        "rpm",
+    )
+    deleted_pacman, pacman_freed, pacman_errors = _delete_listed(
+        report.pacman_pkgs,
+        {item.path: item.size for item in list_pacman_files(Path(report.pacman_root))} if report.pacman_root else {},
+        "pacman",
+    )
+    deleted_snaps, snap_freed, snap_errors = _delete_listed(
+        report.snap_files,
+        {item.path: item.size for item in list_snap_files(Path(report.snap_root))} if report.snap_root else {},
+        "snap",
+    )
+    freed += rpm_freed + pacman_freed + snap_freed
+    errors.extend(rpm_errors)
+    errors.extend(pacman_errors)
+    errors.extend(snap_errors)
     status = "skipped"
     detail = ""
     user_status = "skipped"
     user_detail = ""
     if journal:
-        user_status, user_detail = vacuum_journal(user=True)
-        status, detail = vacuum_journal(user=False)
+        user_status, user_detail = vacuum_journal(limit_bytes=journal_limit_bytes, user=True)
+        status, detail = vacuum_journal(limit_bytes=journal_limit_bytes, user=False)
+        after, _note = journal_bytes([Path(path) for path in report.journal_dirs])
+        freed += max(0, report.journal_bytes - after)
     notes = tuple(report.notes) + tuple(errors)
     return replace(
         report,
         deleted_debs=deleted,
+        deleted_rpms=deleted_rpms,
+        deleted_pacman=deleted_pacman,
+        deleted_snaps=deleted_snaps,
         bytes_freed=freed,
         journal_status=status,
         journal_detail=detail,
@@ -396,6 +668,8 @@ def vacuum_journal(
         return "refused", "Chỉ chạy journalctl từ /usr/bin hoặc /bin."
     if limit_bytes < _JOURNAL_MIN:
         return "refused", "Giới hạn journal dưới 50 MB bị từ chối."
+    if user and runner is None and _effective_uid_zero():
+        return "skipped", "Bỏ journal của user khi chạy bằng root."
     if runner is None and not _trusted_journalctl(tool):
         return "unavailable", "Không có journalctl trong /usr/bin hoặc /bin. Không gọi lệnh khác."
     mebibytes = limit_bytes // (1024 * 1024)
@@ -495,7 +769,7 @@ def read_user_crontab(
         resolved = tool.resolve()
     except OSError:
         return ""
-    if resolved.name != "crontab" or resolved.parent.as_posix() not in {"/usr/bin", "/bin"}:
+    if not resolved.name.startswith("crontab") or resolved.parent.as_posix() not in {"/usr/bin", "/bin", "/usr/sbin"}:
         return ""
     if not os.access(resolved, os.X_OK):
         return ""
@@ -514,14 +788,14 @@ def _vacuum_one(path: Path, *, apply: bool, free_bytes: int | None) -> VacuumRes
         return _vacuum(path, "skipped_protected", before, 0, before, "tên file được bảo vệ")
     if path.is_symlink():
         return _vacuum(path, "skipped_invalid", before, 0, before, "symlink")
+    if before > _MAX_VACUUM_BYTES:
+        return _vacuum(path, "skipped_large", before, 0, before, "lớn hơn 4 GB, không vacuum tự động")
     try:
-        header = path.read_bytes()[:16]
+        header = _read_header(path)
     except OSError as exc:
         return _vacuum(path, "error", before, 0, before, exc.strerror or str(exc))
     if not header.startswith(_SQLITE_HEADER):
         return _vacuum(path, "skipped_invalid", before, 0, before, "không phải SQLite")
-    if before > _MAX_VACUUM_BYTES:
-        return _vacuum(path, "skipped_large", before, 0, before, "lớn hơn 4 GB, không vacuum tự động")
     mode = "rw" if apply else "ro"
     try:
         connection = sqlite3.connect(f"{path.as_uri()}?mode={mode}", uri=True, timeout=1.0)
@@ -533,18 +807,19 @@ def _vacuum_one(path: Path, *, apply: bool, free_bytes: int | None) -> VacuumRes
         invalid = _quick_check(connection)
         if invalid is not None:
             return _vacuum(path, "skipped_invalid", before, 0, before, invalid)
-        if apply:
-            try:
-                connection.execute("PRAGMA wal_checkpoint(TRUNCATE)")
-            except sqlite3.OperationalError as exc:
-                return _locked_or_error(path, before, exc)
-        reclaimable = _reclaimable_bytes(connection)
-        if reclaimable < _SMALL_RECLAIM and reclaimable * 10 < max(1, before):
+        reclaimable = _reclaimable_bytes(connection) + _wal_bytes(path)
+        footprint = max(1, before + _wal_bytes(path))
+        if reclaimable < _SMALL_RECLAIM and reclaimable * 10 < footprint:
             return _vacuum(path, "skipped_small", before, reclaimable, before, "ít trang trống, không viết lại cả file")
         if not apply:
             return _vacuum(path, "preview", before, reclaimable, before, "chưa vacuum")
-        if free_bytes is None or free_bytes < before + _VACUUM_MARGIN:
+        free_now = _live_free(path, free_bytes)
+        if free_now is None or free_now < before + _wal_bytes(path) + _VACUUM_MARGIN:
             return _vacuum(path, "skipped_space", before, reclaimable, before, "cần thêm chỗ trống để viết lại database")
+        try:
+            connection.execute("PRAGMA wal_checkpoint(TRUNCATE)")
+        except sqlite3.OperationalError as exc:
+            return _locked_or_error(path, before, exc)
         connection.execute("VACUUM")
         invalid = _quick_check(connection)
         after = _file_size(path)
@@ -581,6 +856,38 @@ def _reclaimable_bytes(connection: sqlite3.Connection) -> int:
     return int(page[0]) * int(free_pages[0])
 
 
+def _read_header(path: Path) -> bytes:
+    flags = os.O_RDONLY
+    if hasattr(os, "O_NOFOLLOW"):
+        flags |= os.O_NOFOLLOW
+    fd = os.open(path, flags)
+    try:
+        return os.read(fd, 16)
+    finally:
+        os.close(fd)
+
+
+def _wal_bytes(path: Path) -> int:
+    side = path.with_name(path.name + "-wal")
+    try:
+        if side.is_symlink() or not side.is_file():
+            return 0
+        resolved = side.resolve()
+        if resolved.parent != path.resolve().parent:
+            return 0
+        return side.stat().st_size
+    except OSError:
+        return 0
+
+
+def _live_free(path: Path, fallback: int | None) -> int | None:
+    try:
+        probe = path if path.exists() else path.parent
+        return shutil.disk_usage(probe).free
+    except OSError:
+        return fallback
+
+
 def _file_size(path: Path) -> int:
     try:
         return path.stat().st_size
@@ -597,6 +904,18 @@ def _vacuum(
     detail: str,
 ) -> VacuumResult:
     return VacuumResult(path, status, before, reclaimable, after, detail)
+
+
+def _effective_uid_zero() -> bool:
+    geteuid = getattr(os, "geteuid", None)
+    if geteuid is None:
+        return False
+    return int(geteuid()) == 0
+
+
+def redact_command(command: str) -> str:
+    """Che giá trị đứng sau token, password, secret. Phần còn lại giữ để nhận poller."""
+    return _SECRET_VALUE.sub(lambda match: f"{match.group(1)}{match.group(2)}***", command)
 
 
 def _trusted_journalctl(path: Path) -> bool:
@@ -703,11 +1022,12 @@ def _parse_desktop(path: Path, *, source: str = "autostart") -> StartupEntry | N
     command = fields.get("exec", "")[:300]
     hidden = fields.get("hidden", "").casefold() == "true"
     enabled_flag = fields.get("x-gnome-autostart-enabled", "true").casefold() != "false"
+    kde_flag = fields.get("x-kde-autostart-enabled", "true").casefold() != "false"
     return StartupEntry(
         source=source,
         name=(fields.get("name") or path.stem)[:200],
         command=command,
-        enabled=not hidden and enabled_flag,
+        enabled=not hidden and enabled_flag and kde_flag,
         keeps_poller=_keeps_poller(command),
     )
 
@@ -750,11 +1070,23 @@ def _exec_start(path: Path) -> str:
         lines = path.read_text(encoding="utf-8", errors="replace").splitlines()
     except OSError:
         return ""
+    pending = ""
     for line in lines:
         stripped = line.strip()
-        if stripped.lower().startswith("execstart="):
-            return stripped.split("=", 1)[1].strip()
-    return ""
+        if pending:
+            piece = stripped[:-1].rstrip() if stripped.endswith("\\") else stripped
+            pending = f"{pending} {piece}".strip()
+            if stripped.endswith("\\"):
+                continue
+            return pending
+        if not stripped.lower().startswith("execstart="):
+            continue
+        value = stripped.split("=", 1)[1].strip()
+        if value.endswith("\\"):
+            pending = value[:-1].rstrip()
+            continue
+        return value
+    return pending.strip()
 
 
 def _windows_startup(home: Path) -> list[StartupEntry]:
@@ -768,13 +1100,15 @@ def _windows_startup(home: Path) -> list[StartupEntry]:
         for child in children:
             if child.is_symlink() or not child.is_file():
                 continue
+            hint = _lnk_hint(child) if child.suffix.casefold() == ".lnk" else ""
+            command = hint[:300] if hint.strip() else str(child)[:300]
             rows.append(
                 StartupEntry(
                     source="startup-folder",
                     name=child.name[:200],
-                    command=str(child)[:300],
+                    command=command,
                     enabled=True,
-                    keeps_poller=_keeps_poller(child.name),
+                    keeps_poller=_keeps_poller(child.name) or _keeps_poller(hint),
                 )
             )
     rows.extend(_run_key())
@@ -859,12 +1193,23 @@ def system_payload(report: SystemReport) -> dict[str, object]:
     }
 
 
+def _lnk_hint(path: Path) -> str:
+    """Đọc chuỗi trong shortcut. Không chạy file."""
+    try:
+        raw = path.read_bytes()[:1_048_576]
+    except OSError:
+        return ""
+    utf16 = raw.decode("utf-16le", errors="ignore")
+    latin = raw.decode("latin-1", errors="ignore")
+    return (utf16 + "\n" + latin)[:4000]
+
+
 def startup_payload(rows: list[StartupEntry]) -> list[dict[str, object]]:
     return [
         {
             "source": row.source,
             "name": row.name,
-            "command": row.command,
+            "command": redact_command(row.command),
             "enabled": row.enabled,
             "keeps_poller": row.keeps_poller,
         }

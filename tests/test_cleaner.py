@@ -8,6 +8,7 @@ import tempfile
 import unittest
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
+from unittest.mock import patch
 
 from fb_poller.cleaner import (
     CATEGORIES,
@@ -23,6 +24,8 @@ from fb_poller.cleaner import (
     default_targets,
     disk_level,
     format_bytes,
+    select_disk,
+    system_temp_dir,
     list_quarantine,
     purge_quarantine,
     quarantine_dir_for,
@@ -307,7 +310,7 @@ class CleanerSafetyTests(unittest.TestCase):
             temp_dir=self.sandbox / "temp",
             include_system_locations=True,
         )
-        posix = default_targets(platform="posix", **kwargs)
+        posix = default_targets(platform="posix", running_uid=1000, **kwargs)
         if Path("/var/tmp").is_dir():
             shared = [item for item in posix if item.id == "var-tmp"]
             self.assertEqual(len(shared), 1)
@@ -765,6 +768,92 @@ class ExpertCleanerTests(CleanerSafetyTests):
         self.assertEqual(result.restored, 0)
         self.assertTrue(any("không có trong kho" in err for err in result.errors))
         self.assertEqual(list_quarantine(quarantine_dir_for(project), project_root=project), [])
+
+    def test_recent_trash_is_kept_even_if_content_is_old(self) -> None:
+        home, project, temp = self._posix_tree()
+        files = home / ".local" / "share" / "Trash" / "files"
+        info = home / ".local" / "share" / "Trash" / "info"
+        os.utime(files / "gone.txt", (self.old.timestamp(), self.old.timestamp()))
+        os.utime(info / "gone.txt.trashinfo", (self.fresh.timestamp(), self.fresh.timestamp()))
+        report = run_clean(
+            home=home,
+            project_root=project,
+            temp_dir=temp,
+            platform="posix",
+            include_system_locations=False,
+            now=self.now,
+        )
+        self.assertNotIn((files / "gone.txt").resolve(), _paths(report.plan))
+
+    def test_root_does_not_clean_shared_temp(self) -> None:
+        home = self.sandbox / "home"
+        project = self.sandbox / "proj"
+        home.mkdir()
+        project.mkdir()
+        targets = default_targets(
+            home=home,
+            project_root=project,
+            temp_dir=Path("/tmp"),
+            platform="posix",
+            include_system_locations=True,
+            running_uid=0,
+        )
+        self.assertFalse(any(item.id in {"user-temp", "var-tmp"} for item in targets))
+
+    def test_temp_env_cannot_retarget_the_cache(self) -> None:
+        cache = Path.home() / ".cache"
+        previous = os.environ.get("TMPDIR")
+        os.environ["TMPDIR"] = str(cache)
+        try:
+            chosen = system_temp_dir().resolve()
+        finally:
+            if previous is None:
+                os.environ.pop("TMPDIR", None)
+            else:
+                os.environ["TMPDIR"] = previous
+        self.assertNotEqual(chosen, cache.resolve())
+
+    def test_select_disk_keeps_separate_devices(self) -> None:
+        first = self.sandbox / "disk-a"
+        second = self.sandbox / "disk-b"
+        first.mkdir()
+        second.mkdir()
+        fat = DiskStatus(path=first, total=100, free=40)
+        thin = DiskStatus(path=second, total=100, free=5)
+
+        def statuses(path: Path) -> DiskStatus:
+            return fat if path == first else thin
+
+        with patch("fb_poller.cleaner.disk_status", side_effect=statuses), patch(
+            "fb_poller.cleaner._device_id",
+            side_effect=[1, 2],
+        ):
+            chosen = select_disk([first, second])
+        assert chosen is not None
+        self.assertEqual(chosen.free, 5)
+        with patch("fb_poller.cleaner.disk_status", return_value=fat) as disk, patch(
+            "fb_poller.cleaner._device_id",
+            return_value=7,
+        ):
+            select_disk([first, second])
+        self.assertEqual(disk.call_count, 1)
+
+    def test_hardlink_is_counted_once(self) -> None:
+        temp = self.sandbox / "temp"
+        _write(temp / "old.tmp", self.old, b"1234")
+        (temp / "also.tmp").hardlink_to(temp / "old.tmp")
+        target = JunkTarget(id="user-temp", title="File tạm", root=temp, min_age=timedelta(hours=1), mode="delete")
+        plan = build_plan([target], now=self.now)
+        self.assertEqual(len(plan.items), 1)
+        self.assertEqual(plan.reclaimable_bytes(), 4)
+
+    def test_sqlite_rollback_journal_is_protected(self) -> None:
+        temp = self.sandbox / "temp"
+        journal = temp / "app.db-journal"
+        _write(journal, self.old, b"journal")
+        target = JunkTarget(id="user-temp", title="File tạm", root=temp, min_age=timedelta(hours=1), mode="delete")
+        plan = build_plan([target], now=self.now)
+        self.assertNotIn(journal.resolve(), _paths(plan))
 
     def test_every_target_has_a_known_category(self) -> None:
         home, project, temp = self._posix_tree()

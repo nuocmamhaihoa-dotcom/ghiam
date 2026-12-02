@@ -12,6 +12,7 @@ from pathlib import Path
 
 from fb_poller.cleaner import run_clean
 from fb_poller.pc_maintenance import (
+    _is_poller_text,
     apply_system,
     inspect_system,
     journal_bytes,
@@ -20,6 +21,7 @@ from fb_poller.pc_maintenance import (
     load_rule_file,
     parse_crontab,
     read_user_crontab,
+    redact_command,
     vacuum_databases,
     vacuum_journal,
 )
@@ -153,7 +155,13 @@ class MaintenanceTests(unittest.TestCase):
         debs = list_apt_debs(archives)
         self.assertEqual([item.path.name for item in debs], ["foo_1.0_amd64.deb"])
         self.assertEqual(list_apt_debs(self.root / "cache" / "archives"), [])
-        report = inspect_system(apt_archives=archives, journal_dirs=(self.root / "missing-journal",))
+        report = inspect_system(
+            apt_archives=archives,
+            journal_dirs=(self.root / "missing-journal",),
+            dnf_cache=self.root / "dnf-empty",
+            pacman_cache=self.root / "pacman" / "pkg",
+            snap_cache=self.root / "snapd" / "cache",
+        )
         applied = apply_system(report, apt_archives=archives, journal=False)
         self.assertEqual(applied.deleted_debs, 1)
         self.assertFalse((archives / "foo_1.0_amd64.deb").exists())
@@ -266,6 +274,91 @@ class MaintenanceTests(unittest.TestCase):
         self.assertTrue(jobs[0].keeps_poller)
         self.assertFalse(jobs[1].keeps_poller)
         self.assertEqual(read_user_crontab(binary=Path("/tmp/crontab"), runner=lambda _argv: (0, "no")), "")
+
+    def test_package_payloads_stay_inside_their_cache(self) -> None:
+        dnf = self.root / "dnf" / "repo" / "packages"
+        dnf.mkdir(parents=True)
+        (dnf / "demo-1.rpm").write_bytes(b"rpm")
+        (dnf.parent / "repodata.solv").write_bytes(b"meta")
+        (self.root / "dnf" / "partial.rpm").write_bytes(b"no")
+        pacman = self.root / "pacman" / "pkg"
+        pacman.mkdir(parents=True)
+        (pacman / "demo-1-1-x86_64.pkg.tar.zst").write_bytes(b"pkg")
+        (pacman / "lock").write_bytes(b"lock")
+        snap = self.root / "snapd" / "cache"
+        snap.mkdir(parents=True)
+        (snap / "abc123.snap").write_bytes(b"snap")
+        (snap / "lock").write_bytes(b"lock")
+        report = inspect_system(
+            apt_archives=self.root / "no-apt",
+            journal_dirs=(self.root / "missing-journal",),
+            dnf_cache=self.root / "dnf",
+            pacman_cache=pacman,
+            snap_cache=snap,
+        )
+        applied = apply_system(report, apt_archives=self.root / "no-apt", journal=False)
+        self.assertFalse((dnf / "demo-1.rpm").exists())
+        self.assertTrue((dnf.parent / "repodata.solv").exists())
+        self.assertTrue((self.root / "dnf" / "partial.rpm").exists())
+        self.assertFalse((pacman / "demo-1-1-x86_64.pkg.tar.zst").exists())
+        self.assertTrue((pacman / "lock").exists())
+        self.assertFalse((snap / "abc123.snap").exists())
+        self.assertTrue((snap / "lock").exists())
+        self.assertEqual(applied.deleted_rpms, 1)
+        self.assertEqual(applied.deleted_pacman, 1)
+        self.assertEqual(applied.deleted_snaps, 1)
+
+    def test_vacuum_splits_poller_and_hub(self) -> None:
+        data = self.root / "proj" / "data"
+        control = self.root / "proj" / "control_data"
+        _sqlite(data / "app.db", rows=4, drop=0)
+        _sqlite(control / "server.db", rows=4, drop=0)
+        poller = vacuum_databases(self.root / "proj", apply=False, free_bytes=10**12, poller_alive=True, hub_alive=False)
+        by_name = {row.path.name: row for row in poller}
+        self.assertEqual(by_name["app.db"].status, "skipped_locked")
+        self.assertNotEqual(by_name["server.db"].status, "skipped_locked")
+        hub = vacuum_databases(self.root / "proj", apply=False, free_bytes=10**12, poller_alive=False, hub_alive=True)
+        by_name = {row.path.name: row for row in hub}
+        self.assertEqual(by_name["server.db"].status, "skipped_locked")
+        self.assertIn("hub đang chạy", by_name["server.db"].detail)
+        self.assertNotEqual(by_name["app.db"].status, "skipped_locked")
+
+    def test_execstart_continuation_and_kde_flag(self) -> None:
+        home = self.root / "kde-home"
+        unit_dir = home / ".config" / "systemd" / "user"
+        unit_dir.mkdir(parents=True)
+        unit = unit_dir / "fb-poller.service"
+        unit.write_text("[Service]\nExecStart=/usr/bin/fb-poller \\\n    run --token secret\n", encoding="utf-8")
+        wants = unit_dir / "default.target.wants"
+        wants.mkdir()
+        (wants / "fb-poller.service").symlink_to(unit)
+        rows = list_startup(home, platform="posix")
+        systemd = next(row for row in rows if row.source == "systemd-user")
+        self.assertIn("run", systemd.command)
+        self.assertNotIn("\\", systemd.command)
+        autostart = home / ".config" / "autostart"
+        autostart.mkdir()
+        (autostart / "kde.desktop").write_text(
+            "[Desktop Entry]\nName=Kde\nExec=gedit\nX-KDE-autostart-enabled=false\n",
+            encoding="utf-8",
+        )
+        rows = list_startup(home, platform="posix")
+        kde = next(row for row in rows if row.name == "Kde")
+        self.assertFalse(kde.enabled)
+
+    def test_clean_command_is_not_a_running_poller(self) -> None:
+        self.assertFalse(_is_poller_text("/opt/fb-poller/.venv/bin/fb-poller clean --vacuum"))
+        self.assertTrue(_is_poller_text("/opt/fb-poller/.venv/bin/fb-poller run"))
+        self.assertTrue(_is_poller_text("fbpolleragent.exe"))
+        self.assertFalse(_is_poller_text("/opt/fb-poller/.venv/bin/python -m control_plane"))
+        self.assertEqual(redact_command("fb-poller run --token s3cret"), "fb-poller run --token ***")
+
+    def test_retention_upper_bound(self) -> None:
+        path = self.root / "rules.json"
+        path.write_text(json.dumps({"retention_days": 10**18}), encoding="utf-8")
+        rules = load_rule_file(path)
+        self.assertEqual(rules.retention_days, 3650)
+        self.assertTrue(any("3650" in note for note in rules.warnings))
 
 
 def os_utime(path: Path, stamp: float) -> None:

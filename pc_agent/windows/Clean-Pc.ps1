@@ -10,7 +10,9 @@ param(
   [switch]$System,
   [string]$Only = "",
   [string]$Skip = "",
+  [ValidateRange(24, 87600)]
   [int]$MinTempHours = 24,
+  [ValidateRange(7, 3650)]
   [int]$LogKeepDays = 7
 )
 

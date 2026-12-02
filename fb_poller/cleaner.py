@@ -61,6 +61,10 @@ CLEAN_ROOT_NAMES = frozenset(
         "reportarchive",
         "reportqueue",
         "inetcache",
+        "dawncache",
+        "dawngraphitecache",
+        "dawnwebgpucache",
+        "graphitedawncache",
     }
 )
 
@@ -119,7 +123,10 @@ PROTECTED_SUFFIXES = frozenset(
         ".sqlite",
         ".sqlite-wal",
         ".sqlite-shm",
+        ".sqlite-journal",
         ".sqlite3",
+        ".sqlite3-journal",
+        ".db-journal",
     }
 )
 
@@ -159,6 +166,10 @@ _BROWSER_CACHE_RELS = (
     "GPUCache",
     "ShaderCache",
     "GrShaderCache",
+    "DawnCache",
+    "DawnGraphiteCache",
+    "DawnWebGPUCache",
+    "GraphiteDawnCache",
     "Service Worker/CacheStorage",
     "Crashpad/reports",
 )
@@ -182,7 +193,7 @@ CATEGORIES: dict[str, str] = {
     "browser-cache": "Cache, code cache, GPU cache và crashpad. Cookie, mật khẩu, lịch sử và hồ sơ được giữ.",
     "crash": "Dump và báo cáo lỗi Windows đã cũ. Windows tạo lại khi ứng dụng hỏng.",
     "package-cache": "Gói đã tải (pip, Delivery Optimization). Không gỡ phần mềm đang cài.",
-    "trash": "Thùng rác của user. File còn mới hơn ngưỡng tuổi được giữ.",
+    "trash": "Thùng rác của user. Tuổi tính theo ngày bỏ vào thùng, không theo ngày sửa nội dung.",
     "logs": "Log poller đã xoay. Log đang mở chỉ bị cắt đuôi tại chỗ, không xoá, để process còn ghi tiếp.",
     "reports": "Báo cáo Playwright và kết quả test cũ. Lần chạy sau tạo lại.",
     "thumbnails": "Ảnh thu nhỏ. Ứng dụng vẽ lại khi mở thư mục.",
@@ -203,6 +214,9 @@ CATEGORY_FLOOR_HOURS: dict[str, int] = {
 _QUARANTINE_MARGIN = 64 * 1024 * 1024
 _LARGEST_WALK_CAP = 100_000
 _LOCKED_ERRNOS = frozenset({errno.EACCES, errno.EPERM, errno.EBUSY, errno.ETXTBSY, errno.EAGAIN})
+_BUSY_ERRNOS = frozenset({errno.EBUSY, errno.ETXTBSY})
+_MAX_RETENTION_DAYS = 3650
+_MAX_AGE_HOURS = 24 * _MAX_RETENTION_DAYS
 
 
 @dataclass(frozen=True)
@@ -429,21 +443,33 @@ def disk_status(path: Path) -> DiskStatus:
     return DiskStatus(path=path, total=usage.total, free=usage.free)
 
 
+def _device_id(path: Path) -> int | None:
+    """Số thiết bị của đúng phân vùng. Trên Linux anchor của mọi đường dẫn đều là `/`."""
+    try:
+        return path.stat().st_dev
+    except OSError:
+        return None
+
+
 def select_disk(paths: list[Path]) -> DiskStatus | None:
     """Chọn ổ đang chật nhất trong các đường dẫn còn đọc được."""
     best: DiskStatus | None = None
-    seen: set[str] = set()
+    seen: set[int | str] = set()
     for raw in paths:
         probe = raw if raw.exists() else raw.parent
         if not probe.exists():
             continue
-        try:
-            anchor = probe.resolve().anchor
-        except OSError:
+        device = _device_id(probe)
+        if device is None:
+            try:
+                key: int | str = "anchor:" + probe.resolve().anchor
+            except OSError:
+                continue
+        else:
+            key = device
+        if key in seen:
             continue
-        if anchor in seen:
-            continue
-        seen.add(anchor)
+        seen.add(key)
         try:
             status = disk_status(probe)
         except OSError:
@@ -453,14 +479,80 @@ def select_disk(paths: list[Path]) -> DiskStatus | None:
     return best
 
 
-def system_temp_dir() -> Path:
-    for key in ("TEMP", "TMP", "TMPDIR"):
-        raw = os.environ.get(key, "").strip()
-        if raw:
-            return Path(raw)
+def bound_retention_days(days: int) -> int:
+    """Kho cách ly không dưới 3 ngày và không vượt quá 10 năm."""
+    if days < 3:
+        return 3
+    if days > _MAX_RETENTION_DAYS:
+        return _MAX_RETENTION_DAYS
+    return days
+
+
+def _bound_hours(hours: int, floor: int) -> int:
+    chosen = hours if hours > floor else floor
+    if chosen > _MAX_AGE_HOURS:
+        return _MAX_AGE_HOURS
+    return chosen
+
+
+def _default_temp_dir() -> Path:
     if os.name == "nt":
         return Path.home() / "AppData" / "Local" / "Temp"
     return Path("/tmp")
+
+
+def _accepted_temp(path: Path) -> bool:
+    """TEMP/TMP/TMPDIR chỉ được là thư mục tạm thật, không phải cả cây cache."""
+    try:
+        resolved = path.resolve()
+    except OSError:
+        return False
+    if os.name == "nt":
+        expected = _default_temp_dir()
+        try:
+            expected_resolved = expected.resolve()
+        except OSError:
+            return False
+        return resolved == expected_resolved or _is_under(resolved, expected_resolved)
+    folded = resolved.as_posix().rstrip("/")
+    if folded in {"/tmp", "/var/tmp"}:
+        return True
+    for root in (Path("/tmp"), Path("/var/tmp")):
+        try:
+            root_resolved = root.resolve()
+        except OSError:
+            continue
+        if resolved == root_resolved or _is_under(resolved, root_resolved):
+            return True
+    try:
+        relative = resolved.relative_to(Path.home().resolve())
+    except (OSError, ValueError):
+        return False
+    if not relative.parts:
+        return False
+    if relative.parts[0].casefold() in {".cache", ".config", ".local", ".ssh", ".gnupg", ".var", "snap"}:
+        return False
+    return resolved.name.casefold() in {"tmp", "temp"}
+
+
+def system_temp_dir() -> Path:
+    for key in ("TEMP", "TMP", "TMPDIR"):
+        raw = os.environ.get(key, "").strip()
+        if not raw:
+            continue
+        candidate = Path(raw)
+        if _accepted_temp(candidate):
+            return candidate
+    return _default_temp_dir()
+
+
+def _effective_uid(running_uid: int | None) -> int | None:
+    if running_uid is not None:
+        return running_uid
+    getuid = getattr(os, "getuid", None)
+    if getuid is None:
+        return None
+    return int(getuid())
 
 
 def root_is_safe(
@@ -512,14 +604,16 @@ def default_targets(
     include_system_locations: bool = True,
     log_trim_bytes: int = LOG_TRIM_BYTES,
     log_tail_bytes: int = LOG_TAIL_BYTES,
+    running_uid: int | None = None,
 ) -> list[JunkTarget]:
     system = platform if platform is not None else os.name
     if system not in {"nt", "posix"}:
         raise ValueError(f"platform không hỗ trợ: {system}")
-    temp_age = timedelta(hours=max(1, min_temp_hours))
-    cache_age = timedelta(hours=max(0, cache_min_hours))
-    log_age = timedelta(days=max(1, log_keep_days))
+    temp_age = timedelta(hours=_bound_hours(min_temp_hours, CATEGORY_FLOOR_HOURS["temp"]))
+    cache_age = timedelta(hours=_bound_hours(cache_min_hours, CATEGORY_FLOOR_HOURS["browser-cache"]))
+    log_age = timedelta(days=min(3650, max(7, int(log_keep_days))))
     week = timedelta(days=7)
+    uid = _effective_uid(running_uid)
     targets: list[JunkTarget] = []
 
     def add(target: JunkTarget) -> None:
@@ -528,18 +622,21 @@ def default_targets(
         targets.append(replace(target, description=CATEGORIES[target.category]))
 
     temp = temp_dir or system_temp_dir()
-    add(
-        JunkTarget(
-            id="user-temp",
-            title="File tạm của user",
-            root=temp,
-            min_age=temp_age,
-            mode="delete",
-            only_owned=_temp_only_owned(temp, home, system),
-            category="temp",
+    # Root sở hữu cả bộ cài và file dịch vụ. Uid 0 không phải ranh giới an toàn trên /tmp.
+    skip_shared = uid == 0
+    if not (skip_shared and _is_shared_temp(temp)):
+        add(
+            JunkTarget(
+                id="user-temp",
+                title="File tạm của user",
+                root=temp,
+                min_age=temp_age,
+                mode="delete",
+                only_owned=_temp_only_owned(temp, home, system),
+                category="temp",
+            )
         )
-    )
-    if system == "posix" and include_system_locations:
+    if system == "posix" and include_system_locations and not skip_shared:
         var_tmp = Path("/var/tmp")
         if var_tmp.is_dir():
             add(
@@ -567,6 +664,8 @@ def default_targets(
             cache_age,
         )
         _add_browser_caches(add, local / "Chromium" / "User Data", "chromium", "Chromium", cache_age)
+        _add_browser_caches(add, local / "Opera Software" / "Opera Stable", "opera", "Opera", cache_age)
+        _add_browser_caches(add, local / "Vivaldi" / "User Data", "vivaldi", "Vivaldi", cache_age)
         _add_firefox_caches(
             add,
             roaming / "Mozilla" / "Firefox" / "Profiles",
@@ -600,11 +699,50 @@ def default_targets(
             cache_age,
         )
         _add_browser_caches(add, home / ".cache" / "chromium", "chromium", "Chromium", cache_age)
+        _add_browser_caches(add, home / ".cache" / "opera", "opera", "Opera", cache_age)
+        _add_browser_caches(add, home / ".config" / "opera", "opera-config", "Opera", cache_age)
+        _add_browser_caches(add, home / ".cache" / "vivaldi", "vivaldi", "Vivaldi", cache_age)
+        _add_browser_caches(add, home / ".config" / "vivaldi", "vivaldi-config", "Vivaldi", cache_age)
+        _add_browser_caches(
+            add,
+            home / ".var" / "app" / "com.google.Chrome" / "cache" / "google-chrome",
+            "chrome-flatpak",
+            "Chrome",
+            cache_age,
+        )
+        _add_browser_caches(
+            add,
+            home / ".var" / "app" / "com.google.Chrome" / "config" / "google-chrome",
+            "chrome-flatpak-config",
+            "Chrome",
+            cache_age,
+        )
+        _add_browser_caches(
+            add,
+            home / ".var" / "app" / "org.chromium.Chromium" / "cache" / "chromium",
+            "chromium-flatpak",
+            "Chromium",
+            cache_age,
+        )
+        _add_browser_caches(
+            add,
+            home / "snap" / "chromium" / "common" / ".cache" / "chromium",
+            "chromium-snap",
+            "Chromium",
+            cache_age,
+        )
         _add_firefox_caches(add, home / ".cache" / "mozilla" / "firefox", "firefox", "Firefox", cache_age)
         _add_if_dir(add, home / ".cache" / "thumbnails", "Ảnh thu nhỏ", cache_age, "thumbnails")
         _add_if_dir(add, home / ".cache" / "pip", "Cache pip", week, "package-cache")
         for name, title in (("files", "Thùng rác"), ("info", "Mô tả thùng rác")):
-            _add_if_dir(add, home / ".local" / "share" / "Trash" / name, title, temp_age, "trash")
+            _add_if_dir(
+                add,
+                home / ".local" / "share" / "Trash" / name,
+                title,
+                temp_age,
+                "trash",
+                regenerable=False,
+            )
 
     add(
         JunkTarget(
@@ -711,7 +849,7 @@ def scan_target(
             kept.append(name)
         dirnames[:] = kept
         for name in filenames:
-            item, was_excluded = _consider_file(current / name, target, now, exclusions)
+            item, was_excluded = _consider_file(current / name, target, now, exclusions, notes=warnings)
             if was_excluded:
                 excluded += 1
             if item is not None:
@@ -805,26 +943,89 @@ def apply_plan(
     return result
 
 
+def _fsync_file(path: Path) -> None:
+    fd = os.open(path, os.O_RDONLY)
+    try:
+        os.fsync(fd)
+    finally:
+        os.close(fd)
+
+
+def _trim_paths(path: Path) -> tuple[Path, Path]:
+    recovery = path.with_name(path.name + ".trim-new")
+    meta = path.with_name(path.name + ".trim-state")
+    if recovery.parent != path.parent or meta.parent != path.parent:
+        raise OSError("file phục hồi log nằm ngoài thư mục log")
+    return recovery, meta
+
+
+def _finish_interrupted_trim(path: Path) -> None:
+    """Nếu lần cắt trước dừng giữa chừng thì hoàn tất từ bản đã fsync, cùng inode."""
+    recovery, meta = _trim_paths(path)
+    if meta.is_symlink():
+        return
+    if not meta.is_file():
+        if recovery.is_file() and not recovery.is_symlink():
+            recovery.unlink(missing_ok=True)
+        return
+    stage = ""
+    try:
+        stage = meta.read_text(encoding="utf-8", errors="replace").strip()
+    except OSError:
+        return
+    if stage != "writing" or recovery.is_symlink() or not recovery.is_file():
+        meta.unlink(missing_ok=True)
+        return
+    data = recovery.read_bytes()
+    with path.open("rb+") as handle:
+        handle.seek(0)
+        handle.write(data)
+        handle.flush()
+        os.fsync(handle.fileno())
+        handle.truncate(len(data))
+        handle.flush()
+        os.fsync(handle.fileno())
+    recovery.unlink(missing_ok=True)
+    meta.unlink(missing_ok=True)
+
+
 def trim_tail(path: Path, keep_bytes: int) -> int:
-    """Giữ phần cuối file. Dùng cho log đang mở: cùng inode, poller vẫn ghi tiếp được."""
+    """Giữ phần cuối file trên cùng inode. Bản đuôi được fsync trước khi ghi đè."""
     if keep_bytes < 1:
         raise ValueError("keep_bytes phải lớn hơn 0")
+    if path.is_symlink():
+        raise OSError("không cắt symlink")
+    _finish_interrupted_trim(path)
     before = path.stat().st_size
     if before <= keep_bytes:
         return 0
-    with path.open("rb+") as handle:
+    with path.open("rb") as handle:
         handle.seek(before - keep_bytes)
-        skipped = handle.readline()
-        if handle.tell() >= before:
-            data = skipped[-keep_bytes:]
-        else:
-            data = handle.read()
-        if not data:
-            handle.seek(max(0, before - keep_bytes))
-            data = handle.read()
+        data = handle.read(keep_bytes)
+    if len(data) > keep_bytes:
+        data = data[-keep_bytes:]
+    newline = data.find(b"\n")
+    if 0 <= newline < len(data) - 1:
+        data = data[newline + 1 :]
+    if not data:
+        return 0
+    recovery, meta = _trim_paths(path)
+    if recovery.is_symlink() or meta.is_symlink():
+        raise OSError("file phục hồi log là symlink")
+    recovery.write_bytes(data)
+    _fsync_file(recovery)
+    meta.write_text("writing\n", encoding="utf-8")
+    _fsync_file(meta)
+    with path.open("rb+") as handle:
         handle.seek(0)
         handle.write(data)
-        handle.truncate()
+        handle.flush()
+        os.fsync(handle.fileno())
+        handle.truncate(len(data))
+        handle.flush()
+        os.fsync(handle.fileno())
+    recovery.unlink(missing_ok=True)
+    meta.unlink(missing_ok=True)
     after = path.stat().st_size
     return max(0, before - after)
 
@@ -885,6 +1086,7 @@ def run_clean(
     quarantine: bool = True,
     retention_days: int = 3,
     disk_override: DiskStatus | None = None,
+    running_uid: int | None = None,
 ) -> CleanReport:
     home_path = (home or Path.home()).expanduser()
     project = project_root or ROOT
@@ -905,6 +1107,7 @@ def run_clean(
         include_system_locations=include_system_locations,
         log_trim_bytes=log_trim_bytes,
         log_tail_bytes=log_tail_bytes,
+        running_uid=running_uid,
     )
     targets = apply_age_floors(targets, min_age_hours or {})
     installed = list(targets)
@@ -918,6 +1121,10 @@ def run_clean(
         exclusions=exclusions,
     )
     plan.warnings.extend(exclude_notes)
+    if _effective_uid(running_uid) == 0:
+        plan.warnings.append(
+            "Đang chạy bằng root: không dọn /tmp và /var/tmp, vì file của root gồm cả bộ cài và dữ liệu của dịch vụ."
+        )
     unknown_disabled = sorted(
         {item.casefold() for item in (disabled_categories or set())} - set(CATEGORIES)
     )
@@ -941,6 +1148,7 @@ def run_clean(
         disabled=disabled_categories or set(),
     )
     applied = None
+    kept_days = bound_retention_days(retention_days)
     if apply and reason is None:
         qdir = quarantine_dir_for(project) if quarantine else None
         level = None if disk is None else disk.level
@@ -949,7 +1157,7 @@ def run_clean(
                 plan,
                 quarantine_dir=qdir,
                 project_root=project,
-                retention_days=retention_days,
+                retention_days=kept_days,
                 now=now,
             )
         else:
@@ -958,9 +1166,19 @@ def run_clean(
                 quarantine_dir=qdir,
                 project_root=project,
                 disk_level=level,
-                retention_days=retention_days,
+                retention_days=kept_days,
                 now=now,
             )
+    elif apply and quarantine:
+        moment = now or datetime.now(timezone.utc)
+        removed, freed = purge_quarantine(
+            quarantine_dir_for(project),
+            project_root=project,
+            now=moment,
+            retention_days=kept_days,
+        )
+        if removed:
+            applied = ApplyResult(purged_files=removed, bytes_purged=freed, bytes_freed=freed)
     return CleanReport(
         plan=plan,
         disk=disk,
@@ -1149,7 +1367,15 @@ def _project_dir_allowed(resolved: Path, project_root: Path) -> bool:
     return rel.parts[0].casefold() in ALLOWED_PROJECT_DIRS
 
 
-def _add_if_dir(add, folder: Path, title: str, min_age: timedelta, category: str) -> None:
+def _add_if_dir(
+    add,
+    folder: Path,
+    title: str,
+    min_age: timedelta,
+    category: str,
+    *,
+    regenerable: bool = True,
+) -> None:
     if not folder.is_dir() or folder.is_symlink():
         return
     add(
@@ -1160,6 +1386,7 @@ def _add_if_dir(add, folder: Path, title: str, min_age: timedelta, category: str
             min_age=min_age,
             mode="delete",
             category=category,
+            regenerable=regenerable,
         )
     )
 
@@ -1190,6 +1417,19 @@ def _add_browser_caches(add, base: Path, browser: str, title: str, min_age: time
                         category="browser-cache",
                     )
                 )
+    for rel in _BROWSER_CACHE_RELS:
+        cache_root = base / rel
+        if cache_root.is_dir() and not cache_root.is_symlink():
+            add(
+                JunkTarget(
+                    id=f"{browser}:direct:{rel}",
+                    title=f"{title} — {rel}",
+                    root=cache_root,
+                    min_age=min_age,
+                    mode="delete",
+                    category="browser-cache",
+                )
+            )
     for rel in _BROWSER_TOP_LEVEL:
         cache_root = base / rel
         if cache_root.is_dir() and not cache_root.is_symlink():
@@ -1235,6 +1475,7 @@ def _consider_file(
     target: JunkTarget,
     now: datetime,
     exclusions: Exclusions | None = None,
+    notes: list[str] | None = None,
 ) -> tuple[JunkFile | None, bool]:
     """Trả về file sẽ dọn, và cờ file bị loại trừ dù đủ điều kiện xoá."""
     if path.is_symlink():
@@ -1252,8 +1493,13 @@ def _consider_file(
     excluded = exclusions is not None and exclusions.hit(path)
     if _is_protected_file(path) or _has_protected_component(path, target.root):
         return None, False
-    mtime = datetime.fromtimestamp(st.st_mtime, tz=timezone.utc)
-    age = now - mtime
+    if target.category == "trash":
+        basis = _trash_deleted_at(path, target.root)
+        if basis is None:
+            return None, False
+    else:
+        basis = datetime.fromtimestamp(st.st_mtime, tz=timezone.utc)
+    age = now - basis
     mode = target.mode
     if mode == "logs":
         if not _is_log_name(path.name):
@@ -1275,6 +1521,10 @@ def _consider_file(
             return None, False
         if excluded:
             return None, True
+        if _probe_busy(path):
+            if notes is not None:
+                notes.append(f"{path}: đang bị khoá, không tính vào dung lượng sẽ giải phóng")
+            return None, False
         return _file(path, target, st.st_size, "delete", 0), False
     unexpected: Mode = mode
     raise RuntimeError(f"chế độ không hỗ trợ: {unexpected}")
@@ -1351,14 +1601,80 @@ def _owned_by_me(st: os.stat_result, owner_uid: int | None) -> bool:
     return st.st_uid == getuid()
 
 
+def _probe_busy(path: Path) -> bool:
+    """Chỉ nhận file đang bị giữ theo kiểu không mở được. Thiếu quyền ghi không tính là khoá."""
+    flags = os.O_RDONLY
+    if hasattr(os, "O_NOFOLLOW"):
+        flags |= os.O_NOFOLLOW
+    try:
+        fd = os.open(path, flags)
+    except OSError as exc:
+        winerror = getattr(exc, "winerror", None)
+        if winerror in {32, 33}:
+            return True
+        return exc.errno in _BUSY_ERRNOS
+    else:
+        os.close(fd)
+        return False
+
+
+def _trash_deleted_at(path: Path, root: Path) -> datetime | None:
+    """Ngày bỏ vào thùng. Không có ngày thì giữ file, không dùng mtime của nội dung."""
+    info: Path | None
+    if root.name.casefold() == "files":
+        info = root.parent / "info" / f"{path.name}.trashinfo"
+    elif root.name.casefold() == "info" and path.name.casefold().endswith(".trashinfo"):
+        info = path
+    else:
+        try:
+            return datetime.fromtimestamp(path.stat().st_mtime, tz=timezone.utc)
+        except OSError:
+            return None
+    if info is None or info.is_symlink() or not info.is_file():
+        return None
+    parsed = _deletion_date(info)
+    if parsed is not None:
+        return parsed
+    try:
+        return datetime.fromtimestamp(info.stat().st_mtime, tz=timezone.utc)
+    except OSError:
+        return None
+
+
+def _deletion_date(info: Path) -> datetime | None:
+    try:
+        text = info.read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        return None
+    if len(text) > 64 * 1024:
+        text = text[: 64 * 1024]
+    for line in text.splitlines():
+        if not line.startswith("DeletionDate="):
+            continue
+        raw = line.split("=", 1)[1].strip()
+        try:
+            naive = datetime.strptime(raw, "%Y-%m-%dT%H:%M:%S")
+        except ValueError:
+            return None
+        local = datetime.now().astimezone().tzinfo
+        if local is None:
+            return naive.replace(tzinfo=timezone.utc)
+        return naive.replace(tzinfo=local)
+    return None
+
+
 def _dedupe(items: list[JunkFile]) -> list[JunkFile]:
     seen: set[str] = set()
     unique: list[JunkFile] = []
     for item in sorted(items, key=lambda row: str(row.path)):
         try:
-            key = str(item.path.resolve())
+            st = item.path.stat()
+            key = f"{st.st_dev}:{st.st_ino}"
         except OSError:
-            key = str(item.path)
+            try:
+                key = str(item.path.resolve())
+            except OSError:
+                key = str(item.path)
         if key in seen:
             continue
         seen.add(key)
@@ -1418,6 +1734,8 @@ def apply_age_floors(targets: list[JunkTarget], hours: dict[str, int]) -> list[J
             continue
         if chosen < floor:
             chosen = floor
+        if chosen > _MAX_AGE_HOURS:
+            chosen = _MAX_AGE_HOURS
         updated.append(replace(target, min_age=max(target.min_age, timedelta(hours=chosen))))
     return updated
 
@@ -1601,7 +1919,7 @@ def category_choices(
         elif only_set is not None and key not in only_set:
             enabled, reason = False, "ngoài --only"
         elif key not in present:
-            enabled, reason = True, "không có thư mục này trên máy"
+            enabled, reason = False, "không có thư mục này trên máy"
         else:
             enabled, reason = True, "bật"
         files, size = counts.get(key, (0, 0))
@@ -1678,13 +1996,14 @@ def list_largest(
         if size <= 0:
             return
         try:
-            key = str(path.resolve())
+            st_id = path.stat()
+            identity = f"{st_id.st_dev}:{st_id.st_ino}"
         except OSError:
             return
-        if key in seen:
+        if identity in seen:
             return
-        seen.add(key)
-        entry = (size, key, disposition, note, age_days)
+        seen.add(identity)
+        entry = (size, str(path), disposition, note, age_days)
         if len(heap) < capped:
             heapq.heappush(heap, entry)
             return
@@ -1724,13 +2043,15 @@ def list_largest(
                     continue
                 if not stat.S_ISREG(st.st_mode) or not contained(path, target.root):
                     continue
+                if target.only_owned and not _owned_by_me(st, target.owner_uid):
+                    continue
                 try:
-                    key = str(path.resolve())
+                    path_key = str(path.resolve())
                 except OSError:
                     continue
                 age_days = _age_days(st.st_mtime)
-                if key in planned:
-                    consider(path, st.st_size, "sẽ dọn", planned[key].title, age_days)
+                if path_key in planned:
+                    consider(path, st.st_size, "sẽ dọn", planned[path_key].title, age_days)
                 elif _is_protected_file(path):
                     consider(path, st.st_size, "giữ", "file được bảo vệ", age_days)
                 else:
@@ -1895,23 +2216,30 @@ def _quarantine_one(item: JunkFile, quarantine_dir: Path, now: datetime) -> None
     meta = blobs / f"{entry_id}.json"
     if blob.exists() or meta.exists() or blob.is_symlink() or meta.is_symlink():
         raise OSError("bản cách ly đã tồn tại")
+    original = str(item.path.resolve())
+    root = str(item.root.resolve())
+    _move_aside(item.path, blob)
     record = {
         "id": entry_id,
-        "original": str(item.path.resolve()),
-        "root": str(item.root.resolve()),
-        "size": item.size,
+        "original": original,
+        "root": root,
+        "size": blob.stat().st_size,
         "quarantined_at": _stamp(now),
         "category": item.category,
         "target_id": item.target_id,
     }
-    _write_json_atomic(meta, record)
     try:
-        _move_aside(item.path, blob)
+        _write_json_atomic(meta, record)
     except OSError:
+        if not item.path.exists():
+            try:
+                os.rename(blob, item.path)
+            except OSError:
+                blob.unlink(missing_ok=True)
+        else:
+            blob.unlink(missing_ok=True)
         meta.unlink(missing_ok=True)
         raise
-    record["size"] = blob.stat().st_size
-    _write_json_atomic(meta, record)
 
 
 def _move_aside(src: Path, dest: Path) -> None:
@@ -1921,11 +2249,10 @@ def _move_aside(src: Path, dest: Path) -> None:
     except OSError as exc:
         if exc.errno != errno.EXDEV:
             raise
-    shutil.copyfile(src, dest)
-    if dest.stat().st_size != src.stat().st_size:
-        dest.unlink(missing_ok=True)
-        raise OSError("bản cách ly không khớp kích thước")
     try:
+        shutil.copyfile(src, dest)
+        if dest.stat().st_size != src.stat().st_size:
+            raise OSError("bản cách ly không khớp kích thước")
         src.unlink()
     except OSError:
         dest.unlink(missing_ok=True)
@@ -1964,7 +2291,7 @@ def purge_quarantine(
     if not quarantine_dir_is_safe(quarantine_dir, project_root):
         return 0, 0
     moment = now if now.tzinfo is not None else now.replace(tzinfo=timezone.utc)
-    cutoff = moment - timedelta(days=max(1, retention_days))
+    cutoff = moment - timedelta(days=bound_retention_days(retention_days))
     removed = 0
     freed = 0
     for record in _quarantine_records(quarantine_dir):
@@ -2016,7 +2343,32 @@ def restore_quarantine(
     return result
 
 
+def _drop_records_without_blob(quarantine_dir: Path) -> None:
+    """JSON không có blob là lần cách ly dở. Bỏ metadata để kho không trỏ vào file mất."""
+    blobs = quarantine_dir / "blobs"
+    if not blobs.is_dir() or blobs.is_symlink():
+        return
+    try:
+        children = list(blobs.iterdir())
+        blob_root = blobs.resolve()
+    except OSError:
+        return
+    for child in children:
+        if child.is_symlink() or child.suffix != ".json" or not child.is_file():
+            continue
+        try:
+            if child.parent.resolve() != blob_root:
+                continue
+        except OSError:
+            continue
+        blob = blobs / child.stem
+        if blob.is_file() and not blob.is_symlink():
+            continue
+        child.unlink(missing_ok=True)
+
+
 def _quarantine_records(quarantine_dir: Path) -> list[QuarantineRecord]:
+    _drop_records_without_blob(quarantine_dir)
     blobs = quarantine_dir / "blobs"
     if not blobs.is_dir() or blobs.is_symlink():
         return []

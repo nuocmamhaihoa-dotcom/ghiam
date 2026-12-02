@@ -14,10 +14,12 @@ from rich.table import Table
 from sqlalchemy import func, select
 
 from fb_poller.cleaner import (
+    ApplyResult,
     CleanReport,
-    apply_plan,
-    category_catalog,
     _apply_by_volume,
+    apply_plan,
+    bound_retention_days,
+    category_catalog,
     disk_status,
     format_bytes,
     list_quarantine,
@@ -38,6 +40,7 @@ from fb_poller.pc_maintenance import (
     load_rule_file,
     parse_crontab,
     read_user_crontab,
+    redact_command,
     startup_payload,
     system_payload,
     vacuum_databases,
@@ -260,12 +263,13 @@ def clean_cmd(
     only: str = typer.Option("", "--only", help="Chỉ các nhóm, cách nhau bởi dấu phẩy. --list-rules để xem."),
     skip: str = typer.Option("", "--skip", help="Bỏ các nhóm, cách nhau bởi dấu phẩy."),
     exclude: Optional[list[str]] = typer.Option(None, "--exclude", help="Thêm loại trừ. Có thể lặp. Không gỡ bảo vệ có sẵn."),
-    min_temp_hours: int = typer.Option(24, min=1, help="Chỉ xoá file tạm cũ hơn số giờ này."),
-    log_keep_days: int = typer.Option(7, min=1, help="Giữ log poller mới hơn số ngày này."),
-    cache_min_hours: int = typer.Option(1, min=0, help="Chỉ xoá cache trình duyệt cũ hơn số giờ này."),
+    min_temp_hours: int = typer.Option(24, min=24, help="Chỉ xoá file tạm cũ hơn số giờ này."),
+    log_keep_days: int = typer.Option(7, min=7, help="Giữ log poller mới hơn số ngày này."),
+    cache_min_hours: int = typer.Option(1, min=1, help="Chỉ xoá cache trình duyệt cũ hơn số giờ này."),
     top: int = typer.Option(8, min=0, max=100, help="Số file lớn nhất cần in."),
     quarantine: bool = typer.Option(True, "--quarantine/--no-quarantine", help="Chuyển vào kho cách ly thay vì xoá hẳn."),
-    retention_days: int = typer.Option(3, min=1, help="Giữ bản cách ly từng này ngày, rồi mới xoá hẳn."),
+    retention_days: int = typer.Option(3, min=3, max=3650, help="Giữ bản cách ly từng này ngày, rồi mới xoá hẳn."),
+    journal_size_mb: int = typer.Option(200, min=50, max=10240, help="Giữ journal tối đa từng này MB khi có --system."),
     vacuum: bool = typer.Option(False, "--vacuum", help="Thu nhỏ SQLite trong data/ và control_data/ khi không bị khoá."),
     system: bool = typer.Option(False, "--system", help="Xoá gói apt đã tải và gọi journalctl --vacuum-size. Không dùng sudo."),
     startup: bool = typer.Option(False, "--startup", help="Liệt kê mọi mục tự chạy. Lệnh không tắt mục nào."),
@@ -278,9 +282,9 @@ def clean_cmd(
 ) -> None:
     """Dọn file tạm, cache trình duyệt và log cũ để PC chạy ổn định."""
     rules = load_rule_file(ROOT / "data" / "clean-rules.json")
-    effective_retention = retention_days
+    effective_retention = bound_retention_days(retention_days)
     if rules.retention_days is not None:
-        effective_retention = max(retention_days, rules.retention_days)
+        effective_retention = bound_retention_days(max(retention_days, rules.retention_days))
     if list_rules:
         _print_rules(rules, retention_days=effective_retention)
         return
@@ -288,10 +292,12 @@ def clean_cmd(
     if list_quarantine_flag:
         _print_quarantine_list(quarantine_dir, retention_days=effective_retention, json_out=json_out)
         return
-    if (restore or restore_id) and apply:
-        console.print("[yellow]Chọn một việc: --restore hoặc --apply.[/yellow]")
+    if (restore or restore_id) and (apply or purge):
+        console.print("[yellow]Chọn một việc: --restore, --apply, hoặc --purge-quarantine.[/yellow]")
         raise typer.Exit(code=2)
     if restore or restore_id:
+        if not yes and not _confirm_restore(bool(restore_id)):
+            raise typer.Exit(code=2)
         restored = restore_quarantine(
             quarantine_dir,
             project_root=ROOT,
@@ -332,12 +338,8 @@ def clean_cmd(
         raise typer.Exit(code=2) from exc
     report.plan.warnings.extend(rules.warnings)
     startup_rows = list_startup(Path.home(), platform=os.name, include_system=True)
-    if os.name != "nt":
-        crontab_rows = parse_crontab(read_user_crontab())
-        if startup:
-            startup_rows.extend(crontab_rows)
-        else:
-            startup_rows.extend(row for row in crontab_rows if row.keeps_poller)
+    if startup and os.name != "nt":
+        startup_rows.extend(parse_crontab(read_user_crontab()))
     vacuum_rows: list[VacuumResult] | None = None
     system_report: SystemReport | None = None
     if vacuum:
@@ -348,37 +350,56 @@ def clean_cmd(
 
     disk_ready = _volume_ready(ROOT, when_low=when_low)
     will_change = bool(report.plan.items) or ((vacuum or system) and disk_ready)
-    if apply and report.skipped_reason is None and will_change:
+    file_change = apply and report.skipped_reason is None and will_change
+    purge_only = apply and quarantine and not file_change and _quarantine_has_expired(
+        quarantine_dir,
+        retention_days=effective_retention,
+    )
+    if file_change or purge_only:
         if not yes and not _confirm_clean(
             report,
             quarantine=quarantine,
             retention_days=effective_retention,
-            vacuum=vacuum,
-            system=system,
+            vacuum=vacuum and file_change,
+            system=system and file_change,
+            purge_only=purge_only,
         ):
             raise typer.Exit(code=2)
-        level = None if report.disk is None else report.disk.level
-        if when_low:
-            report.applied = _apply_by_volume(
-                report.plan,
-                quarantine_dir=quarantine_dir if quarantine else None,
-                project_root=ROOT,
-                retention_days=effective_retention,
-                now=None,
-            )
+        if file_change:
+            level = None if report.disk is None else report.disk.level
+            if when_low:
+                report.applied = _apply_by_volume(
+                    report.plan,
+                    quarantine_dir=quarantine_dir if quarantine else None,
+                    project_root=ROOT,
+                    retention_days=effective_retention,
+                    now=None,
+                )
+            else:
+                report.applied = apply_plan(
+                    report.plan,
+                    quarantine_dir=quarantine_dir if quarantine else None,
+                    project_root=ROOT,
+                    disk_level=level,
+                    retention_days=effective_retention,
+                )
         else:
-            report.applied = apply_plan(
-                report.plan,
-                quarantine_dir=quarantine_dir if quarantine else None,
+            removed, freed = purge_quarantine(
+                quarantine_dir,
                 project_root=ROOT,
-                disk_level=level,
+                now=datetime.now(timezone.utc),
                 retention_days=effective_retention,
             )
-        if vacuum and disk_ready:
-            free_after = None if report.disk is None else report.disk.free
+            report.applied = ApplyResult(purged_files=removed, bytes_purged=freed, bytes_freed=freed)
+        if file_change and vacuum and disk_ready:
+            free_after = _fresh_free(ROOT)
             vacuum_rows = vacuum_databases(ROOT, apply=True, free_bytes=free_after)
-        if system and system_report is not None and disk_ready:
-            system_report = apply_system(system_report, apt_archives=Path("/var/cache/apt/archives"))
+        if file_change and system and system_report is not None and disk_ready:
+            system_report = apply_system(
+                system_report,
+                apt_archives=Path("/var/cache/apt/archives"),
+                journal_limit_bytes=journal_size_mb * 1024 * 1024,
+            )
         applied = report.applied
         remember_quietly(
             summary=(
@@ -546,6 +567,30 @@ def _groups(raw: str) -> set[str] | None:
     return parts or None
 
 
+def _confirm_restore(single: bool) -> bool:
+    if not sys.stdin.isatty():
+        console.print("[yellow]Chưa trả file.[/yellow] Thêm --yes khi chạy không có người trực.")
+        return False
+    scope = "một bản" if single else "mọi bản trong kho"
+    return typer.confirm(f"Trả {scope} từ kho cách ly về chỗ cũ. Tiếp tục?")
+
+
+def _quarantine_has_expired(quarantine_dir: Path, *, retention_days: int) -> bool:
+    now = datetime.now(timezone.utc)
+    for record in list_quarantine(quarantine_dir, project_root=ROOT):
+        if (now - record.quarantined_at).days >= retention_days:
+            return True
+    return False
+
+
+def _fresh_free(path: Path) -> int | None:
+    try:
+        probe = path if path.exists() else path.parent
+        return disk_status(probe).free
+    except OSError:
+        return None
+
+
 def _confirm_clean(
     report: CleanReport,
     *,
@@ -553,21 +598,24 @@ def _confirm_clean(
     retention_days: int,
     vacuum: bool,
     system: bool,
+    purge_only: bool = False,
 ) -> bool:
     if not sys.stdin.isatty():
         console.print("[yellow]Chưa dọn.[/yellow] Thêm --yes khi chạy không có người trực.")
         return False
+    if purge_only:
+        return typer.confirm(f"Xoá bản cách ly đã quá {retention_days} ngày. Tiếp tục?")
     bits: list[str] = []
     if report.plan.items:
         bits.append(f"{len(report.plan.items)} file rác, khoảng {format_bytes(report.plan.reclaimable_bytes())}")
     if vacuum:
         bits.append("thu nhỏ SQLite nếu file không bị khoá")
     if system:
-        bits.append("xoá gói .deb đã tải và thu journal nếu có quyền")
+        bits.append("xoá gói đã tải và thu journal nếu có quyền")
     detail = "; ".join(bits)
     level = None if report.disk is None else report.disk.level
     if quarantine and level == "critical":
-        where = f"Ổ đang nguy kịch: file tạo lại được bị xoá hẳn, log được cách ly {retention_days} ngày"
+        where = f"Ổ đang nguy kịch: file tạo lại được bị xoá hẳn, log và thùng rác được cách ly {retention_days} ngày"
     elif quarantine:
         where = f"File xoá được chuyển vào data/clean-quarantine, giữ {retention_days} ngày"
     else:
@@ -715,10 +763,10 @@ def _print_clean(
         _print_vacuum(vacuum_rows)
     if system_report is not None:
         _print_system(system_report)
-    for note in report.plan.warnings[:8]:
+    for note in report.plan.warnings[:30]:
         console.print(f"[yellow]{note}[/yellow]")
-    if len(report.plan.warnings) > 8:
-        console.print(f"[yellow]... và {len(report.plan.warnings) - 8} cảnh báo khác[/yellow]")
+    if len(report.plan.warnings) > 30:
+        console.print(f"[yellow]... và {len(report.plan.warnings) - 30} cảnh báo khác[/yellow]")
     console.print("Giữ nguyên: cookie, mật khẩu, database, .env, URL/proxy, mã nguồn, bộ cài Playwright.")
     if quarantine:
         console.print(f"Kho hoàn tác: data/clean-quarantine, giữ {retention_days} ngày. Trả lại: fb-poller clean --restore")
@@ -758,7 +806,7 @@ def _print_startup(rows: list[StartupEntry], *, show_all: bool) -> None:
     if poller:
         console.print("Mục tự chạy đang giữ poller — lệnh này không tắt:")
         for row in poller:
-            console.print(f"  {row.source}: {row.name} — {row.command}")
+            console.print(f"  {row.source}: {row.name} — {redact_command(row.command)}")
     elif show_all:
         console.print("Không thấy mục tự chạy nào gắn với fb-poller.")
     if not show_all:
@@ -774,7 +822,7 @@ def _print_startup(rows: list[StartupEntry], *, show_all: bool) -> None:
     table.add_column("Tên")
     table.add_column("Lệnh")
     for row in rows:
-        table.add_row(row.source, "có" if row.enabled else "không", row.name, row.command)
+        table.add_row(row.source, "có" if row.enabled else "không", row.name, redact_command(row.command))
     console.print(table)
 
 
@@ -795,7 +843,9 @@ def _print_system(report: SystemReport) -> None:
     deb_bytes = sum(item.size for item in report.debs)
     console.print(
         f"Apt: {len(report.debs)} gói đã tải ({format_bytes(deb_bytes)}), "
-        f"đã xoá {report.deleted_debs} ({format_bytes(report.bytes_freed)})."
+        f"đã xoá {report.deleted_debs} deb, {report.deleted_rpms} rpm, "
+        f"{report.deleted_pacman} pacman, {report.deleted_snaps} snap "
+        f"({format_bytes(report.bytes_freed)} kể cả journal thu được)."
     )
     console.print(f"Journal user: {report.user_journal_status}. {report.user_journal_detail}")
     console.print(f"Journal hệ thống: {format_bytes(report.journal_bytes)} — {report.journal_status}. {report.journal_detail}")
