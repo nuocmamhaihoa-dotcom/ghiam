@@ -84,6 +84,8 @@ class ApiTests(unittest.TestCase):
         self.assertIn("close-sidebar", page.text)
         self.assertIn("top-new", page.text)
         self.assertIn("Máy tự tìm lệnh", page.text)
+        self.assertIn("ui-2026-12-02-mobile", page.text)
+        self.assertIn("no-store", page.headers.get("cache-control", ""))
         self.assertNotIn("Đang chờ PC", page.text)
         self.assertNotIn("PC: chưa rõ", page.text)
         self.assertNotIn("user-token", page.text)

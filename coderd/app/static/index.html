@@ -4,6 +4,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="theme-color" content="#ffffff">
 <title>coderd</title>
+<!-- ui-2026-12-02-mobile -->
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%23111111'/%3E%3Ctext x='16' y='21' text-anchor='middle' font-size='16' fill='white' font-family='system-ui'%3Ec%3C/text%3E%3C/svg%3E">
 <style>
   :root {
@@ -120,6 +121,7 @@
     display: block;
     width: 100%;
     max-width: 100%;
+    min-width: 0;
     text-align: left;
     border: 0;
     background: transparent;
@@ -595,17 +597,20 @@ async function refreshMessages() {
   }
 }
 
+function friendlyLabel(raw) {
+  const text = String(raw || "").replace(/\s+/g, " ").trim();
+  if (!text || /PC/i.test(text) || text.includes("chưa rõ")) {
+    return isMobile() ? "Sẵn sàng" : "Máy chủ độc lập";
+  }
+  if (isMobile()) return "Sẵn sàng";
+  return text;
+}
+
 async function refreshWorker() {
   const response = await fetch("/v1/status", {headers: headers()});
-  if (!response.ok) return;
-  const status = await response.json();
-  const label = status.label || "Máy đang mở";
-  workerEl.textContent = label;
-  if (isMobile() && (label.includes("độc lập") || label.includes("sẵn sàng"))) {
-    topStatus.textContent = "Sẵn sàng";
-  } else {
-    topStatus.textContent = label;
-  }
+  const label = response.ok ? friendlyLabel((await response.json()).label) : friendlyLabel("");
+  workerEl.textContent = isMobile() ? "Máy chủ độc lập" : label;
+  topStatus.textContent = isMobile() ? "Sẵn sàng" : label;
 }
 
 async function refreshAll() {

@@ -100,6 +100,9 @@ def create_app() -> FastAPI:
     @application.get("/", response_class=HTMLResponse)
     def home() -> HTMLResponse:
         response = HTMLResponse(PAGE.read_text(encoding="utf-8"))
+        response.headers["Cache-Control"] = "no-store, no-cache, must-revalidate, max-age=0"
+        response.headers["Pragma"] = "no-cache"
+        response.headers["Expires"] = "0"
         token = os.environ.get("AUTH_TOKEN", "")
         if token:
             response.set_cookie(
