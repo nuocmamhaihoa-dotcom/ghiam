@@ -26,7 +26,7 @@ import urllib.request
 import zipfile
 from pathlib import Path
 
-CONNECTOR_VERSION = 9
+CONNECTOR_VERSION = 10
 # Trần tài nguyên của PC. Máy chủ không đặt biến này nên máy chủ vẫn dùng hết nhân.
 PC_HEADROOM = 0.8
 # Video chờ đọc nằm trên đĩa PC, tối đa 50 GB. Video đang đọc không tính vào mức này.
@@ -892,17 +892,23 @@ def _sights(frames) -> list[dict]:
         tapped = str(getattr(frame, "tapped", "") or "").strip()
         if tapped:
             phones.append(tapped)
-        if handle and handle not in seen:
-            seen.add(handle)
+        handle_key = f"h:{handle.casefold()}" if handle else ""
+        if handle_key and handle_key not in seen:
+            seen.add(handle_key)
             found.append({"phone": "", "at": at, "handle": handle})
         for phone in phones:
-            if not phone or phone in seen:
+            digits = "".join(ch for ch in phone if ch.isdigit())
+            phone_key = f"p:{digits or phone}"
+            if not phone or phone_key in seen:
                 continue
-            seen.add(phone)
+            seen.add(phone_key)
             found.append({"phone": phone, "at": at, "handle": ""})
-            if len(found) >= 2000:
-                return found
-    return found
+    if len(found) <= 4000:
+        return found
+    if len(found) == 1:
+        return found
+    step = (len(found) - 1) / (4000 - 1)
+    return [found[round(index * step)] for index in range(4000)]
 
 
 def _payload(result, frames=None) -> dict:

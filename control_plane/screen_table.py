@@ -14,6 +14,8 @@ import unicodedata
 from dataclasses import dataclass, field
 from difflib import SequenceMatcher
 
+from control_plane.phone_vn import normalize_vn
+
 
 SKIP_FOLDED = {
     "thong bao he thong",
@@ -82,7 +84,7 @@ def _row_score(row: Row) -> tuple[int, int, int]:
 
 
 def name_extends(saved: str, fresh: str) -> bool:
-    """Tên đã có là phần đầu của tên mới, phần thêm là chữ. «An» không thành «Anh» hay «An 123»."""
+    """Tên đã có là phần đầu của tên mới, phần thêm là chữ. «An» không thành «Anh»; «An 123» không được."""
     saved_name = " ".join(unicodedata.normalize("NFC", str(saved or "")).split())
     fresh_name = " ".join(unicodedata.normalize("NFC", str(fresh or "")).split())
     if not saved_name or not fresh_name or saved_name == fresh_name:
@@ -99,7 +101,13 @@ def name_extends(saved: str, fresh: str) -> bool:
             letters += 1
         elif char not in " -'’":
             return False
-    return letters >= 2
+    return letters >= 1
+
+
+def _phone_merge_key(phone: str) -> str:
+    """Khóa gộp hai lần đọc. Số viết khác kiểu vẫn một dòng."""
+    text = " ".join(unicodedata.normalize("NFC", str(phone or "")).split())
+    return normalize_vn(text) or text
 
 
 def _combine_row(old: Row, new: Row) -> Row:
@@ -117,7 +125,7 @@ def merge_tables(first: Table, second: Table) -> Table:
     """Gộp hai lần đọc. Cùng một số thì giữ @id và tên dài hơn nếu tên mới nối tiếp tên cũ."""
     chosen: dict[str, Row] = {}
     for row in list(first.rows) + list(second.rows):
-        phone = row.phone
+        phone = _phone_merge_key(row.phone)
         if not phone:
             continue
         old = chosen.get(phone)
@@ -125,7 +133,7 @@ def merge_tables(first: Table, second: Table) -> Table:
     reviews: list[Review] = []
     seen_review: set[tuple[str, str]] = set()
     for item in list(first.review) + list(second.review):
-        if item.phone and item.phone in chosen:
+        if item.phone and _phone_merge_key(item.phone) in chosen:
             continue
         key = (item.phone, item.username)
         if key in seen_review:
@@ -134,11 +142,12 @@ def merge_tables(first: Table, second: Table) -> Table:
         reviews.append(item)
     opened: dict[str, Unopened] = {}
     for item in list(first.unopened) + list(second.unopened):
-        if not item.phone or item.phone in chosen:
+        phone = _phone_merge_key(item.phone)
+        if not phone or phone in chosen:
             continue
-        previous = opened.get(item.phone)
+        previous = opened.get(phone)
         if previous is None or name_extends(previous.name, item.name):
-            opened[item.phone] = item
+            opened[phone] = item
     return Table(rows=list(chosen.values()), review=reviews, unopened=list(opened.values()))
 
 

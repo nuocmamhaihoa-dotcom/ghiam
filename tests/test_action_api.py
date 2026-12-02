@@ -22,6 +22,8 @@ os.environ["CONTROL_DB"] = str(Path(_TMP) / "server.db")
 os.environ["CONTROL_TOKEN"] = "test-token"
 os.environ["CONTROL_PROXIES_FILE"] = str(Path(_TMP) / "proxies.txt")
 os.environ["CONTROL_PACKAGES_DIR"] = str(Path(_TMP) / "packages")
+os.environ["CONTROL_VIDEO_DB"] = str(Path(_TMP) / "video.db")
+os.environ["CONTROL_VIDEO_DIR"] = str(Path(_TMP) / "videos")
 os.environ["CONTROL_PROXY_CHECK_SEC"] = "86400"
 Path(_TMP, "proxies.txt").write_text("", encoding="utf-8")
 
@@ -31,14 +33,33 @@ from control_plane.app import _raw_transfer, app  # noqa: E402
 from control_plane.pc_connector import bundle_sha256  # noqa: E402
 from control_plane.pc_fleet import update_pc  # noqa: E402
 from control_plane.pc_reader import connector_template_sha256  # noqa: E402
-from control_plane.settings import settings  # noqa: E402
+from control_plane.settings import derive_secret, settings  # noqa: E402
 from control_plane import video_api as stats_api  # noqa: E402
+from control_plane import video_store as video_store_mod  # noqa: E402
 from control_plane.video_api import PC_TICKET, PC_TICKET_SECONDS, ticket_ok  # noqa: E402
+from control_plane.db import init_db as init_server_db  # noqa: E402
 from control_plane.video_store import begin_upload, commit_upload, connect, init_db, stats as video_stats  # noqa: E402
 
 
 def tearDownModule() -> None:
     shutil.rmtree(_TMP, ignore_errors=True)
+
+
+def _rebind_settings_from_env() -> None:
+    """Module test khác có thể import control_plane trước — gắn lại đường dẫn tạm."""
+    settings.data_dir = Path(os.environ["CONTROL_DATA_DIR"])
+    settings.packages_dir = Path(os.environ["CONTROL_PACKAGES_DIR"])
+    settings.db_path = Path(os.environ["CONTROL_DB"])
+    settings.video_db_path = Path(os.environ["CONTROL_VIDEO_DB"])
+    settings.video_dir = Path(os.environ["CONTROL_VIDEO_DIR"])
+    settings.proxies_file = Path(os.environ["CONTROL_PROXIES_FILE"])
+    settings.token = os.environ.get("CONTROL_TOKEN", "")
+    settings.page_token = os.environ.get("CONTROL_PAGE_TOKEN", "") or derive_secret(settings.token, "video-page")
+    settings.proxy_check_interval_sec = int(os.environ.get("CONTROL_PROXY_CHECK_SEC", "86400"))
+    settings.ensure_dirs()
+
+
+_rebind_settings_from_env()
 
 
 def _forget_stats_snapshot() -> None:
@@ -49,15 +70,54 @@ def _forget_stats_snapshot() -> None:
     stats_api._EMPLOYEE_CACHE.clear()
 
 
+def _reset_video_db() -> None:
+    """Mỗi test API dùng CSDL video sạch để không lẫn với module test khác."""
+    _rebind_settings_from_env()
+    db = settings.video_db_path
+    if db.exists():
+        db.unlink()
+    video_store_mod._READY.discard(str(db.resolve()))
+    init_db(db)
+    settings.video_dir.mkdir(parents=True, exist_ok=True)
+    partial = settings.video_dir / "partial"
+    if partial.exists():
+        shutil.rmtree(partial)
+
+
+def _reset_control_db() -> None:
+    """Nhật ký thao tác và danh bạ lưu — mỗi lớp test bắt đầu sạch."""
+    db = settings.db_path
+    for suffix in ("", "-wal", "-shm"):
+        path = Path(f"{db}{suffix}")
+        if path.exists():
+            path.unlink()
+    init_server_db(db)
+    tool_dir = settings.data_dir / "pc-tools"
+    if tool_dir.exists():
+        shutil.rmtree(tool_dir)
+
+
 class ActionApiTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls) -> None:
+        _forget_stats_snapshot()
+        _reset_control_db()
+        _reset_video_db()
+
     def setUp(self) -> None:
         _forget_stats_snapshot()
+        self._token = settings.token
+        self._page_token = settings.page_token
+        settings.token = "test-token"
+        settings.page_token = derive_secret("test-token", "video-page")
         self._client_cm = TestClient(app)
         self.client = self._client_cm.__enter__()
         self.headers = {"Authorization": "Bearer test-token"}
 
     def tearDown(self) -> None:
         self._client_cm.__exit__(None, None, None)
+        settings.token = self._token
+        settings.page_token = self._page_token
 
     def test_requires_token(self) -> None:
         response = self.client.get("/v1/actions")
@@ -791,14 +851,26 @@ class ActionApiTests(unittest.TestCase):
 
 
 class PcReaderApiTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls) -> None:
+        _forget_stats_snapshot()
+        _reset_control_db()
+        _reset_video_db()
+
     def setUp(self) -> None:
         _forget_stats_snapshot()
+        self._token = settings.token
+        self._page_token = settings.page_token
+        settings.token = "test-token"
+        settings.page_token = derive_secret("test-token", "video-page")
         self._client_cm = TestClient(app)
         self.client = self._client_cm.__enter__()
         self.headers = {"Authorization": "Bearer test-token"}
 
     def tearDown(self) -> None:
         self._client_cm.__exit__(None, None, None)
+        settings.token = self._token
+        settings.page_token = self._page_token
 
     def test_reader_zip_matches_the_files_on_disk(self) -> None:
         denied = self.client.get("/v1/pc/reader")

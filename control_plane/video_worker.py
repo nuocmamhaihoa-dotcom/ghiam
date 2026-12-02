@@ -40,6 +40,7 @@ from control_plane.video_store import (
     gap_times,
     offer_second_retry,
     offer_catchup_retry,
+    offer_third_retry,
     offer_second_pass,
     offer_third_pass,
     park_third_pass,
@@ -278,6 +279,8 @@ def _direction_three(db_path: Path, scan, path: Path, table: Table, frames: list
 
     Ảnh giữ đúng giây. Video hướng 1 đang chờ thì nhường trước khi tách khung.
     """
+    extra_table = None
+    extra_frames: list = []
     try:
         if fresh_video_waiting(db_path):
             raise YieldToFresh()
@@ -300,13 +303,19 @@ def _direction_three(db_path: Path, scan, path: Path, table: Table, frames: list
                 0.0,
                 clocks=clocks,
             )
-    except (BrokenExecutor, YieldToFresh):
+    except YieldToFresh:
+        if extra_table is None:
+            return table, frames
+        return merge_tables(table, extra_table), list(frames) + list(extra_frames)
+    except BrokenExecutor:
         raise
     except Exception as exc:
         print(
             f"Video {video_id} hướng 3 giữ lần 0,125 giây vì khung thiếu ô lỗi: {type(exc).__name__}",
             flush=True,
         )
+        return table, frames
+    if extra_table is None:
         return table, frames
     return merge_tables(table, extra_table), list(frames) + list(extra_frames)
 
@@ -323,12 +332,14 @@ def run_job(db_path: Path, job: dict[str, object], scan=scan_paths) -> str | Non
         make_room = lambda need: _free_for_frames(db_path, need)
         phase = catchup_phase(check)
         hold = _hold_for(db_path) if check in (PASS_SECOND, PASS_THIRD) else None
+        if hold is not None:
+            hold()
         if check == PASS_SECOND and _uses_reader(scan):
             table, frames = _read_one(
                 scan, path, progress, make_room, phase, also_phase=SECOND_EXTRA_PHASE, hold=hold
             )
         else:
-            table, frames = _read_one(scan, path, progress, make_room, phase)
+            table, frames = _read_one(scan, path, progress, make_room, phase, hold=hold)
         if check == PASS_THIRD and _uses_reader(scan):
             table, frames = _direction_three(db_path, scan, path, table, frames, progress, make_room, video_id)
         if not finish(db_path, video_id, table, lease=lease, frames=frames if _uses_reader(scan) else None):
@@ -433,6 +444,7 @@ def _feed(db_path: Path, pool: ProcessPoolExecutor, work_dir: Path, stop: thread
                         offer_second_pass(db_path) is None
                         and offer_second_retry(db_path) is None
                         and offer_third_pass(db_path) is None
+                        and offer_third_retry(db_path) is None
                     ):
                         offer_catchup_retry(db_path)
                 except Exception as exc:
@@ -525,6 +537,8 @@ def main() -> None:
                     threads[index] = start_feeder()
             time.sleep(2)
         stop.set()
+        for thread in threads:
+            thread.join(timeout=30)
     if restart:
         raise SystemExit(0)
     # Một tiến trình đọc chết giữa chừng làm hỏng cả nhóm. Thoát để systemd khởi động lại sạch sẽ.

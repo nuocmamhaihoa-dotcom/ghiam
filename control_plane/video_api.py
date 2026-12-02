@@ -316,7 +316,7 @@ class PcResultBody(BaseModel):
     rows: list[dict] = Field(default_factory=list)
     review: list[dict] = Field(default_factory=list)
     unopened: list[dict] = Field(default_factory=list)
-    sights: list[dict] = Field(default_factory=list, max_length=2000)
+    sights: list[dict] = Field(default_factory=list, max_length=4000)
     download_s: float | None = None
     read_s: float | None = None
 

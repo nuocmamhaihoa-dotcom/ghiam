@@ -35,7 +35,9 @@ from control_plane.video_store import (
     claim_pc,
     connect,
     defer_for_disk,
+    CATCHUP_EXTRA,
     CATCHUP_TRIES,
+    PASS_TRY_CAP,
     finish,
     gap_times,
     init_db,
@@ -47,6 +49,8 @@ from control_plane.video_store import (
     offer_second_pass,
     offer_second_retry,
     offer_third_pass,
+    offer_third_retry,
+    _result_by_phone,
     park_third_pass,
     pc_queue_ready,
     queue_order,
@@ -410,6 +414,16 @@ class ThirdPassTests(unittest.TestCase):
                 (stubborn,),
             )
         self.assertTrue(abandon_second_pass(self.db, stubborn, "phieu"))
+        self.assertEqual(CATCHUP_EXTRA, 2)
+        self.assertEqual(PASS_TRY_CAP, CATCHUP_TRIES + CATCHUP_EXTRA)
+        self.assertEqual(offer_second_retry(self.db), stubborn)
+        self.assertEqual(offer_third_pass(self.db), None)
+        with connect(self.db) as conn:
+            conn.execute(
+                "UPDATE videos SET status = 'running', lease = 'phieu' WHERE id = ?",
+                (stubborn,),
+            )
+        self.assertTrue(abandon_second_pass(self.db, stubborn, "phieu"))
         self.assertEqual(offer_third_pass(self.db), ready)
         self.assertEqual(offer_catchup_retry(self.db), None)
         with connect(self.db) as conn:
@@ -450,11 +464,13 @@ class ThirdPassTests(unittest.TestCase):
         still = still_command(Path("a.mp4"), Path("gap.jpg"), 1.25)
         self.assertEqual(still[still.index("-q:v") + 1], "2")
         self.assertIn("-frames:v", still)
+        self.assertIn("-threads", still)
         marker = still.index("-i")
-        self.assertIn("-ss", still[:marker])
+        self.assertNotIn("-ss", still[:marker])
         self.assertEqual(still[marker + 2], "-ss")
         early = still_command(Path("a.mp4"), Path("gap.jpg"), 0.05)
         self.assertEqual(early[early.index("-i") + 2], "-ss")
+        self.assertIn("0.080", lattice_filter([SECOND_PHASE, SECOND_EXTRA_PHASE]))
         self.assertEqual(still_moments(1.0), [0.875, 1.0, 1.125])
         self.assertEqual(still_moments(0.05), [0.05, 0.175])
         self.assertEqual(SECOND_EXTRA_PHASE, 0.375)
@@ -477,6 +493,12 @@ class ThirdPassTests(unittest.TestCase):
             Table(rows=[Row("0901111222", "An Nguyễn", "")]),
         )
         self.assertEqual(kept.rows, [Row("0901111222", "An Nguyễn", "@an")])
+        spaced = merge_tables(
+            Table(rows=[Row("0901111222", "An", "")]),
+            Table(rows=[Row("090 111 1222", "An Nguyễn", "@an")]),
+        )
+        self.assertEqual(len(spaced.rows), 1)
+        self.assertEqual(spaced.rows[0].username, "@an")
 
     def test_a_longer_name_is_kept_and_a_different_name_is_not(self) -> None:
         video_id = self._video("a.mp4", "running")
@@ -697,6 +719,31 @@ class ThirdPassTests(unittest.TestCase):
         found = {str(row["phone"]): (float(row["at"]), str(row["name"])) for row in rows}
         self.assertEqual(found["0901111222"], (1.0, "An Nguyễn"))
         self.assertEqual(found["0902222333"], (6.0, ""))
+        with connect(self.db) as conn:
+            conn.execute(
+                "UPDATE videos SET status = 'running', check_pass = ? WHERE id = ?",
+                (PASS_THIRD, video_id),
+            )
+        self.assertTrue(
+            finish(
+                self.db,
+                video_id,
+                Table(rows=[Row("0901111222", "An Nguyễn", ""), Row("0904444555", "", "")]),
+                frames=[
+                    FrameRead(kind="list", contacts=[Contact("0901111222", "An Nguyễn")], at=9.0),
+                    FrameRead(kind="list", contacts=[Contact("0904444555", "")], at=8.0),
+                ],
+            )
+        )
+        with connect(self.db) as conn:
+            after = conn.execute(
+                "SELECT phone, at FROM phone_times WHERE video_id = ? ORDER BY phone",
+                (video_id,),
+            ).fetchall()
+        kept_times = {str(row["phone"]): float(row["at"]) for row in after}
+        self.assertEqual(kept_times["0901111222"], 1.0)
+        self.assertEqual(kept_times["0902222333"], 6.0)
+        self.assertEqual(kept_times["0904444555"], 8.0)
 
     def test_every_unopened_number_from_a_later_pass_is_saved(self) -> None:
         video_id = self._video("a.mp4", "running", check_pass=PASS_SECOND)
@@ -710,6 +757,29 @@ class ThirdPassTests(unittest.TestCase):
         with connect(self.db) as conn:
             phones = [str(row["phone"]) for row in conn.execute("SELECT phone FROM results ORDER BY phone")]
         self.assertEqual(phones, ["0901111222", "0902222333"])
+
+    def test_a_review_row_is_saved_when_name_and_id_are_both_there(self) -> None:
+        video_id = self._video("xem.mp4", "running")
+        self.assertTrue(
+            finish(
+                self.db,
+                video_id,
+                Table(review=[Review("0901111222", "An", "", "@an", "cần xem")]),
+            )
+        )
+        with connect(self.db) as conn:
+            conn.execute(
+                "UPDATE videos SET status = 'running', check_pass = ? WHERE id = ?",
+                (PASS_SECOND, video_id),
+            )
+        self.assertTrue(finish(self.db, video_id, Table(rows=[Row("0901111222", "An", "@an")])))
+        with connect(self.db) as conn:
+            row = conn.execute(
+                "SELECT bucket, username, reason FROM results WHERE phone = '0901111222'"
+            ).fetchone()
+        self.assertEqual(int(row["bucket"]), 1)
+        self.assertEqual(str(row["username"]), "@an")
+        self.assertEqual(str(row["reason"]), "")
 
     def test_the_reader_build_is_visible_and_a_new_video_is_waiting(self) -> None:
         note_reader_build(self.db)
@@ -761,6 +831,38 @@ class ThirdPassTests(unittest.TestCase):
             outcome = run_job(self.db, job, functools.partial(scan_paths))
         self.assertEqual(outcome, "yield")
         self.assertEqual(self._flags(third)[:2], ("queued", PASS_THIRD))
+
+
+    def test_result_lookup_matches_spaced_phone(self) -> None:
+        video_id = self._video("lk.mp4", "running")
+        self.assertTrue(
+            finish(self.db, video_id, Table(rows=[Row("090 111 1222", "An", "@an")]))
+        )
+        with connect(self.db) as conn:
+            row = _result_by_phone(conn, "0901111222", "phone, name, username")
+        self.assertIsNotNone(row)
+        assert row is not None
+        self.assertEqual(str(row["phone"]), "090 111 1222")
+
+    def test_stats_counts_extra_pass_attempts(self) -> None:
+        vid = self._video("st.mp4", "done", second_done=1)
+        with connect(self.db) as conn:
+            conn.execute(
+                "UPDATE videos SET second_tries = 4, third_tries = 2 WHERE id = ?",
+                (vid,),
+            )
+        counted = stats(self.db)
+        self.assertEqual(counted["need_second"], 0)
+        self.assertEqual(counted["need_third"], 1)
+
+    def test_third_retry_queues_between_cap_and_tries(self) -> None:
+        vid = self._video("r3.mp4", "done", second_done=1)
+        with connect(self.db) as conn:
+            conn.execute(
+                "UPDATE videos SET third_tries = ? WHERE id = ?",
+                (CATCHUP_TRIES, vid),
+            )
+        self.assertEqual(offer_third_retry(self.db), vid)
 
 
 if __name__ == "__main__":

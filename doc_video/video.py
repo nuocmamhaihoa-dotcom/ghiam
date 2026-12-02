@@ -324,6 +324,10 @@ THIRD_PHASE = 0.125
 SECOND_EXTRA_PHASE = 0.375
 # Hướng 3 đọc lại một số đã thấy: đúng mốc đó và hai mốc cách 0,125 giây.
 GAP_STILL = 0.125
+# Cửa sổ chọn khung nguồn. 0,08 giây bắt được video 15 khung/giây; 30 khung/giây vẫn một khung.
+SELECT_WINDOW = 0.080
+# Hai khung lattice cách nhau chừng này thì giữ cả hai, dù ảnh gần giống.
+LATTICE_KEEP_GAP = 0.10
 
 
 def still_moments(at: float) -> list[float]:
@@ -337,19 +341,29 @@ def still_moments(at: float) -> list[float]:
 
 
 def still_command(video: Path, dest: Path, at: float) -> list[str]:
-    """Một khung tại đúng giây. Tua nhanh tới trước mốc một giây, rồi giải mã tới đúng giây.
+    """Một khung tại đúng giây. -ss sau -i để không lệch theo khung khóa.
 
-    -ss đứng trước -i chỉ tới khung khóa gần nhất. Đặt -ss sau -i để không lấy nhầm khung.
+    Không tua thô trước -i: GOP 1–2 giây làm khung lệch đúng từng đó.
     Cùng chất lượng -q:v 2. Không đổi lệnh fps của hướng 1.
     """
     moment = max(0.0, float(at))
-    coarse = max(0.0, moment - 1.0)
-    fine = moment - coarse
-    command = ["ffmpeg", "-hide_banner", "-loglevel", "error"]
-    if coarse > 0:
-        command += ["-ss", f"{coarse:.3f}"]
-    command += ["-i", str(video), "-ss", f"{fine:.3f}", "-frames:v", "1", "-q:v", "2", str(dest)]
-    return command
+    return [
+        "ffmpeg",
+        "-hide_banner",
+        "-loglevel",
+        "error",
+        "-threads",
+        str(ffmpeg_thread_count()),
+        "-i",
+        str(video),
+        "-ss",
+        f"{moment:.3f}",
+        "-frames:v",
+        "1",
+        "-q:v",
+        "2",
+        str(dest),
+    ]
 
 
 def gap_moments(times: list[float]) -> list[float]:
@@ -364,7 +378,7 @@ def gap_moments(times: list[float]) -> list[float]:
 
 def gap_filter(moments: list[float]) -> str:
     """Lọc đúng từng giây, không tua theo khung khóa."""
-    return "+".join(f"lt(abs(t-{moment:.3f})\\,0.040)" for moment in moments)
+    return "+".join(f"lt(abs(t-{moment:.3f})\\,{SELECT_WINDOW:.3f})" for moment in moments)
 
 
 # Mỗi lần ffmpeg lấy từng này mốc. Mốc còn lại chạy lần sau, không bỏ số.
@@ -374,24 +388,30 @@ GAP_STILL_BATCH = 400
 def _closest_moments(
     found: list[tuple[Path, float]], moments: list[float]
 ) -> list[tuple[Path, float]]:
-    """Mỗi mốc giữ một khung gần nhất. Khung lệch quá 0,08 giây thì bỏ."""
+    """Mỗi mốc giữ một khung gần nhất. Giữ giây thật của ảnh. Khung lệch quá cửa sổ thì bỏ."""
     chosen: list[tuple[Path, float]] = []
     used: set[int] = set()
     for target in moments:
         best: tuple[int, Path, float] | None = None
-        best_gap = 0.08
+        best_gap = SELECT_WINDOW
         for index, (path, at) in enumerate(found):
             if index in used:
                 continue
             gap = abs(at - target)
-            if gap < best_gap or (best is not None and gap == best_gap and at < best[2]):
+            if gap > SELECT_WINDOW:
+                continue
+            if best is None or gap < best_gap or (gap == best_gap and at < best[2]):
                 best_gap = gap
                 best = (index, path, at)
         if best is None:
             continue
         used.add(best[0])
-        chosen.append((best[1], target))
+        chosen.append((best[1], best[2]))
     chosen.sort(key=lambda item: item[1])
+    kept_paths = {path for path, _at in chosen}
+    for path, _at in found:
+        if path not in kept_paths:
+            _unlink_quiet(path)
     return chosen
 
 
@@ -405,6 +425,7 @@ def _extract_moment_chunk(
     command = [
         "ffmpeg",
         "-hide_banner",
+        "-nostats",
         "-loglevel",
         "info",
         "-threads",
@@ -428,14 +449,17 @@ def _extract_moment_chunk(
         for path in files:
             _unlink_quiet(path)
         raise OSError(28, "No space left on device", str(folder))
-    if done.returncode != 0 and not files:
+    if not files:
         return None
     times = [float(item) for item in _PTS_TIME.findall(done.stderr)]
     if len(times) < len(files):
         for path in files:
             _unlink_quiet(path)
         return None
-    return _closest_moments(list(zip(files, times[: len(files)])), moments)
+    found = _closest_moments(list(zip(files, times[: len(files)])), moments)
+    if not found:
+        return None
+    return found
 
 
 def _extract_one_moment(video: Path, folder: Path, moment: float, serial: int) -> tuple[Path, float] | None:
@@ -471,14 +495,19 @@ def extract_gap_stills(
         chunk = moments[start : start + GAP_STILL_BATCH]
         found = _extract_moment_chunk(video, folder, chunk, serial)
         if found is None:
-            for offset, moment in enumerate(chunk):
-                if hold is not None and offset and offset % 30 == 0:
-                    hold()
-                one = _extract_one_moment(video, folder, moment, start + offset)
-                if one is not None:
-                    saved.append(one)
-            continue
+            found = []
         saved.extend(found)
+        missing = [
+            moment
+            for moment in chunk
+            if all(abs(moment - at) > SELECT_WINDOW for _path, at in found)
+        ]
+        for offset, moment in enumerate(missing):
+            if hold is not None and offset and offset % 30 == 0:
+                hold()
+            one = _extract_one_moment(video, folder, moment, start + offset)
+            if one is not None:
+                saved.append(one)
     saved.sort(key=lambda item: item[1])
     return saved
 
@@ -489,7 +518,7 @@ def lattice_targets(duration: float, phases: list[float]) -> list[float]:
     for phase in phases:
         moment = max(0.0, phase)
         while moment < duration - 1e-3:
-            if all(abs(moment - old) > 0.04 for old in targets):
+            if all(abs(moment - old) > SELECT_WINDOW for old in targets):
                 targets.append(moment)
             moment += 0.5
     targets.sort()
@@ -498,7 +527,7 @@ def lattice_targets(duration: float, phases: list[float]) -> list[float]:
 
 def lattice_filter(phases: list[float]) -> str:
     """Một lần giải mã lấy đúng các lỗ giây. Hướng 1 không dùng bộ lọc này."""
-    return "+".join(f"lt(abs(mod(t\\,0.5)-{phase:.3f})\\,0.040)" for phase in phases)
+    return "+".join(f"lt(abs(mod(t\\,0.5)-{phase:.3f})\\,{SELECT_WINDOW:.3f})" for phase in phases)
 
 
 def extract_lattices(video: Path, folder: Path, phases: list[float]) -> list[tuple[Path, float]] | None:
@@ -508,11 +537,12 @@ def extract_lattices(video: Path, folder: Path, phases: list[float]) -> list[tup
         return None
     targets = lattice_targets(duration, phases)
     if not targets:
-        return []
+        return None
     pattern = folder / "lat_%06d.jpg"
     command = [
         "ffmpeg",
         "-hide_banner",
+        "-nostats",
         "-loglevel",
         "info",
         "-threads",
@@ -538,14 +568,20 @@ def extract_lattices(video: Path, folder: Path, phases: list[float]) -> list[tup
         for path in files:
             _unlink_quiet(path)
         raise OSError(28, "No space left on device", str(folder))
-    if done.returncode != 0 and not files:
+    if not files:
         return None
     times = [float(item) for item in _PTS_TIME.findall(done.stderr)]
     if len(times) < len(files):
         for path in files:
             _unlink_quiet(path)
         return None
-    return _closest_moments(list(zip(files, times[: len(files)])), targets)
+    found = _closest_moments(list(zip(files, times[: len(files)])), targets)
+    min_hits = max(2, len(targets) // 6)
+    if not found or len(found) < min_hits:
+        for path, _at in found:
+            _unlink_quiet(path)
+        return None
+    return found
 
 
 def catchup_phase(check: int) -> float:
@@ -737,6 +773,36 @@ def drop_repeats(
     return kept
 
 
+def drop_lattice_repeats(
+    frames: list[tuple[Path, float]],
+    *,
+    unlink_dropped: bool = False,
+) -> list[tuple[Path, float]]:
+    """Bỏ khung trùng sát nhau. Hai lỗ 0,25 và 0,375 giây vẫn giữ, dù màn gần đứng."""
+    kept: list[tuple[Path, float]] = []
+    last: np.ndarray | None = None
+    last_at: float | None = None
+    for path, at in frames:
+        thumb = _thumb(path)
+        if thumb is None:
+            if unlink_dropped:
+                _unlink_quiet(path)
+            continue
+        if (
+            last is not None
+            and last_at is not None
+            and abs(at - last_at) < LATTICE_KEEP_GAP
+            and float(np.abs(thumb - last).mean()) < SAME_FRAME
+        ):
+            if unlink_dropped:
+                _unlink_quiet(path)
+            continue
+        kept.append((path, at))
+        last = thumb
+        last_at = at
+    return kept
+
+
 def _span_with_retry(
     video: Path,
     piece: Path,
@@ -782,10 +848,12 @@ def _extract_slices(
     make_room: Callable[[int], None] | None,
     on_kept: Callable[[Path, float], None] | None = None,
     phase: float = 0.0,
+    hold: Callable[[], None] | None = None,
 ) -> list[tuple[Path, float]]:
     """Cắt 20 giây một, xóa khung trùng ngay, chỉ giữ khung khác ảnh ở thư mục chính.
 
     Đoạn sau chồng một giây lên đoạn trước để khung ở chỗ nối không bị mất.
+    hold chỉ hướng 2/3 gọi giữa các đoạn. Hướng 1 không truyền, không đổi.
     """
     kept: list[tuple[Path, float]] = []
     last: np.ndarray | None = None
@@ -794,6 +862,8 @@ def _extract_slices(
     index = 0
     seq = 0
     while start < duration - 1e-3:
+        if hold is not None and index:
+            hold()
         remaining = duration - start
         extra = 0.0 if remaining <= SLICE_SECONDS else SLICE_OVERLAP
         length = min(remaining, SLICE_SECONDS + extra)
@@ -831,7 +901,7 @@ def _merge_timed(
 ) -> list[tuple[Path, float]]:
     merged = list(primary) + list(extra)
     merged.sort(key=lambda item: item[1])
-    return drop_repeats(merged, unlink_dropped=True)
+    return drop_lattice_repeats(merged, unlink_dropped=True)
 
 
 def _frames_for_lattices(
@@ -856,13 +926,13 @@ def _frames_for_lattices(
             if not disk_full(exc):
                 raise
             found = None
-        if found is not None:
-            kept = drop_repeats(found, unlink_dropped=True)
+        if found:
+            kept = drop_lattice_repeats(found, unlink_dropped=True)
             if on_kept is not None:
                 for frame, at in kept:
                     on_kept(frame, at)
             return kept
-    primary = _frames_for(path, folder, fps, make_room, None, phase)
+    primary = _frames_for(path, folder, fps, make_room, None, phase, 0.0, hold)
     if hold is not None:
         hold()
     extra_root = folder / "extra-lattice"
@@ -901,7 +971,7 @@ def _frames_for(
     _ensure_room(folder, need, make_room)
     if duration is not None and use_slices(budget, _free_bytes(folder)):
         print(f"Tách khung từng đoạn {path.name} vì đĩa không đủ chỗ cho cả video.", flush=True)
-        return _extract_slices(path, folder, fps, duration, make_room, on_kept, phase)
+        return _extract_slices(path, folder, fps, duration, make_room, on_kept, phase, hold)
     published = False
 
     def publish(frame: Path, at: float) -> None:
@@ -921,7 +991,7 @@ def _frames_for(
         print(f"Tách khung từng đoạn {path.name} vì đĩa không đủ chỗ cho cả video.", flush=True)
         _ensure_room(folder, need, make_room)
         _empty_dir(folder)
-        return _extract_slices(path, folder, fps, duration, make_room, on_kept, phase)
+        return _extract_slices(path, folder, fps, duration, make_room, on_kept, phase, hold)
     kept = drop_repeats(extracted, unlink_dropped=True)
     if extracted and not kept:
         raise RuntimeError(f"Không đọc được khung hình nào của {path.name}. File có thể bị cắt hoặc hỏng.")
@@ -1371,18 +1441,19 @@ def read_inputs(
                 for (path, at), fut in zip(jobs, prescan, strict=True)
             ]
             layouts = _finish(waiting, task_timeout, _reporter(progress, "scan"))
-        jobs, layouts = _insert_fast_frames(
-            jobs,
-            layouts,
-            video_slices,
-            temps,
-            work_dir,
-            submit,
-            task_timeout,
-            _reporter(progress, "scan"),
-            make_room,
-            phase,
-        )
+        if also_phase <= 0:
+            jobs, layouts = _insert_fast_frames(
+                jobs,
+                layouts,
+                video_slices,
+                temps,
+                work_dir,
+                submit,
+                task_timeout,
+                _reporter(progress, "scan"),
+                make_room,
+                phase,
+            )
         resolve_taps(layouts)
         plan = plan_reads(layouts)
         order = sorted(plan)
