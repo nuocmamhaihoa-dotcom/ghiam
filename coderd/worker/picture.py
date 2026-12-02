@@ -15,10 +15,12 @@ _IMAGE = re.compile(
     re.I,
 )
 _DODGE = re.compile(
-    r"vui\s+lòng\s+cung\s+cấp|không\s+thể\s+tạo\s+ảnh|chỉnh\s+sửa\s+hình\s+ảnh|"
+    r"vui\s+lòng\s+cung\s+cấp|không\s+thể\s+tạo\s+ảnh|không\s+thể\s+cung\s+cấp|"
+    r"quyền\s+sở\s+hữu|quyền\s+sử\s+dụng|chỉnh\s+sửa\s+hình\s+ảnh|"
     r"hãy\s+cung\s+cấp\s+một\s+ảnh|xin\s+lỗi",
     re.I,
 )
+_NUI = re.compile(r"\bnúi\b|\bnui\b", re.I)
 _TAM = re.compile(r"tam\s*dương|tam\s*duong|khai\s*thái|khai\s*thai", re.I)
 
 
@@ -72,6 +74,27 @@ def _poster(title: str, subtitle: str) -> str:
 """
 
 
+def _mountain(title: str) -> str:
+    safe = html.escape(title[:40] or "Núi")
+    return f"""<svg xmlns="http://www.w3.org/2000/svg" width="960" height="640" viewBox="0 0 960 640">
+  <defs>
+    <linearGradient id="sky" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#7eb6e6"/>
+      <stop offset="1" stop-color="#f3e2c2"/>
+    </linearGradient>
+  </defs>
+  <rect width="960" height="640" fill="url(#sky)"/>
+  <circle cx="760" cy="120" r="54" fill="#ffe08a"/>
+  <path d="M0 520 L180 280 L340 520 Z" fill="#3d6b4f"/>
+  <path d="M220 540 L480 160 L760 540 Z" fill="#2f5d4a"/>
+  <path d="M480 160 L560 250 L430 250 Z" fill="#f7f7f7"/>
+  <path d="M560 540 L820 240 L960 540 Z" fill="#4d7c5d"/>
+  <rect x="0" y="520" width="960" height="120" fill="#6b8f71"/>
+  <text x="480" y="590" text-anchor="middle" font-family="Georgia, serif" font-size="36" fill="#143024">{safe}</text>
+</svg>
+"""
+
+
 def _tam_duong() -> str:
     return f"""<svg xmlns="http://www.w3.org/2000/svg" width="960" height="640" viewBox="0 0 960 640">
   <defs>
@@ -104,6 +127,9 @@ def make_picture(root: Path, prompt: str) -> tuple[str, str]:
     if _TAM.search(text):
         body = _tam_duong()
         caption = "Đã vẽ Tam Dương Khai Thái (ba dê, nắng, chữ vàng) bằng hình vector trên máy này."
+    elif _NUI.search(text):
+        body = _mountain("Núi")
+        caption = "Đã vẽ núi trên máy này."
     else:
         title = re.sub(r"\s+", " ", text)[:48] or "Coderd"
         body = _poster(title, "Hình vector do coderd vẽ trên máy")

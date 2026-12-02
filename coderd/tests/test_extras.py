@@ -146,6 +146,37 @@ class ExtrasTests(unittest.TestCase):
             self.assertIn("git status --short", commands)
             self.assertNotIn("git push", commands)
 
+    def test_mountain_request_draws_instead_of_refusing(self) -> None:
+        called = {"n": 0}
+
+        def complete(_messages, _tools):
+            called["n"] += 1
+            return {
+                "content": "Xin lỗi, nhưng tôi không thể cung cấp ảnh núi vì quyền sở hữu.",
+                "tool_calls": [],
+            }
+
+        with TemporaryDirectory() as tmp:
+            root = Path(tmp) / "work"
+            workspace = Workspace(root)
+            workspace.ensure()
+            events: list[tuple[str, str]] = []
+            run_turn(
+                workspace,
+                "vẽ ảnh núi",
+                complete,
+                lambda kind, payload: events.append((kind, payload)),
+                threading.Event(),
+                {},
+            )
+            self.assertEqual(called["n"], 0)
+            texts = "\n".join(payload for kind, payload in events if kind == "text")
+            self.assertIn("Đã vẽ núi", texts)
+            self.assertIn("ẢNH:", texts)
+            self.assertNotIn("quyền sở hữu", texts)
+            svg = next((root / "images").glob("*.svg")).read_text(encoding="utf-8")
+            self.assertIn("Núi", svg)
+
     def test_demo_page_is_written_without_the_model(self) -> None:
         called = {"n": 0}
 
