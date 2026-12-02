@@ -4,7 +4,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="theme-color" content="#ffffff">
 <title>coderd</title>
-<!-- ui-2026-12-02-sidebar -->
+<!-- ui-2026-12-02-market9 -->
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%23111111'/%3E%3Ctext x='16' y='21' text-anchor='middle' font-size='16' fill='white' font-family='system-ui'%3Ec%3C/text%3E%3C/svg%3E">
 <style>
   :root {
@@ -152,6 +152,24 @@
     font-style: normal;
   }
   .session.active { background: #e7e7ea; }
+  .session-row {
+    display: flex;
+    align-items: center;
+    gap: 2px;
+    width: 100%;
+    min-width: 0;
+  }
+  .session-row .session { flex: 1 1 auto; }
+  .session-row .rename-session {
+    flex: 0 0 36px;
+    width: 36px;
+    height: 36px;
+    border: 0;
+    background: transparent;
+    border-radius: 8px;
+    color: var(--muted);
+    font-size: 14px;
+  }
   #worker, #top-status {
     color: var(--muted);
     font-size: 12px;
@@ -367,6 +385,7 @@
     </div>
     <button class="new-chat" id="new-session" type="button">Đoạn chat mới</button>
     <button class="new-chat" id="fork-session" type="button">Nhân bản đoạn này</button>
+    <button class="new-chat" id="export-session" type="button">Xuất đoạn (JSON)</button>
     <div id="sessions"></div>
     <div id="worker">Máy đang mở</div>
   </aside>
@@ -394,6 +413,9 @@
         <button type="button" data-q="/undo">Hoàn tác</button>
         <button type="button" data-q="/tim git commit">Tìm lệnh</button>
         <button type="button" data-q="/cong-cu">Công cụ</button>
+        <button type="button" data-q="/thi-truong">Thị trường</button>
+        <button type="button" data-q="/doc kịch bản">Tài liệu</button>
+        <button type="button" data-q="/commit">Commit git</button>
         <button type="button" data-q="chạy kiểm thử">Chạy test</button>
       </div>
       <form class="composer" id="send-form">
@@ -471,6 +493,8 @@ function shortTitle(raw) {
 function renderSessions(items) {
   sessionsEl.textContent = "";
   for (const item of items) {
+    const row = document.createElement("div");
+    row.className = "session-row";
     const button = document.createElement("button");
     button.type = "button";
     button.className = "session" + (item.id === sessionId ? " active" : "");
@@ -486,7 +510,50 @@ function renderSessions(items) {
       renderSessions(items);
       if (isMobile()) setMenu(false);
     };
-    sessionsEl.append(button);
+    const rename = document.createElement("button");
+    rename.type = "button";
+    rename.className = "rename-session";
+    rename.setAttribute("aria-label", "Đổi tên");
+    rename.textContent = "✎";
+    rename.onclick = async (event) => {
+      event.stopPropagation();
+      const next = window.prompt("Tên đoạn chat", item.title || "");
+      if (next === null) return;
+      const cleaned = String(next).replace(/\s+/g, " ").trim();
+      if (!cleaned) return;
+      const response = await fetch("/v1/sessions/" + item.id, {
+        method: "PATCH",
+        headers: headers(),
+        body: JSON.stringify({title: cleaned})
+      });
+      if (!response.ok) {
+        showError("không đổi tên được");
+        return;
+      }
+      lastSessionKey = "";
+      await refreshSessions();
+    };
+    row.append(button, rename);
+    sessionsEl.append(row);
+  }
+}
+
+async function refreshPins() {
+  const chips = document.querySelector("#chips");
+  if (!chips) return;
+  chips.querySelectorAll("button[data-pin]").forEach((node) => node.remove());
+  const response = await fetch("/v1/pins", {headers: headers()});
+  if (!response.ok) return;
+  const data = await response.json();
+  for (const pin of (data.pins || []).slice().reverse()) {
+    const btn = document.createElement("button");
+    btn.type = "button";
+    btn.dataset.pin = "1";
+    btn.dataset.q = pin;
+    const label = String(pin);
+    btn.textContent = label.length > 22 ? label.slice(0, 20) + "…" : label;
+    btn.title = label;
+    chips.insertBefore(btn, chips.firstChild);
   }
 }
 
@@ -661,6 +728,7 @@ async function refreshAll() {
   await refreshSessions();
   await refreshMessages();
   await refreshWorker();
+  await refreshPins();
 }
 
 function fitComposer() {
@@ -683,6 +751,25 @@ document.querySelector("#new-session").onclick = async () => {
   setMenu(false);
   await refreshAll();
   composer.focus();
+};
+
+document.querySelector("#export-session").onclick = async () => {
+  if (!sessionId) {
+    showError("chọn một đoạn chat trước");
+    return;
+  }
+  const response = await fetch("/v1/sessions/" + sessionId + "/export", {headers: headers()});
+  if (!response.ok) {
+    showError("không xuất được");
+    return;
+  }
+  const blob = new Blob([JSON.stringify(await response.json(), null, 2)], {type: "application/json"});
+  const link = document.createElement("a");
+  link.href = URL.createObjectURL(blob);
+  link.download = "coderd-" + sessionId.slice(0, 8) + ".json";
+  link.click();
+  URL.revokeObjectURL(link.href);
+  if (isMobile()) setMenu(false);
 };
 
 document.querySelector("#fork-session").onclick = async () => {

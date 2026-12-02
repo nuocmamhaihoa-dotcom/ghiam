@@ -140,6 +140,37 @@ def create_app() -> FastAPI:
             raise HTTPException(status_code=404, detail="không có phiên")
         return item
 
+    @application.patch("/v1/sessions/{session_id}")
+    async def patch_session(session_id: str, request: Request) -> dict:
+        require_user(request)
+        body = await request.json()
+        title = str(body.get("title") or "")
+        item = db.set_session_title(database, session_id, title)
+        if item is None:
+            raise HTTPException(status_code=404, detail="không có phiên hoặc tên trống")
+        return item
+
+    @application.get("/v1/sessions/{session_id}/export")
+    def export_session(session_id: str, request: Request) -> dict:
+        require_user(request)
+        payload = db.export_session(database, session_id)
+        if payload is None:
+            raise HTTPException(status_code=404, detail="không có phiên")
+        return payload
+
+    @application.get("/v1/pins")
+    def get_pins(request: Request) -> dict:
+        require_user(request)
+        hub: Hub = application.state.hub
+        if hub.workspace is None:
+            attach_workspace(hub, ROOT)
+        workspace = hub.workspace
+        if workspace is None:
+            return {"pins": []}
+        from worker.extras import load_pins
+
+        return {"pins": load_pins(workspace.root)}
+
     @application.post("/v1/sessions/{session_id}/messages")
     async def post_message(session_id: str, request: Request) -> dict:
         require_user(request)

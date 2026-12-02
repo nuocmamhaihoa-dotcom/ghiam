@@ -33,13 +33,20 @@ def session(path: Path) -> Iterator[sqlite3.Connection]:
             conn.close()
 
 
+def _ensure_session_title(conn: sqlite3.Connection) -> None:
+    cols = {str(row[1]) for row in conn.execute("PRAGMA table_info(sessions)").fetchall()}
+    if "title" not in cols:
+        conn.execute("ALTER TABLE sessions ADD COLUMN title TEXT")
+
+
 def init_db(path: Path) -> None:
     with session(path) as conn:
         conn.executescript(
             """
             CREATE TABLE IF NOT EXISTS sessions (
               id TEXT PRIMARY KEY,
-              created_at TEXT NOT NULL
+              created_at TEXT NOT NULL,
+              title TEXT
             );
             CREATE TABLE IF NOT EXISTS messages (
               id TEXT PRIMARY KEY,
@@ -70,6 +77,7 @@ def init_db(path: Path) -> None:
             );
             """
         )
+        _ensure_session_title(conn)
 
 
 def create_session(path: Path) -> dict:
@@ -112,20 +120,49 @@ def fork_session(path: Path, session_id: str) -> dict | None:
     return dest
 
 
+def _session_title(conn: sqlite3.Connection, session_id: str, stored: object) -> str:
+    custom = str(stored or "").strip()
+    if custom:
+        return custom[:120]
+    first = conn.execute(
+        "SELECT body FROM messages WHERE session_id = ? ORDER BY created_at, id LIMIT 1",
+        (session_id,),
+    ).fetchone()
+    if first and str(first["body"]).strip():
+        return " ".join(str(first["body"]).split())[:48]
+    return "Đoạn chat mới"
+
+
+def set_session_title(path: Path, session_id: str, title: str) -> dict | None:
+    cleaned = " ".join((title or "").split())[:120]
+    if not cleaned:
+        return None
+    with session(path) as conn:
+        row = conn.execute("SELECT id FROM sessions WHERE id = ?", (session_id,)).fetchone()
+        if row is None:
+            return None
+        conn.execute("UPDATE sessions SET title = ? WHERE id = ?", (cleaned, session_id))
+    updated = get_session(path, session_id)
+    return updated
+
+
+def export_session(path: Path, session_id: str) -> dict | None:
+    item = get_session(path, session_id)
+    if item is None:
+        return None
+    return {
+        "session": item,
+        "messages": list_messages(path, session_id),
+    }
+
+
 def list_sessions(path: Path) -> list[dict]:
     with session(path) as conn:
-        rows = conn.execute("SELECT id, created_at FROM sessions ORDER BY created_at DESC, id DESC").fetchall()
+        rows = conn.execute("SELECT id, created_at, title FROM sessions ORDER BY created_at DESC, id DESC").fetchall()
         items = []
         for row in rows:
             item = dict(row)
-            first = conn.execute(
-                "SELECT body FROM messages WHERE session_id = ? ORDER BY created_at, id LIMIT 1",
-                (item["id"],),
-            ).fetchone()
-            title = "Đoạn chat mới"
-            if first and str(first["body"]).strip():
-                title = " ".join(str(first["body"]).split())[:48]
-            item["title"] = title
+            item["title"] = _session_title(conn, item["id"], item.get("title"))
             items.append(item)
     return items
 
@@ -133,7 +170,11 @@ def list_sessions(path: Path) -> list[dict]:
 def get_session(path: Path, session_id: str) -> dict | None:
     with session(path) as conn:
         row = conn.execute("SELECT * FROM sessions WHERE id = ?", (session_id,)).fetchone()
-    return dict(row) if row else None
+        if row is None:
+            return None
+        item = dict(row)
+        item["title"] = _session_title(conn, session_id, item.get("title"))
+    return item
 
 
 def add_message(path: Path, session_id: str, body: str, state: str = "queued") -> dict:

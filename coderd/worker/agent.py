@@ -5,6 +5,7 @@ import os
 import threading
 import urllib.error
 import urllib.request
+from pathlib import Path
 
 from worker.adopt import (
     compact_history,
@@ -16,6 +17,7 @@ from worker.adopt import (
     undo_last,
 )
 from worker.scene import needs_model_tools, plan_scene, render_scene
+from worker.extras import active_model
 from worker.tools import run_cmd, run_tool, schemas
 from worker.use import use_context, vietnamese_lessons
 from worker.workspace import Workspace
@@ -61,9 +63,12 @@ def _call(name: str, args: dict, call_id: str) -> dict:
     }
 
 
-def _post_chat(messages: list[dict], tools: list[dict] | None) -> dict:
-    base = os.environ["MODEL_BASE_URL"].rstrip("/")
-    model = os.environ["MODEL_NAME"]
+def _post_chat(messages: list[dict], tools: list[dict] | None, root: Path | None = None) -> dict:
+    base, model = active_model(root)
+    if not base:
+        base = os.environ.get("MODEL_BASE_URL", "").rstrip("/")
+    if not base:
+        raise RuntimeError("chưa cấu hình MODEL_BASE_URL")
     key = os.environ.get("MODEL_API_KEY", "")
     payload: dict = {"model": model, "messages": messages, "max_tokens": 256}
     if tools:
@@ -87,13 +92,20 @@ def _post_chat(messages: list[dict], tools: list[dict] | None) -> dict:
     return {"content": message.get("content"), "tool_calls": message.get("tool_calls") or []}
 
 
-def openai_complete(messages: list[dict], tools: list[dict]) -> dict:
+def openai_complete(messages: list[dict], tools: list[dict], root: Path | None = None) -> dict:
     try:
-        return _post_chat(messages, tools)
+        return _post_chat(messages, tools, root)
     except RuntimeError as exc:
         if tools and ("tool" in str(exc).lower() or "400" in str(exc)):
-            return _post_chat(messages, None)
+            return _post_chat(messages, None, root)
         raise
+
+
+def openai_complete_for_workspace(root: Path):
+    def complete(messages: list[dict], tools: list[dict]) -> dict:
+        return openai_complete(messages, tools, root)
+
+    return complete
 
 
 def parse_text_tools(content: str) -> tuple[str, list[dict]]:
@@ -297,7 +309,8 @@ def run_turn(
         if cancel.is_set():
             finish("cancelled", "")
             return
-        reply = normalize_reply(complete(messages, tool_schema))
+        bound = openai_complete_for_workspace(workspace.root) if complete is openai_complete else complete
+        reply = normalize_reply(bound(messages, tool_schema))
         content = reply.get("content")
         calls = reply.get("tool_calls") or []
         if content:

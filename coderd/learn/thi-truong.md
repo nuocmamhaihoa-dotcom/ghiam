@@ -102,19 +102,21 @@ Cột **coderd**: `có` đã làm · `học` làm được trên máy này · `k
 8. **Nhân bản đoạn chat** — nút menu hoặc `POST /v1/sessions/{id}/fork`.
 9. **Tóm tắt ngữ cảnh** — `/tom-tat` ghi `.coderd/memory.md`; lịch sử dài được rút trước khi gọi 0.5B.
 10. **UI mobile** — menu một dòng, nút X, không «PC online».
+11. **Commit git thật** — `/commit` hoặc «ghi commit git» (không tự commit khi ghi file).
+12. **Lint sau khi ghi** — ruff/py_compile/eslint (nếu có) trong `write_file`.
+13. **Đổi tên đoạn** — nút ✎ + `PATCH /v1/sessions/{id}`.
+14. **Ghim chip** — `/ghim`, `.coderd/pins.json`, chip trên UI.
+15. **Xuất JSON** — «Xuất đoạn» + `GET …/export`.
+16. **Chọn model** — `/model`, `.coderd/model.json` (7B chỉ khi đủ RAM).
+17. **Tìm tài liệu** — `/doc`, RAG nhẹ trên `learn/*.md` (không PDF nặng).
 
 ## 9. Có thể học tiếp (hợp RAM, chưa làm)
 
 | Tính năng | Tham khảo | Ghi chú |
 | --- | --- | --- |
-| Commit git sau khi ghi file an toàn | Aider | Chỉ khi user yêu cầu, không tự commit mọi lần |
-| Chạy lint/format trước khi ghi | Aider, Cline | Ruff/eslint một bước trong kịch bản |
-| Đổi tên đoạn chat | LibreChat, LobeChat | SQLite `sessions.title` |
-| Ghim lệnh / skill yêu thích | Goose recipe | File `learn/the/` + chip tùy chỉnh |
-| Xuất đoạn chat JSON | Open WebUI | `GET` messages + download |
-| Đổi model (7B) tùy chọn | Ollama | Chỉ khi VPS đủ RAM — hiện cố định 0.5B |
-| RAG upload PDF | AnythingLLM | Nặng; có thể chỉ index `learn/*.md` |
 | Subagent song song | Cursor, Devin | không trên 2 vCPU / 1.9 GB |
+| RAG upload PDF | AnythingLLM | Chỉ index `learn/*.md` đã có; PDF chưa làm |
+| Lint tự động trong mọi kịch bản «ghi file» | Cline | Hiện chỉ khi tool `write_file` |
 
 ## 10. Không làm trên VPS này
 

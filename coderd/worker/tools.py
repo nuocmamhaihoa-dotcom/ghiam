@@ -8,6 +8,7 @@ import time
 from pathlib import Path
 
 from worker.adopt import denied, snapshot
+from worker.extras import lint_before_write
 from worker.workspace import Workspace
 
 CAP = 32768
@@ -174,17 +175,27 @@ def run_tool(workspace: Workspace, name: str, args: dict, cancel: threading.Even
             target.parent.mkdir(parents=True, exist_ok=True)
             snapshot(workspace.root)
             target.write_text(content, encoding="utf-8")
-            return {"path": str(args.get("path")), "bytes": len(content.encode("utf-8"))}
+            rel = str(args.get("path") or "")
+            lint = lint_before_write(workspace.root, rel)
+            out: dict = {"path": rel, "bytes": len(content.encode("utf-8"))}
+            if lint:
+                out["lint"] = lint
+            return out
         if name == "run_cmd":
             return run_cmd(str(args.get("command") or ""), workspace.root, cancel, procs)
         if name == "search_text":
+            from worker.extras import search_learn_docs
             from worker.market import search_files
 
-            hits = search_files(workspace.root, str(args.get("query") or ""))
-            return {
-                "query": str(args.get("query") or ""),
-                "hits": [{"path": path, "line": line, "text": preview} for path, line, preview in hits],
-            }
+            query = str(args.get("query") or "")
+            hits = search_files(workspace.root, query)
+            doc_hits = search_learn_docs(workspace.root, query, limit=5)
+            combined = [{"path": path, "line": 0, "text": preview, "source": "learn"} for path, preview in doc_hits]
+            combined.extend(
+                {"path": path, "line": line, "text": preview, "source": "workspace"}
+                for path, line, preview in hits
+            )
+            return {"query": query, "hits": combined[:40]}
         return {"error": "tool không có"}
     except PermissionError as exc:
         return {"error": str(exc)}

@@ -75,6 +75,7 @@ def command_total(root: Path) -> int:
 
 
 def status_payload(hub: "Hub") -> dict:
+    from worker.extras import active_model
     workers = db.list_workers(hub.database)
     online = any(item.get("status") == "online" for item in workers)
     local = bool(hub.local)
@@ -95,12 +96,14 @@ def status_payload(hub: "Hub") -> dict:
         label = f"Máy online · {worker.get('cpu_count') or 0} CPU · {ram} GB"
     else:
         label = "Máy đang khởi động"
+    _base, model_name = active_model(hub.workspace.root if hub.workspace is not None else None)
     return {
         "ok": True,
         "ready": ready,
         "local": local,
         "worker_online": online,
         "model": model,
+        "model_name": model_name,
         "commands": total,
         "label": label,
     }

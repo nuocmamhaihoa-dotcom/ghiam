@@ -181,3 +181,23 @@ class ForkApiTests(unittest.TestCase):
         copies = self.client.get(f"/v1/sessions/{new_id}/messages", headers=AUTH).json()
         self.assertEqual(copies[0]["body"], "/help")
         self.assertTrue(any(event["kind"] == "text" for event in copies[0]["events"]))
+
+    def test_session_title_and_export(self) -> None:
+        session = self.client.post("/v1/sessions", headers=AUTH).json()
+        patched = self.client.patch(
+            f"/v1/sessions/{session['id']}",
+            headers=AUTH,
+            json={"title": "Kịch bản thử"},
+        )
+        self.assertEqual(patched.status_code, 200)
+        self.assertEqual(patched.json()["title"], "Kịch bản thử")
+        listed = self.client.get("/v1/sessions", headers=AUTH).json()
+        self.assertEqual(listed[0]["title"], "Kịch bản thử")
+        exported = self.client.get(f"/v1/sessions/{session['id']}/export", headers=AUTH)
+        self.assertEqual(exported.status_code, 200)
+        payload = exported.json()
+        self.assertIn("messages", payload)
+        self.assertEqual(payload["session"]["title"], "Kịch bản thử")
+        pins = self.client.get("/v1/pins", headers=AUTH)
+        self.assertEqual(pins.status_code, 200)
+        self.assertIn("pins", pins.json())
