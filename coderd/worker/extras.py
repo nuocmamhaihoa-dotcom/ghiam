@@ -381,13 +381,17 @@ def _learn_index(root: Path) -> list[tuple[str, float, str]]:
         return cached[1]
     rows: list[tuple[str, float, str]] = []
     if folder.is_dir():
+        skip = {"da-hoc.md", "dong-chay.md", "nhat-ky.md", "on-tap.md", "suy-ngam.md"}
         for path in folder.rglob("*.md"):
-            if path.name.startswith("."):
+            if path.name.startswith(".") or path.name in skip:
                 continue
             try:
+                if path.stat().st_size > 80_000:
+                    continue
                 text = path.read_text(encoding="utf-8", errors="replace")
                 rel = path.relative_to(root).as_posix()
-                rows.append((rel, 1.0, text))
+                weight = 1.4 if "/the/" in f"/{rel}" else 1.0
+                rows.append((rel, weight, text[:1200]))
             except OSError:
                 continue
     _LEARN_INDEX[key] = (stamp, rows)
@@ -459,5 +463,5 @@ def render_doc_search(root: Path, query: str) -> str:
     lines = [f"Tìm trong tài liệu local ({len(hits)} kết quả):"]
     for rel, snippet in hits:
         lines.append(f"- `{rel}` — {snippet}")
-    lines.append("Chỉ index markdown trong learn/ (nhẹ, có cache theo mtime).")
+    lines.append("Tìm trong learn/, gồm file kỹ năng learn/the/.")
     return "\n".join(lines)

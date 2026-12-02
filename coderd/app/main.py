@@ -101,12 +101,29 @@ def create_app() -> FastAPI:
         kind = "image/svg+xml" if path.suffix == ".svg" else "image/png"
         return FileResponse(path, media_type=kind)
 
+    @application.get("/v1/pages/{name}")
+    def page_file(name: str, request: Request):
+        require_user(request)
+        if not re.fullmatch(r"[a-z0-9][a-z0-9._-]{0,80}", name):
+            raise HTTPException(status_code=404, detail="không có trang")
+        hub: Hub = application.state.hub
+        if hub.workspace is None:
+            attach_workspace(hub, ROOT)
+        workspace = hub.workspace
+        if workspace is None:
+            raise HTTPException(status_code=404, detail="không có trang")
+        path = (workspace.root / "pages" / name).resolve()
+        pages = (workspace.root / "pages").resolve()
+        if path.parent != pages or not path.is_file():
+            raise HTTPException(status_code=404, detail="không có trang")
+        return FileResponse(path, media_type="text/html; charset=utf-8")
+
     @application.get("/health")
-    async def health() -> dict[str, bool]:
+    async def health() -> dict[str, bool | str]:
         hub: Hub = application.state.hub
         if hub.local:
             await hub.dispatch()
-        return {"ok": True, "anh": True}
+        return {"ok": True, "anh": True, "ban": "nang-cap"}
 
     @application.get("/v1/status")
     async def get_status(request: Request) -> dict:

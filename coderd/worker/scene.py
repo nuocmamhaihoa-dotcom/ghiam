@@ -306,8 +306,11 @@ def _plan_core(root: Path, question: str) -> Scene | None:
     text = (question or "").strip()
     if not text or _WRITE.search(text):
         return None
+    from worker.page import wants_demo
     from worker.picture import wants_picture
 
+    if wants_demo(text):
+        return Scene(title="Tạo giao diện", steps=[], extra=text, kind="page")
     if wants_picture(text):
         return Scene(title="Tạo ảnh", steps=[], extra=text, kind="image")
     from worker.market import plan_market

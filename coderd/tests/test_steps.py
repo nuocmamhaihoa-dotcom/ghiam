@@ -70,7 +70,7 @@ class ApiTests(unittest.TestCase):
     def test_health_is_public_and_api_requires_token(self) -> None:
         health = self.client.get("/health")
         self.assertEqual(health.status_code, 200)
-        self.assertEqual(health.json(), {"ok": True, "anh": True})
+        self.assertEqual(health.json(), {"ok": True, "anh": True, "ban": "nang-cap"})
         denied = self.client.post("/v1/sessions")
         self.assertEqual(denied.status_code, 401)
         page = self.client.get("/")

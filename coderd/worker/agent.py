@@ -18,6 +18,7 @@ from worker.adopt import (
 )
 from worker.scene import needs_model_tools, plan_scene, render_scene
 from worker.extras import active_model
+from worker.page import make_demo, wants_demo
 from worker.picture import make_picture, wants_picture
 from worker.tools import run_cmd, run_tool, schemas
 from worker.use import use_context, vietnamese_lessons
@@ -238,9 +239,10 @@ def system_prompt(workspace: Workspace, question: str = "") -> str:
             note = vietnamese_lessons(lessons.read_text(encoding="utf-8", errors="replace"))
             if note:
                 text += "\nĐã học:\n" + note
-    linked = use_context(workspace.root, question)
-    if linked:
-        text += "\nDùng ngay:\n" + linked
+    if question and not wants_picture(question) and not wants_demo(question):
+        linked = use_context(workspace.root, question)
+        if linked:
+            text += "\nDùng ngay:\n" + linked
     return text
 
 
@@ -262,6 +264,11 @@ def run_turn(
         emit(kind, payload)
 
     scene = plan_scene(workspace.root, text)
+    if wants_demo(text) and (scene is None or scene.kind != "plan"):
+        name, caption = make_demo(workspace.root, text)
+        emit("text", caption + f"\nTRANG: /v1/pages/{name}")
+        finish("done", "")
+        return
     if wants_picture(text) and (scene is None or scene.kind != "plan"):
         name, caption = make_picture(workspace.root, text)
         emit("text", caption + f"\nẢNH: /v1/media/{name}")

@@ -125,7 +125,9 @@ def search_commands(root: Path, query: str, limit: int = 8) -> list[tuple[int, s
             for word in words:
                 if word in blob:
                     score += 2
-            if score:
+            if any(ch in command for ch in ";|&`$<>()\n"):
+                score -= 40
+            if score > 0:
                 scored.append((score, command, meaning, name))
     scored.sort(key=lambda item: (-item[0], len(item[1]), item[1]))
     seen: set[str] = set()

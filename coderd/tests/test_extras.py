@@ -144,6 +144,39 @@ class ExtrasTests(unittest.TestCase):
             self.assertIn("git status --short", commands)
             self.assertNotIn("git push", commands)
 
+    def test_demo_page_is_written_without_the_model(self) -> None:
+        called = {"n": 0}
+
+        def complete(_messages, _tools):
+            called["n"] += 1
+            return {"content": "```xml\n<layout/>\n```", "tool_calls": []}
+
+        with TemporaryDirectory() as tmp:
+            root = Path(tmp) / "work"
+            workspace = Workspace(root)
+            workspace.ensure()
+            events: list[tuple[str, str]] = []
+            run_turn(
+                workspace,
+                "tạo giao diện cho tôi demo",
+                complete,
+                lambda kind, payload: events.append((kind, payload)),
+                threading.Event(),
+                {},
+            )
+            self.assertEqual(called["n"], 0)
+            texts = "\n".join(payload for kind, payload in events if kind == "text")
+            self.assertIn("TRANG: /v1/pages/", texts)
+            page = next((root / "pages").glob("demo-*.html"))
+            body = page.read_text(encoding="utf-8")
+            self.assertIn("Giao diện demo", body)
+            self.assertNotIn("<layout>", body)
+            from worker.use import use_context
+
+            hint = use_context(root, "tạo giao diện cho tôi demo")
+            self.assertNotIn("git restore", hint)
+            self.assertNotIn("scp", hint)
+
     def test_media_route_serves_svg(self) -> None:
         from fastapi.testclient import TestClient
 

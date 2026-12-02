@@ -569,10 +569,13 @@ function appendPlaybook(target, payload) {
   const reply = document.createElement("div");
   reply.className = "reply";
   const images = [];
+  const pages = [];
   const kept = [];
   for (const line of String(payload || "").split("\n")) {
     const mark = line.trim().match(/^ẢNH:\s*(\/v1\/media\/[A-Za-z0-9._-]+)$/);
+    const page = line.trim().match(/^TRANG:\s*(\/v1\/pages\/[A-Za-z0-9._-]+)$/);
     if (mark) images.push(mark[1]);
+    else if (page) pages.push(page[1]);
     else kept.push(line);
   }
   const text = kept.join("\n").trim();
@@ -607,6 +610,15 @@ function appendPlaybook(target, payload) {
     link.target = "_blank";
     link.rel = "noopener";
     link.textContent = "Mở ảnh";
+    reply.append(link);
+  }
+  for (const src of pages) {
+    const link = document.createElement("a");
+    link.className = "made";
+    link.href = src;
+    link.target = "_blank";
+    link.rel = "noopener";
+    link.textContent = "Mở trang demo";
     reply.append(link);
   }
   target.append(reply);

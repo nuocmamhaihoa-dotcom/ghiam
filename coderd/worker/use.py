@@ -151,11 +151,9 @@ def use_context(root: Path, question: str, limit: int = 6) -> str:
             score += 6
         if low_prefix and low_prefix in text:
             score += 5
-        for word in re.findall(r"[a-zàáạảãâầấậẩẫăằắặẳẵèéẹẻẽêềếệểễìíịỉĩòóọỏõôồốộổỗơờớợởỡùúụủũưừứựửữỳýỵỷỹđ]{4,}", low_meaning):
-            if word in text:
-                score += 1
-        if score:
-            scored.append((score, prefix, meaning))
+        if score < 6:
+            continue
+        scored.append((score, prefix, meaning))
     scored.sort(key=lambda item: (-item[0], item[2]))
     lines: list[str] = []
     seen: set[str] = set()
