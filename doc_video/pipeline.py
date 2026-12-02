@@ -27,7 +27,7 @@ def read_video(
     """Đọc video hoặc ảnh và ghép bảng số, tên, id. progress chỉ để hiện tiến độ, không đổi kết quả.
 
     make_room được gọi khi đĩa chặt lúc tách khung. PC không truyền thì vẫn đọc như trước.
-    phase chỉ dùng cho hướng 2. Mặc định 0 là đúng các khung hướng 1 đang đọc.
+    phase chỉ dùng cho hướng 2 và hướng 3. Mặc định 0 là đúng các khung hướng 1 đang đọc.
     """
     frames = read_inputs(
         paths,

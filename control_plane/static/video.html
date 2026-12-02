@@ -99,6 +99,7 @@
         <a href="#them-video">Thêm video</a>
         <a href="#hang-doi">Hàng đợi</a>
         <a href="#huong-2">Hướng 2</a>
+        <a href="#huong-3">Hướng 3</a>
       </div>
       <div class="frame">
         <b>Kết quả</b>
@@ -210,7 +211,13 @@
   <section id="huong-2">
     <h2>Hướng 2</h2>
     <p>Khi không còn video mới đang tải hoặc đang chờ, máy chủ tự đọc lại từng video hướng 1 đã đọc xong. Lần này lấy các khung nằm giữa các khung hướng 1 đã xem, vẫn 2 khung mỗi giây và cùng chất lượng ảnh, để bắt số hoặc @id bị sót.</p>
-    <p class="note">Video mới luôn được đọc trước. Hướng 2 không sửa và không xóa dòng hướng 1 đã lưu. Số đã có thì giữ nguyên. @id đã quét thì không hiện lại. PC không nhận video hướng 2, nên máy đọc vẫn dành cho video mới.</p>
+    <p class="note">Video mới luôn được đọc trước. Hướng 2 không sửa và không xóa dòng hướng 1 đã lưu. Số đã có thì giữ nguyên. @id đã quét thì không hiện lại. PC không nhận video hướng 2, nên máy đọc vẫn dành cho video mới. Hướng 3 chỉ bắt đầu sau khi hướng 2 đã đọc xong.</p>
+  </section>
+
+  <section id="huong-3">
+    <h2>Hướng 3</h2>
+    <p>Khi hướng 1 không còn video đang tải hoặc đang chờ, và hướng 2 đã đọc xong những video còn file, máy chủ đọc lại từng video một lần nữa. Lần này lấy khung nằm giữa khung hướng 1 và khung hướng 2, vẫn 2 khung mỗi giây và cùng chất lượng ảnh. Hướng 1 lấy giây 0 và 0,5. Hướng 2 lấy giây 0,25 và 0,75. Hướng 3 lấy giây 0,125 và 0,625.</p>
+    <p class="note">Video mới và hướng 2 luôn được đọc trước. Hướng 3 đang chờ thì nhường ngay khi có video mới hoặc còn video hướng 2 chưa đọc. Hướng 3 không sửa và không xóa dòng đã lưu. Số đã có thì giữ nguyên. @id đã quét thì không hiện lại. PC không nhận video hướng 3.</p>
   </section>
 
   <section id="kiem-ba-o">
@@ -377,17 +384,24 @@
     if (status === "queued") {
       if (pass === 1) return "Chờ kiểm";
       if (pass === 2) return "Chờ hướng 2";
+      if (pass === 3) return "Chờ hướng 3";
       return "Đang chờ";
     }
     if (status === "running") {
       if (pass === 1) return "Đang kiểm";
       if (pass === 2) return "Đang đọc hướng 2";
+      if (pass === 3) return "Đang đọc hướng 3";
       return "Đang đọc";
     }
     if (status === "done") return "Xong";
     if (status === "error") return "Lỗi";
     if (status === "uploading") return "Đang tải lên";
-    if (status === "pc") return pass === 1 ? "PC đang kiểm" : "PC đang đọc";
+    if (status === "pc") {
+      if (pass === 1) return "PC đang kiểm";
+      if (pass === 2) return "PC đang đọc hướng 2";
+      if (pass === 3) return "PC đang đọc hướng 3";
+      return "PC đang đọc";
+    }
     return status;
   }
 
