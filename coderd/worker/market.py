@@ -17,23 +17,37 @@ _MAP = re.compile(
 )
 _FIND = re.compile(r"^/(tim|lenh|ask)\b|tìm lệnh|làm sao để|howdoi|cheat\.sh|\bnavi\b", re.I)
 _TOOLS = re.compile(
-    r"^/cong-cu\b|công cụ tương tự|các công cụ trên thị trường|so với aider|so với cline|open interpreter|goose recipe",
+    r"^/(cong-cu|tools|thi-truong)\b|công cụ tương tự|các công cụ trên thị trường|"
+    r"phần mềm có tính năng tương tự|liệt kê các tính năng|học tập họ|"
+    r"so với aider|so với cline|open interpreter|goose recipe",
     re.I,
 )
 
 TOOLS_TEXT = """\
-Coderd lấy cách làm của các công cụ độc lập trên thị trường, chạy trên máy này, không cần API thuê:
+Coderd lấy cách làm của các công cụ độc lập trên thị trường, chạy trên máy này, không cần API thuê.
 
-- Aider: bản đồ repo, git status/diff, chạy test. Gõ `/map` hoặc «xem những file đã đổi».
-- Goose / Continue: recipe và lệnh gạch chéo. Gõ `/cong-cu`, `/tim git commit`, `/test`.
-- Cline Plan/Act: kịch bản trước, chỉ chạy lệnh an toàn.
-- navi / tldr / cheat.sh / howdoi: tìm lệnh trong kho local. Gõ `/tim …` hoặc «làm sao để …».
-- Cody: tìm chữ trong workspace. Gõ `/grep tên_hàm`.
-- Open Interpreter / sgpt: nói tiếng Việt, máy ghép lệnh rồi chạy bước an toàn.
-- Open WebUI / Continue / Cline: trỏ `POST /v1/chat/completions` vào coderd (Bearer token).
-- CLI: `python -m worker.ask "xem những file đã đổi"`.
+Đã học:
+- Aider: `/map`, git status/diff, `/test`.
+- Goose / Continue: recipe gạch chéo `/cong-cu`, `/tim`, `/grep`, `/diff`.
+- Cline: kịch bản trước, chỉ chạy lệnh an toàn.
+- navi / tldr / cheat.sh / howdoi: `/tim git commit` hoặc «làm sao để …».
+- Cody: `/grep tên_hàm`.
+- Open Interpreter / sgpt: nói tiếng Việt → ghép lệnh.
+- Open WebUI / Cline: `POST /v1/chat/completions`. CLI: `python -m worker.ask`.
 
-Không làm Tabby (cần GPU), không làm OpenHands browser-agent (nặng RAM).
+Có thể học tiếp (vừa 1.9 GB RAM):
+- Plan rồi mới Act (Cline, Claude `/plan`).
+- `/undo` + commit trước khi sửa (Aider, Cline checkpoint).
+- File quy tắc `AGENTS.md` / `.coderd/memory.md` (Goose hints, Claude.md).
+- Resume đoạn chat (Codex `--continue`).
+- Giải thích cờ lệnh từ kho local (explainshell).
+- Điền `{{file}}` như navi.
+- Nhân bản đoạn chat (LibreChat).
+- Tóm tắt lịch sử khi dài (Claude `/compact`) vì cửa sổ 0.5B chỉ 2048 token.
+
+Không làm: Tabby/Copilot Tab (GPU), OpenHands/Devin browser-agent, MCP nặng, fine-tune 0.5B, khóa API thuê.
+
+Chi tiết: learn/thi-truong.md. Gõ `/thi-truong`.
 """
 
 

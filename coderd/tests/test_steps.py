@@ -287,6 +287,7 @@ class LocalApiTests(unittest.TestCase):
         texts = "\n".join(event["payload"] for event in done["events"] if event["kind"] == "text")
         self.assertIn("Aider", texts)
         self.assertIn("/map", texts)
+        self.assertIn("Plan rồi mới Act", texts)
         denied = self.client.post("/v1/chat/completions", json={"messages": [{"role": "user", "content": "/map"}]})
         self.assertEqual(denied.status_code, 401)
         reply = self.client.post(
@@ -488,6 +489,17 @@ class WorkerTests(unittest.TestCase):
             self.assertIsNotNone(market)
             assert market is not None
             self.assertIn("Open Interpreter", market.extra)
+            listed = plan_scene(root, "/thi-truong")
+            self.assertIsNotNone(listed)
+            assert listed is not None
+            self.assertIn("Plan rồi mới Act", listed.extra)
+            features = plan_scene(
+                root,
+                "tìm tất cả các phần mềm có tính năng tương tự trên thị trường liệt kê các tính năng có thể học tập họ",
+            )
+            self.assertIsNotNone(features)
+            assert features is not None
+            self.assertIn("AGENTS.md", features.extra)
             (root / "src").mkdir()
             (root / "src" / "hello.py").write_text("def greet():\n    return 1\n", encoding="utf-8")
             grepped = plan_scene(root, "/grep greet")

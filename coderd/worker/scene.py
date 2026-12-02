@@ -228,7 +228,7 @@ def _help_scene() -> Scene:
         "Máy này chạy độc lập: hub, kho lệnh và kịch bản tiếng Việt trên cùng một máy.",
         "Không cần PC, không cần API thuê. Model local chỉ dùng khi ghi file hoặc việc chưa có kịch bản.",
         "Nói việc lập trình bằng tiếng Việt, tôi tự tìm lệnh trong learn/lenh/ và ghép kịch bản.",
-        "Lấy cách Aider/Goose/navi/Cody: `/map`, `/tim git commit`, `/grep tên`, `/cong-cu`, `/test`.",
+        "Lấy cách Aider/Goose/navi/Cody: `/map`, `/tim git commit`, `/grep tên`, `/cong-cu`, `/thi-truong`, `/test`.",
         "Công cụ khác trỏ `POST /v1/chat/completions`. CLI: `python -m worker.ask \"xem những file đã đổi\"`.",
     ]
     return Scene(title="Chạy độc lập", steps=[], extra="\n".join(lines))
