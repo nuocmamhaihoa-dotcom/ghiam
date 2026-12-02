@@ -82,6 +82,8 @@ PASS_SECOND = 2
 PASS_THIRD = 3
 # Một video lỗi vài lần thì nhường video khác. Hết lượt này vẫn được đọc lại khi hàng đã trống.
 CATCHUP_TRIES = 3
+# Thêm từng này lần đọc lại hướng 2 sau khi đã lỗi đủ CATCHUP_TRIES, trước hướng 3 của video khác.
+CATCHUP_EXTRA = 2
 # Sau từng này video hướng 1, một video hướng 2 được đọc trước video mới thường. Video gấp vẫn trước.
 SLOT_EVERY = 3
 NEW_READS_KEY = "new_reads"
@@ -90,7 +92,7 @@ SLOT_PAUSE_KEY = "slot_pause"
 # Cửa sổ đếm số mới, ô được điền và tên dài hơn. Trang đọc số này, không ghi cứng.
 PASS_WINDOW = 30
 # Bản bộ đọc. Tiến trình đang chạy ghi vào meta. Khác bản này thì trang báo bộ đọc cũ.
-READER_BUILD = "2026-12-02-read-gaps"
+READER_BUILD = "2026-12-02-audit-gaps"
 
 
 def utcnow() -> str:
@@ -454,6 +456,9 @@ def _ensure_pass_reads(conn: sqlite3.Connection) -> None:
     )
     conn.execute(
         "CREATE INDEX IF NOT EXISTS idx_pass_reads_video ON pass_reads(video_id, read_pass, id)"
+    )
+    conn.execute(
+        "CREATE INDEX IF NOT EXISTS idx_pass_reads_phone ON pass_reads(phone) WHERE phone != ''"
     )
     conn.execute(
         """
@@ -2413,6 +2418,26 @@ def _phone_key(value: str) -> str:
     return _cell(value)
 
 
+def _result_by_phone(conn: sqlite3.Connection, phone: str, columns: str) -> sqlite3.Row | None:
+    """Tìm dòng đã lưu theo số. Cách viết khác vẫn cùng một số, không đổi số đã ghi."""
+    text = _cell(phone)
+    if not text:
+        return None
+    row = conn.execute(
+        f"SELECT {columns} FROM results WHERE phone = ? AND phone != ''",
+        (text,),
+    ).fetchone()
+    if row is not None:
+        return row
+    key = normalize_vn(text)
+    if not key or key == text:
+        return None
+    return conn.execute(
+        f"SELECT {columns} FROM results WHERE phone = ? AND phone != ''",
+        (key,),
+    ).fetchone()
+
+
 def _collect_phone_times(frames: list[object], table: Table) -> list[tuple[str, float, str, str]]:
     """Mốc từng số. Số chỉ có sau khi ghép hồ sơ lấy giây của @id đó."""
     times: dict[str, float] = {}
@@ -2423,8 +2448,10 @@ def _collect_phone_times(frames: list[object], table: Table) -> list[tuple[str, 
         if at < 0:
             continue
         handle = _cell(str(getattr(frame, "handle", "") or ""))
-        if handle and handle not in handles:
-            handles[handle] = at
+        if handle:
+            handle_key = username_key(handle)
+            if handle_key and handle_key not in handles:
+                handles[handle_key] = at
         phones = [str(getattr(item, "phone", "") or "") for item in getattr(frame, "contacts", [])]
         tapped = str(getattr(frame, "tapped", "") or "")
         if tapped:
@@ -2452,9 +2479,7 @@ def _collect_phone_times(frames: list[object], table: Table) -> list[tuple[str, 
     for key, (name, username, phone) in info.items():
         if key in times:
             continue
-        at = handles.get(username)
-        if at is None and username:
-            at = handles.get("@" + username.lstrip("@"))
+        at = handles.get(username_key(username)) if username else None
         if at is None:
             continue
         times[key] = at
@@ -2570,10 +2595,17 @@ def _fill_blank(conn: sqlite3.Connection, row: sqlite3.Row, name: str, username:
         params.append(username)
         sets.append("username_key = ?")
         params.append(username_key(username))
-        kept_name = str(row["name"] or "").strip() or name
-        if int(row["bucket"]) == BUCKET_UNOPENED and kept_name:
-            sets.append("bucket = ?")
-            params.append(BUCKET_OK)
+        current = username
+    kept_name = str(row["name"] or "").strip() or name
+    if (
+        int(row["bucket"]) in (BUCKET_UNOPENED, BUCKET_REVIEW)
+        and kept_name
+        and (current or username)
+    ):
+        sets.append("bucket = ?")
+        params.append(BUCKET_OK)
+        sets.append("reason = ?")
+        params.append("")
     if not sets:
         return
     sets.append("updated_at = ?")
@@ -2596,10 +2628,7 @@ def _remember_new(
     name = _cell(name)
     username = _cell(username)
     if phone:
-        existing = conn.execute(
-            "SELECT id, name, username, bucket FROM results WHERE phone = ? AND phone != ''",
-            (phone,),
-        ).fetchone()
+        existing = _result_by_phone(conn, phone, "id, name, username, bucket")
         if existing is not None:
             _fill_blank(conn, existing, name, username)
             return False
@@ -2828,17 +2857,18 @@ def abandon_second_pass(db_path: Path, video_id: int, lease: str | None = None) 
 
 
 def _second_retry_owed(conn: sqlite3.Connection) -> bool:
-    """Hướng 2 đã lỗi đủ số lần và còn đúng một lượt đọc lại trước khi hướng 3 của video khác chạy."""
+    """Hướng 2 đã lỗi đủ số lần và còn lượt đọc lại trước khi hướng 3 của video khác chạy."""
     row = conn.execute(
         """
         SELECT 1 FROM videos
         WHERE status = 'done' AND path != ''
           AND COALESCE(second_done, 0) = 0
           AND COALESCE(second_absent, 0) = 0
-          AND COALESCE(second_tries, 0) = ?
+          AND COALESCE(second_tries, 0) >= ?
+          AND COALESCE(second_tries, 0) < ?
         LIMIT 1
         """,
-        (CATCHUP_TRIES,),
+        (CATCHUP_TRIES, CATCHUP_TRIES + CATCHUP_EXTRA),
     ).fetchone()
     return row is not None
 
@@ -2846,7 +2876,7 @@ def _second_retry_owed(conn: sqlite3.Connection) -> bool:
 def _third_still_waiting(conn: sqlite3.Connection) -> bool:
     """Hướng 1 còn việc, hoặc còn video chưa đọc hướng 2, thì hướng 3 chờ.
 
-    Video hướng 2 lỗi đủ số lần vẫn được đọc lại một lần trước hướng 3 của video khác.
+    Video hướng 2 lỗi đủ số lần vẫn được đọc lại thêm CATCHUP_EXTRA lần trước hướng 3 của video khác.
     """
     if _second_retry_owed(conn):
         return True
@@ -2864,13 +2894,13 @@ def _third_still_waiting(conn: sqlite3.Connection) -> bool:
         )
         LIMIT 1
         """,
-        (PASS_THIRD, CATCHUP_TRIES),
+        (PASS_THIRD, CATCHUP_TRIES + CATCHUP_EXTRA),
     ).fetchone()
     return row is not None
 
 
 def park_third_pass(db_path: Path) -> int:
-    """Hướng 3 đang chờ thì nhường khi hướng 1 hoặc hướng 2 còn việc.
+    """Hướng 3 đang chờ thì nhường khi hướng 1 hoặc hướng 2 còn việc, kể cả lượt đọc lại hướng 2.
 
     Video đang đọc hướng 3 thì đọc nốt. Video chưa bắt đầu trở về đã xong và
     chưa đánh đã đọc hướng 3, để xếp lại sau.
@@ -2924,10 +2954,10 @@ def offer_third_pass(db_path: Path) -> int | None:
             "third_done",
             PASS_THIRD,
             -1,
-            """
+            f"""
             AND (
               COALESCE(second_done, 0) = 1
-              OR COALESCE(second_tries, 0) >= 3
+              OR COALESCE(second_tries, 0) >= {CATCHUP_TRIES + CATCHUP_EXTRA}
             )
             """,
         )
@@ -2960,11 +2990,12 @@ def offer_second_retry(db_path: Path) -> int | None:
             WHERE status = 'done' AND path != ''
               AND COALESCE(second_done, 0) = 0
               AND COALESCE(second_absent, 0) = 0
-              AND COALESCE(second_tries, 0) = ?
+              AND COALESCE(second_tries, 0) >= ?
+              AND COALESCE(second_tries, 0) < ?
             ORDER BY id
             LIMIT 20
             """,
-            (CATCHUP_TRIES,),
+            (CATCHUP_TRIES, CATCHUP_TRIES + CATCHUP_EXTRA),
         ).fetchall()
         chosen: int | None = None
         for row in rows:
@@ -3011,7 +3042,7 @@ def reader_sources_newer(started: float) -> bool:
     for root in roots:
         if not root.is_dir():
             continue
-        for path in root.glob("*.py"):
+        for path in root.rglob("*.py"):
             try:
                 if path.stat().st_mtime > started + 1:
                     return True
@@ -3145,7 +3176,7 @@ class _SightFrame:
 def sights_as_frames(sights: list[object]) -> list[_SightFrame]:
     """Đổi mốc PC gửi thành khung để ghi cùng giao dịch với kết quả. Bỏ mốc hỏng."""
     frames: list[_SightFrame] = []
-    for item in sights[:2000]:
+    for item in sights[:4000]:
         if not isinstance(item, dict):
             continue
         raw_at = item.get("at")
@@ -3255,9 +3286,9 @@ def finish(
             return False
         if remembered is not None and mode is not None:
             passed = int(mode["check_pass"])
-            if passed == PASS_SECOND:
+            if passed in (PASS_SECOND, PASS_THIRD):
                 _store_phone_times(conn, video_id, remembered, table, False)
-            elif passed not in (1, PASS_THIRD):
+            elif passed != 1:
                 _store_phone_times(conn, video_id, remembered, table, True)
         conn.execute("COMMIT")
     return True
@@ -4226,10 +4257,7 @@ def _put(
 ) -> None:
     if not phone:
         return
-    existing = conn.execute(
-        "SELECT id, bucket, username, video_id FROM results WHERE phone = ? AND phone != ''",
-        (phone,),
-    ).fetchone()
+    existing = _result_by_phone(conn, phone, "id, bucket, username, video_id")
     now = utcnow()
     if existing is None:
         conn.execute(
@@ -4265,17 +4293,14 @@ def _drop_lone_username(conn: sqlite3.Connection, username: str, bucket: int) ->
     if bucket != BUCKET_OK or not username:
         return
     conn.execute(
-        "DELETE FROM results WHERE username = ? AND username != '' AND phone = ''",
-        (username,),
+        "DELETE FROM results WHERE username_key = ? AND username_key != '' AND phone = ''",
+        (username_key(username),),
     )
 
 
 def _put_review(conn: sqlite3.Connection, item: Review, video_id: int) -> None:
     if item.phone:
-        existing = conn.execute(
-            "SELECT id, bucket, username FROM results WHERE phone = ? AND phone != ''",
-            (item.phone,),
-        ).fetchone()
+        existing = _result_by_phone(conn, item.phone, "id, bucket, username")
         if existing is not None:
             # Số đang "chưa mở hồ sơ" mà video sau đã mở được hồ sơ: giữ username lại để người xem quyết định.
             if int(existing["bucket"]) == BUCKET_UNOPENED and item.username and not existing["username"]:

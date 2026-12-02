@@ -768,7 +768,7 @@
     var reader = document.getElementById("reader");
     var readerStale = body.reader_alive && body.reader_build && body.reader_running !== body.reader_build;
     if (readerStale) {
-      reader.textContent = "Bộ đọc trên máy chủ đang chạy bản cũ hơn trang này. Khi không còn video đang đọc, bộ đọc tự khởi động lại.";
+      reader.textContent = "Bộ đọc trên máy chủ đang chạy bản khác trang này. Khi không còn video đang đọc, bộ đọc tự khởi động lại.";
       reader.className = "note warn";
     } else if (!body.reader_alive) {
       reader.textContent = body.queued > 0

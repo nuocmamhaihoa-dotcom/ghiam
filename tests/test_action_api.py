@@ -31,7 +31,7 @@ from control_plane.app import _raw_transfer, app  # noqa: E402
 from control_plane.pc_connector import bundle_sha256  # noqa: E402
 from control_plane.pc_fleet import update_pc  # noqa: E402
 from control_plane.pc_reader import connector_template_sha256  # noqa: E402
-from control_plane.settings import settings  # noqa: E402
+from control_plane.settings import derive_secret, settings  # noqa: E402
 from control_plane import video_api as stats_api  # noqa: E402
 from control_plane.video_api import PC_TICKET, PC_TICKET_SECONDS, ticket_ok  # noqa: E402
 from control_plane.video_store import begin_upload, commit_upload, connect, init_db, stats as video_stats  # noqa: E402
@@ -52,12 +52,18 @@ def _forget_stats_snapshot() -> None:
 class ActionApiTests(unittest.TestCase):
     def setUp(self) -> None:
         _forget_stats_snapshot()
+        self._token = settings.token
+        self._page_token = settings.page_token
+        settings.token = "test-token"
+        settings.page_token = derive_secret("test-token", "video-page")
         self._client_cm = TestClient(app)
         self.client = self._client_cm.__enter__()
         self.headers = {"Authorization": "Bearer test-token"}
 
     def tearDown(self) -> None:
         self._client_cm.__exit__(None, None, None)
+        settings.token = self._token
+        settings.page_token = self._page_token
 
     def test_requires_token(self) -> None:
         response = self.client.get("/v1/actions")
@@ -793,12 +799,18 @@ class ActionApiTests(unittest.TestCase):
 class PcReaderApiTests(unittest.TestCase):
     def setUp(self) -> None:
         _forget_stats_snapshot()
+        self._token = settings.token
+        self._page_token = settings.page_token
+        settings.token = "test-token"
+        settings.page_token = derive_secret("test-token", "video-page")
         self._client_cm = TestClient(app)
         self.client = self._client_cm.__enter__()
         self.headers = {"Authorization": "Bearer test-token"}
 
     def tearDown(self) -> None:
         self._client_cm.__exit__(None, None, None)
+        settings.token = self._token
+        settings.page_token = self._page_token
 
     def test_reader_zip_matches_the_files_on_disk(self) -> None:
         denied = self.client.get("/v1/pc/reader")
