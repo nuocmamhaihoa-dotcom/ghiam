@@ -131,10 +131,16 @@ def is_safe(command: str, root: Path | None = None) -> bool:
     low = " ".join((command or "").strip().lower().split())
     if not low or denied(command):
         return False
+    # shell=True: từ chối nối lệnh, thay thế và chuyển hướng.
+    if any(ch in low for ch in ";|&`$<>()\n"):
+        return False
     for head in _SAFE_HEADS:
-        if low == head.strip() or low.startswith(head):
-            if head == "ls" and not (low == "ls" or low.startswith("ls ") or low.startswith("ls-")):
-                continue
+        if head == "ls":
+            if low == "ls" or low.startswith("ls ") or low.startswith("ls-"):
+                return True
+            continue
+        head_s = head.strip()
+        if low == head_s or low.startswith(head_s + " "):
             return True
     return extra_safe(command, root)
 

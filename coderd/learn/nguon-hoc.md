@@ -10,7 +10,11 @@ Chạy trên VPS (không cần API model). Lần lượt tải OPEN_SOURCES và 
 cd /opt/coderd
 export WORKSPACE_ROOT=/opt/coderd/var/workspace
 .venv/bin/python -m worker.study --ingest-all --refresh
+# chỉ tải nguồn chưa có (gồm tldr osx/windows, cheat, navi, rstacruz, postgres, mysql, systemd, ansible, caddy, bash, coreutils, openssh):
+.venv/bin/python -m worker.study --ingest-more
 ```
+
+Kho huấn luyện `the-stack-v2`, `smollm-corpus`, `starcoderdata` không tải: đó là mã nguồn để train model, cần GPU, không phải sổ lệnh.
 
 ## Đang có trong workspace
 

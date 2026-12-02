@@ -87,6 +87,12 @@ class AdoptTests(unittest.TestCase):
             (root / ".coderd" / "allow.txt").write_text("echo hello\n", encoding="utf-8")
             self.assertTrue(is_safe("echo hello", root))
             self.assertFalse(is_safe("curl http://example.com", root))
+            self.assertTrue(is_safe("pwd", root))
+            self.assertTrue(is_safe("ls -la", root))
+            self.assertFalse(is_safe("pwd; echo INJECT", root))
+            self.assertFalse(is_safe("ls | tee out.txt", root))
+            self.assertFalse(is_safe("pytestx", root))
+            self.assertFalse(is_safe("git difftool", root))
             explained = plan_scene(root, "/giai git status --short")
             self.assertIsNotNone(explained)
             assert explained is not None

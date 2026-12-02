@@ -345,7 +345,56 @@ _LISTINGS = (
     ("https://api.github.com/repos/aws/aws-cli/contents/awscli/examples/eks?ref=develop", "aws-eks"),
     ("https://api.github.com/repos/aws/aws-cli/contents/awscli/examples/sts?ref=develop", "aws-sts"),
 )
-_DOC_SUFFIX = (".rst", ".adoc", ".md", ".pod", ".pod.in", ".txt", ".sh", ".php")
+# Nguồn đã liệt kê thêm: cheatsheet hệ khác, man, CSDL, systemd, Ansible, Caddy.
+_LISTINGS_EXTRA = (
+    ("https://api.github.com/repos/tldr-pages/tldr/contents/pages/osx?ref=main", "tldr-osx"),
+    ("https://api.github.com/repos/tldr-pages/tldr/contents/pages/windows?ref=main", "tldr-win"),
+    ("https://api.github.com/repos/tldr-pages/tldr/contents/pages/android?ref=main", "tldr-android"),
+    ("https://api.github.com/repos/tldr-pages/tldr/contents/pages/sunos?ref=main", "tldr-sunos"),
+    ("https://api.github.com/repos/cheat/cheatsheets/contents/?ref=master", "cheatsheets"),
+    ("https://api.github.com/repos/denisidoro/cheats/contents/ci_cd?ref=master", "navi-ci"),
+    ("https://api.github.com/repos/denisidoro/cheats/contents/cloud?ref=master", "navi-cloud"),
+    ("https://api.github.com/repos/denisidoro/cheats/contents/code?ref=master", "navi-code"),
+    ("https://api.github.com/repos/denisidoro/cheats/contents/container?ref=master", "navi-container"),
+    ("https://api.github.com/repos/denisidoro/cheats/contents/db?ref=master", "navi-db"),
+    ("https://api.github.com/repos/denisidoro/cheats/contents/misc?ref=master", "navi-misc"),
+    ("https://api.github.com/repos/denisidoro/cheats/contents/mobile?ref=master", "navi-mobile"),
+    ("https://api.github.com/repos/denisidoro/cheats/contents/network?ref=master", "navi-net"),
+    ("https://api.github.com/repos/denisidoro/cheats/contents/os?ref=master", "navi-os"),
+    ("https://api.github.com/repos/denisidoro/cheats/contents/pkg_mgr?ref=master", "navi-pkg"),
+    ("https://api.github.com/repos/denisidoro/cheats/contents/rice?ref=master", "navi-rice"),
+    ("https://api.github.com/repos/denisidoro/cheats/contents/security?ref=master", "navi-sec"),
+    ("https://api.github.com/repos/rstacruz/cheatsheets/contents/?ref=master", "rstacruz"),
+    ("https://api.github.com/repos/postgres/postgres/contents/doc/src/sgml/ref?ref=master", "pg-ref"),
+    ("https://api.github.com/repos/mysql/mysql-server/contents/man?ref=8.0", "mysql-man"),
+    ("https://api.github.com/repos/systemd/systemd/contents/man?ref=main", "systemd-man"),
+    ("https://api.github.com/repos/ansible/ansible-documentation/contents/docs/docsite/rst/command_guide?ref=devel", "ansible-cmd"),
+    ("https://api.github.com/repos/caddyserver/website/contents/src/docs/markdown?ref=master", "caddy-doc"),
+    ("https://api.github.com/repos/nginx/nginx/contents/docs/man?ref=master", "nginx-man"),
+    ("https://api.github.com/repos/mirror/bash/contents/doc?ref=master", "bash-doc"),
+    ("https://api.github.com/repos/coreutils/coreutils/contents/man?ref=master", "coreutils-man"),
+    ("https://api.github.com/repos/openssh/openssh-portable/contents/?ref=master", "openssh"),
+    ("https://api.github.com/repos/kubernetes/website/contents/content/en/docs/reference/kubectl/generated?ref=main", "k8s-kubectl"),
+    ("https://api.github.com/repos/helm/helm-www/contents/docs/helm?ref=main", "helm-doc"),
+    ("https://api.github.com/repos/hashicorp/terraform/contents/website/docs/cli/commands?ref=v1.5.7", "terraform-cli"),
+)
+_BARE_PREFIXES = frozenset({"cheat", "cheatsheets"})
+_DOC_SUFFIX = (
+    ".rst",
+    ".adoc",
+    ".md",
+    ".pod",
+    ".pod.in",
+    ".txt",
+    ".sh",
+    ".php",
+    ".cheat",
+    ".sgml",
+    ".xml",
+    ".1",
+    ".x",
+    ".mdx",
+)
 
 
 def _clean_markup(line: str) -> str:
@@ -569,7 +618,7 @@ def ingest_sources(root: Path, fetch=fetch_text) -> int:
     return render_store(root)
 
 
-def _ingest_one(root: Path, name: str, url: str, fetch) -> tuple[int, bool]:
+def _ingest_one(root: Path, name: str, url: str, fetch, store: bool = True) -> tuple[int, bool]:
     text = load_source(root, name, url, fetch)
     notes = keep_deeper(root, name, extract_notes(text, limit=OPEN_NOTE_LIMIT))
     if notes:
@@ -580,11 +629,44 @@ def _ingest_one(root: Path, name: str, url: str, fetch) -> tuple[int, bool]:
         write_topic(root, name, url_now, notes)
         examples = extract_examples(text)
         write_skill(root, name, url_now, notes, [], examples)
-    added = store_commands(root, text, name)
+    added = store_commands(root, text, name) if store else 0
     return added, bool(notes)
 
 
-def ingest_all(root: Path, fetch=fetch_text, refresh: bool = False) -> dict[str, int]:
+def merge_extra_catalog(root: Path, fetch=fetch_text) -> int:
+    """Ghép các nguồn liệt kê thêm vào catalog.json, không tải lại nguồn cũ."""
+    cache = root / "learn" / "cache" / "catalog.json"
+    found: list[tuple[str, str]] = []
+    seen: set[str] = set()
+
+    def add(name: str, url: str) -> None:
+        if not url or url in seen:
+            return
+        seen.add(url)
+        found.append((name, url))
+
+    if cache.is_file():
+        try:
+            data = json.loads(cache.read_text(encoding="utf-8"))
+            if isinstance(data, list):
+                for name, url in data:
+                    add(str(name), str(url))
+        except (OSError, json.JSONDecodeError, TypeError, ValueError):
+            found = []
+            seen = set()
+    before = len(found)
+    _absorb_listings(add, fetch, _LISTINGS_EXTRA)
+    cache.parent.mkdir(parents=True, exist_ok=True)
+    cache.write_text(json.dumps(found, ensure_ascii=False), encoding="utf-8")
+    return len(found) - before
+
+
+def _cache_ready(root: Path, name: str) -> bool:
+    path = root / "learn" / "cache" / f"{name}.txt"
+    return path.is_file() and path.stat().st_size > 40
+
+
+def ingest_all(root: Path, fetch=fetch_text, refresh: bool = False, only_missing: bool = False) -> dict[str, int]:
     """Tải lần lượt OPEN_SOURCES rồi toàn bộ catalog, gom lệnh vào learn/lenh/."""
     from worker.use import link_learned
 
@@ -592,18 +674,25 @@ def ingest_all(root: Path, fetch=fetch_text, refresh: bool = False) -> dict[str,
     learn.mkdir(parents=True, exist_ok=True)
     (learn / "sach").mkdir(parents=True, exist_ok=True)
     (learn / "the").mkdir(parents=True, exist_ok=True)
+    if only_missing:
+        extra = merge_extra_catalog(root, fetch)
+        print(f"catalog thêm {extra} nguồn", flush=True)
     stats: dict[str, int] = {
         "seed": seed_commands(root),
         "open_ok": 0,
         "catalog_ok": 0,
         "commands": 0,
         "skills": 0,
+        "skipped": 0,
         "errors": 0,
     }
     open_total = len(OPEN_SOURCES)
     for index, (name, url) in enumerate(OPEN_SOURCES, start=1):
+        if only_missing and _cache_ready(root, name):
+            stats["skipped"] += 1
+            continue
         try:
-            added, skill = _ingest_one(root, name, url, fetch)
+            added, skill = _ingest_one(root, name, url, fetch, store=not only_missing)
             stats["commands"] += added
             stats["open_ok"] += 1
             if skill:
@@ -612,15 +701,19 @@ def ingest_all(root: Path, fetch=fetch_text, refresh: bool = False) -> dict[str,
         except Exception as exc:
             stats["errors"] += 1
             print(f"[mở {index}/{open_total}] {name}: {exc}", flush=True)
-    render_store(root)
+    if not only_missing:
+        render_store(root)
     catalog = discover_catalog(root, fetch, refresh=refresh)
     cat_total = len(catalog)
     seen_open = {name for name, _url in OPEN_SOURCES}
     for index, (name, url) in enumerate(catalog, start=1):
         if url.startswith("file:") or name in seen_open:
             continue
+        if only_missing and _cache_ready(root, name):
+            stats["skipped"] += 1
+            continue
         try:
-            added, skill = _ingest_one(root, name, url, fetch)
+            added, skill = _ingest_one(root, name, url, fetch, store=not only_missing)
             stats["commands"] += added
             stats["catalog_ok"] += 1
             if skill:
@@ -698,6 +791,34 @@ def ask_model(prompt: str) -> str:
     return str(data["choices"][0]["message"].get("content") or "")
 
 
+def _listing_keep(prefix: str, filename: str) -> bool:
+    if prefix in _BARE_PREFIXES:
+        return bool(filename) and "." not in filename
+    return filename.endswith(_DOC_SUFFIX)
+
+
+def _absorb_listings(add, fetch, listings: tuple[tuple[str, str], ...]) -> None:
+    for api, prefix in listings:
+        try:
+            payload = json.loads(fetch(api))
+        except Exception as exc:
+            print(f"không liệt kê {prefix}: {exc}")
+            continue
+        if not isinstance(payload, list):
+            print(f"không liệt kê {prefix}: không phải danh sách")
+            continue
+        for item in payload:
+            if not isinstance(item, dict):
+                continue
+            if str(item.get("type") or "file") not in {"file", ""}:
+                continue
+            filename = str(item.get("name") or "")
+            url = str(item.get("download_url") or "")
+            if not _listing_keep(prefix, filename):
+                continue
+            add(_safe_name(prefix, filename), url)
+
+
 def _safe_name(prefix: str, filename: str) -> str:
     stem = Path(filename).stem.lower().replace(".", "-")
     cleaned = re.sub(r"[^a-z0-9-]+", "-", f"{prefix}-{stem}").strip("-")
@@ -733,29 +854,7 @@ def discover_catalog(root: Path, fetch, refresh: bool = False) -> list[tuple[str
         has_cheat = any("cheat.sheets" in url for _name, url in cached)
         if (not refresh) and fresh and has_tldr and has_cheat:
             return found
-    for api, prefix in _LISTINGS:
-        try:
-            payload = json.loads(fetch(api))
-        except Exception as exc:
-            print(f"không liệt kê {prefix}: {exc}")
-            continue
-        if not isinstance(payload, list):
-            continue
-        for item in payload:
-            if not isinstance(item, dict):
-                continue
-            if str(item.get("type") or "file") not in {"file", ""}:
-                continue
-            filename = str(item.get("name") or "")
-            url = str(item.get("download_url") or "")
-            if prefix == "cheat":
-                if not filename or "." in filename:
-                    continue
-                add(_safe_name(prefix, filename), url)
-                continue
-            if not filename.endswith(_DOC_SUFFIX):
-                continue
-            add(_safe_name(prefix, filename), url)
+    _absorb_listings(add, fetch, _LISTINGS + _LISTINGS_EXTRA)
     if found:
         cache.parent.mkdir(parents=True, exist_ok=True)
         cache.write_text(json.dumps(found, ensure_ascii=False), encoding="utf-8")
@@ -1452,6 +1551,14 @@ def main() -> None:
     if len(sys.argv) >= 2 and sys.argv[1] == "--ingest-all":
         refresh = "--refresh" in sys.argv[2:]
         stats = ingest_all(root, refresh=refresh)
+        print(
+            "xong "
+            + " ".join(f"{key}={value}" for key, value in sorted(stats.items())),
+            flush=True,
+        )
+        return
+    if len(sys.argv) >= 2 and sys.argv[1] == "--ingest-more":
+        stats = ingest_all(root, refresh=False, only_missing=True)
         print(
             "xong "
             + " ".join(f"{key}={value}" for key, value in sorted(stats.items())),
