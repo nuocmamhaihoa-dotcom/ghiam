@@ -113,6 +113,8 @@ class ExtrasTests(unittest.TestCase):
             texts = "\n".join(payload for kind, payload in events if kind == "text")
             self.assertIn("Tam Dương", texts)
             self.assertIn("ẢNH: /v1/media/", texts)
+            self.assertNotIn("Vui lòng cung cấp", texts)
+            self.assertNotIn("không thể tạo ảnh", texts.lower())
             called = {"n": 0}
 
             def complete(_messages, _tools):

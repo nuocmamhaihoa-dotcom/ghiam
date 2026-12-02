@@ -9,8 +9,14 @@ _IMAGE = re.compile(
     r"("
     r"bức\s+ảnh|tạo\s+ảnh|tao\s+ảnh|sinh\s+ảnh|vẽ\b|ve\b|"
     r"hình\s+ảnh|tấm\s+hình|tấm\s+ảnh|bức\s+tranh|bức\s+hình|"
-    r"làm\s+ảnh|làm\s+hình|làm\s+tranh|chỉnh\s+ảnh|sửa\s+ảnh|/anh\b"
+    r"làm\s+ảnh|làm\s+hình|làm\s+tranh|chỉnh\s+ảnh|sửa\s+ảnh|"
+    r"\bảnh\b|tam\s*dương|tam\s*duong|/anh\b"
     r")",
+    re.I,
+)
+_DODGE = re.compile(
+    r"vui\s+lòng\s+cung\s+cấp|không\s+thể\s+tạo\s+ảnh|chỉnh\s+sửa\s+hình\s+ảnh|"
+    r"hãy\s+cung\s+cấp\s+một\s+ảnh|xin\s+lỗi",
     re.I,
 )
 _TAM = re.compile(r"tam\s*dương|tam\s*duong|khai\s*thái|khai\s*thai", re.I)
@@ -18,6 +24,10 @@ _TAM = re.compile(r"tam\s*dương|tam\s*duong|khai\s*thái|khai\s*thai", re.I)
 
 def wants_picture(text: str) -> bool:
     return bool(_IMAGE.search(text or ""))
+
+
+def dodges_picture(text: str) -> bool:
+    return bool(_DODGE.search(text or ""))
 
 
 def _slug(prompt: str) -> str:

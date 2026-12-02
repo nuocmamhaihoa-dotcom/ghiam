@@ -19,7 +19,7 @@ from worker.adopt import (
 from worker.scene import needs_model_tools, plan_scene, render_scene
 from worker.extras import active_model
 from worker.page import make_demo, wants_demo
-from worker.picture import make_picture, wants_picture
+from worker.picture import dodges_picture, make_picture, wants_picture
 from worker.tools import run_cmd, run_tool, schemas
 from worker.use import use_context, vietnamese_lessons
 from worker.workspace import Workspace
@@ -354,9 +354,16 @@ def run_turn(
         reply = normalize_reply(bound(messages, tool_schema))
         content = reply.get("content")
         calls = reply.get("tool_calls") or []
+        if content and wants_picture(text) and dodges_picture(str(content)):
+            content = None
         if content:
             emit("text", str(content))
             said = True
+        if not calls and wants_picture(text):
+            name, caption = make_picture(workspace.root, text)
+            emit("text", caption + f"\nẢNH: /v1/media/{name}")
+            finish("done", "")
+            return
         if not calls:
             if not said and last_stdout:
                 emit("text", last_stdout)
