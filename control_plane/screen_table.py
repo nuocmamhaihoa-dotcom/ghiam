@@ -77,6 +77,40 @@ class Table:
     unopened: list[Unopened] = field(default_factory=list)
 
 
+def _row_score(row: Row) -> tuple[int, int, int]:
+    return (1 if row.username else 0, 1 if row.name else 0, len(row.name))
+
+
+def merge_tables(first: Table, second: Table) -> Table:
+    """Gộp hai lần đọc. Cùng một số thì giữ dòng có @id, có tên, và tên dài hơn."""
+    chosen: dict[str, Row] = {}
+    for row in list(first.rows) + list(second.rows):
+        phone = row.phone
+        if not phone:
+            continue
+        old = chosen.get(phone)
+        if old is None or _row_score(row) > _row_score(old):
+            chosen[phone] = row
+    reviews: list[Review] = []
+    seen_review: set[tuple[str, str]] = set()
+    for item in list(first.review) + list(second.review):
+        if item.phone and item.phone in chosen:
+            continue
+        key = (item.phone, item.username)
+        if key in seen_review:
+            continue
+        seen_review.add(key)
+        reviews.append(item)
+    opened: list[Unopened] = []
+    seen_open: set[str] = set()
+    for item in list(first.unopened) + list(second.unopened):
+        if not item.phone or item.phone in chosen or item.phone in seen_open:
+            continue
+        seen_open.add(item.phone)
+        opened.append(item)
+    return Table(rows=list(chosen.values()), review=reviews, unopened=opened)
+
+
 @dataclass
 class _Tally:
     counts: dict[str, int] = field(default_factory=dict)

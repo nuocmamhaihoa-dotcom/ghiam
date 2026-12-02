@@ -13,6 +13,7 @@ import hashlib
 import multiprocessing
 import os
 import shutil
+import tempfile
 import threading
 import time
 from concurrent.futures import BrokenExecutor, ProcessPoolExecutor
@@ -20,11 +21,11 @@ from pathlib import Path
 
 from doc_video.frame import FrameRead
 from doc_video.pipeline import read_video
-from doc_video.video import catchup_phase, disk_full
+from doc_video.video import SECOND_EXTRA_PHASE, catchup_phase, disk_full, extract_gap_stills
 
 from control_plane.results_out import webhook_loop
 from control_plane.self_heal import heal_once
-from control_plane.screen_table import Review, Row, Table, Unopened
+from control_plane.screen_table import Review, Row, Table, Unopened, merge_tables
 from control_plane.settings import settings
 from control_plane.video_shrink import DEFAULT_CRF, drop_stale_temps, shrink
 from control_plane.video_store import (
@@ -33,8 +34,11 @@ from control_plane.video_store import (
     PASS_SECOND,
     PASS_THIRD,
     abandon_third_pass,
+    catchup_slot_due,
     claim,
     confirm_open_profiles,
+    gap_times,
+    save_phone_times,
     offer_catchup_retry,
     offer_second_pass,
     offer_third_pass,
@@ -226,6 +230,55 @@ class ProgressWriter:
             pass
 
 
+def _uses_reader(scan) -> bool:
+    return scan is scan_paths or (isinstance(scan, functools.partial) and scan.func is scan_paths)
+
+
+def _read_one(scan, path: Path, progress, make_room, phase: float):
+    if _uses_reader(scan):
+        return scan([path] if isinstance(path, Path) else path, progress=progress, make_room=make_room, phase=phase)
+    return scan([path] if isinstance(path, Path) else path)
+
+
+def _direction_two(scan, path: Path, table: Table, frames: list, progress, make_room, video_id: int):
+    """Thêm lần đọc 0,375 giây. Lần 0,25 giây đã có thì vẫn giữ khi lần thêm bị lỗi."""
+    try:
+        extra_table, extra_frames = _read_one(scan, path, progress, make_room, SECOND_EXTRA_PHASE)
+    except BrokenExecutor:
+        raise
+    except Exception as exc:
+        print(
+            f"Video {video_id} hướng 2 giữ lần 0,25 giây vì lần 0,375 giây lỗi: {type(exc).__name__}",
+            flush=True,
+        )
+        return table, frames
+    return merge_tables(table, extra_table), list(frames) + list(extra_frames)
+
+
+def _direction_three(db_path: Path, scan, path: Path, table: Table, frames: list, progress, make_room, video_id: int):
+    """Đọc lại số còn thiếu tên hoặc @id, đúng mốc hướng 1 và hai mốc kề."""
+    try:
+        moments = gap_times(db_path, video_id)
+        if not moments:
+            return table, frames
+        anchor = settings.data_dir / "frames"
+        anchor.mkdir(parents=True, exist_ok=True)
+        with tempfile.TemporaryDirectory(prefix="gap-", dir=anchor) as folder:
+            stills = extract_gap_stills(path, Path(folder), moments)
+            if not stills:
+                return table, frames
+            extra_table, extra_frames = _read_one(scan, stills, progress, make_room, 0.0)
+    except BrokenExecutor:
+        raise
+    except Exception as exc:
+        print(
+            f"Video {video_id} hướng 3 giữ lần 0,125 giây vì khung thiếu ô lỗi: {type(exc).__name__}",
+            flush=True,
+        )
+        return table, frames
+    return merge_tables(table, extra_table), list(frames) + list(extra_frames)
+
+
 def run_job(db_path: Path, job: dict[str, object], scan=scan_paths) -> str | None:
     video_id = int(job["id"])
     path = Path(str(job["path"]))
@@ -234,16 +287,19 @@ def run_job(db_path: Path, job: dict[str, object], scan=scan_paths) -> str | Non
     check = int(job.get("check") or 0)
     try:
         _free_for_frames(db_path, FRAME_ROOM)
+        progress = ProgressWriter(db_path, video_id, lease=lease or "")
+        make_room = lambda need: _free_for_frames(db_path, need)
         phase = catchup_phase(check)
-        if scan is scan_paths or isinstance(scan, functools.partial) and scan.func is scan_paths:
-            table, frames = scan(
-                [path],
-                progress=ProgressWriter(db_path, video_id, lease=lease or ""),
-                make_room=lambda need: _free_for_frames(db_path, need),
-                phase=phase,
-            )
-        else:
-            table, frames = scan([path])
+        table, frames = _read_one(scan, path, progress, make_room, phase)
+        if check == 0 and _uses_reader(scan):
+            try:
+                save_phone_times(db_path, video_id, frames, table)
+            except Exception as exc:
+                print(f"Video {video_id} chưa nhớ được mốc số: {type(exc).__name__}", flush=True)
+        if check == PASS_SECOND and _uses_reader(scan):
+            table, frames = _direction_two(scan, path, table, frames, progress, make_room, video_id)
+        if check == PASS_THIRD and _uses_reader(scan):
+            table, frames = _direction_three(db_path, scan, path, table, frames, progress, make_room, video_id)
         if not finish(db_path, video_id, table, lease=lease):
             print(f"Video {video_id} không còn thuộc lượt đọc này. Không ghi đè kết quả.", flush=True)
             return None
@@ -331,6 +387,8 @@ def _feed(db_path: Path, pool: ProcessPoolExecutor, work_dir: Path, stop: thread
             touch_heartbeat(heartbeat_path())
             try:
                 park_third_pass(db_path)
+                if catchup_slot_due(db_path):
+                    offer_second_pass(db_path, force=True)
             except Exception as exc:
                 print(f"Chưa nhường được hướng 3: {type(exc).__name__}", flush=True)
             current = claim(db_path, os.getpid())
