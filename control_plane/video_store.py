@@ -93,7 +93,7 @@ SLOT_PAUSE_KEY = "slot_pause"
 # Cửa sổ đếm số mới, ô được điền và tên dài hơn. Trang đọc số này, không ghi cứng.
 PASS_WINDOW = 30
 # Bản bộ đọc. Tiến trình đang chạy ghi vào meta. Khác bản này thì trang báo bộ đọc cũ.
-READER_BUILD = "2026-12-02-audit-full"
+READER_BUILD = "2026-12-02-audit-72"
 
 
 def utcnow() -> str:
@@ -2936,10 +2936,11 @@ def _third_still_waiting(conn: sqlite3.Connection) -> bool:
 
 
 def park_third_pass(db_path: Path) -> int:
-    """Hướng 3 đang chờ thì nhường khi hướng 1 hoặc hướng 2 còn việc, kể cả lượt đọc lại hướng 2.
+    """Hướng 3 đang chờ thì nhường khi hướng 1 hoặc hướng 2 còn việc, kể cả lượt EXTRA.
 
-    Video đang đọc hướng 3 thì đọc nốt. Video chưa bắt đầu trở về đã xong và
-    chưa đánh đã đọc hướng 3, để xếp lại sau.
+    Video chưa chạy hướng 3 trả về đã xong để xếp sau. Video đang chạy trong worker
+    vẫn có thể nhường sớm (trước tách khung hoặc giữa khung thiếu ô) qua YieldToFresh;
+    hàm này chỉ đổi hàng cho video chưa chạy.
     """
     init_db(db_path)
     with connect(db_path) as conn:
@@ -3196,7 +3197,7 @@ def offer_catchup_retry(db_path: Path) -> int | None:
             ORDER BY which, id
             LIMIT 10
             """,
-            (CATCHUP_TRIES, CATCHUP_TRIES, PASS_TRY_CAP),
+            (PASS_TRY_CAP, PASS_TRY_CAP, PASS_TRY_CAP),
         ).fetchall()
         chosen: int | None = None
         for row in rows:
