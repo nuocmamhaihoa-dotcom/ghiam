@@ -4,7 +4,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="theme-color" content="#ffffff">
 <title>coderd</title>
-<!-- ui-2026-12-02-mobile -->
+<!-- ui-2026-12-02-sidebar -->
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%23111111'/%3E%3Ctext x='16' y='21' text-anchor='middle' font-size='16' fill='white' font-family='system-ui'%3Ec%3C/text%3E%3C/svg%3E">
 <style>
   :root {
@@ -32,8 +32,12 @@
     background: var(--bg);
     overflow: hidden;
   }
-  button, textarea, input { font: inherit; color: inherit; }
-  button { cursor: pointer; }
+  button, textarea, input { font: inherit; color: inherit; font-synthesis: none; }
+  button {
+    cursor: pointer;
+    -webkit-appearance: none;
+    appearance: none;
+  }
   #gate {
     min-height: 100%;
     display: flex;
@@ -75,7 +79,7 @@
   #scrim {
     position: fixed;
     inset: 0;
-    background: rgba(17, 17, 17, .4);
+    background: rgba(17, 17, 17, .55);
     z-index: 20;
   }
   #app { display: none; height: 100%; }
@@ -88,8 +92,11 @@
     display: flex;
     flex-direction: column;
     padding: 12px;
-    gap: 10px;
+    gap: 8px;
     min-height: 0;
+    overflow-x: hidden;
+    overflow-y: auto;
+    -webkit-overflow-scrolling: auto;
   }
   .aside-head {
     display: flex;
@@ -109,30 +116,40 @@
   }
   .new-chat { font-weight: 600; }
   #sessions {
-    overflow: auto;
-    display: flex;
-    flex-direction: column;
-    gap: 2px;
-    flex: 1;
+    display: block;
+    flex: 1 1 auto;
     min-height: 0;
-    padding-right: 2px;
+    overflow: visible;
   }
   .session {
-    display: block;
+    display: flex;
+    align-items: center;
     width: 100%;
     max-width: 100%;
     min-width: 0;
+    height: 44px;
+    max-height: 44px;
+    margin: 0 0 2px;
     text-align: left;
     border: 0;
     background: transparent;
     border-radius: 10px;
-    padding: 9px 10px;
-    white-space: nowrap;
+    padding: 0 12px;
+    color: var(--text);
+    font-size: 15px;
+    font-weight: 500;
+    font-style: normal;
+    line-height: 44px;
+    overflow: hidden;
+  }
+  .session > span {
+    display: block;
+    min-width: 0;
+    width: 100%;
     overflow: hidden;
     text-overflow: ellipsis;
-    color: var(--text);
-    font-size: 14px;
-    line-height: 1.35;
+    white-space: nowrap;
+    font-style: normal;
   }
   .session.active { background: #e7e7ea; }
   #worker, #top-status {
@@ -286,15 +303,29 @@
       display: none;
       position: fixed;
       inset: 0 auto 0 0;
-      width: min(86vw, 320px);
+      width: min(88vw, 340px);
+      max-width: 340px;
       flex: none;
       z-index: 21;
       padding-top: max(12px, env(safe-area-inset-top));
       padding-bottom: max(12px, env(safe-area-inset-bottom));
       box-shadow: var(--shadow);
+      transform: none;
+      -webkit-transform: none;
+      overflow-x: hidden;
+      overflow-y: auto;
+      -webkit-overflow-scrolling: auto;
     }
     aside.show { display: flex; }
     #close-sidebar { display: inline-flex; align-items: center; justify-content: center; }
+    #fork-session { font-size: 14px; padding: 8px 12px; }
+    .session {
+      height: 44px;
+      max-height: 44px;
+      line-height: 44px;
+      font-size: 16px;
+    }
+    body.menu-open main { pointer-events: none; }
     .top {
       display: flex;
       align-items: center;
@@ -443,7 +474,9 @@ function renderSessions(items) {
     const button = document.createElement("button");
     button.type = "button";
     button.className = "session" + (item.id === sessionId ? " active" : "");
-    button.textContent = shortTitle(item.title);
+    const label = document.createElement("span");
+    label.textContent = shortTitle(item.title);
+    button.append(label);
     button.title = String(item.title || "");
     button.onclick = () => {
       sessionId = item.id;
