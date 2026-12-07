@@ -290,8 +290,13 @@ class QueueOrderTests(unittest.TestCase):
     def test_new_videos_go_before_the_check_pass(self) -> None:
         old = self._add("old", "May A")
         self.assertTrue(finish(self.db, old, Table(rows=[Row("0900000001", "Mot", "@mot")])))
+        path = self.root / f"{old}.mp4"
+        path.write_bytes(b"video")
         with connect(self.db) as conn:
-            conn.execute("UPDATE videos SET status = 'queued', check_pass = 1 WHERE id = ?", (old,))
+            conn.execute(
+                "UPDATE videos SET status = 'queued', check_pass = 1, path = ? WHERE id = ?",
+                (str(path), old),
+            )
         fresh = self._add("fresh", "May A")
         self.assertEqual(queue_order(self.db), [fresh, old])
 
