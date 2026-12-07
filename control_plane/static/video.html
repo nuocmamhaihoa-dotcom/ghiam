@@ -148,7 +148,7 @@
       <button type="button" class="ghost" data-span="all">Toàn bộ thời gian</button>
     </div>
     <p id="queueScope" class="note"></p>
-    <p class="note">Nhiều danh sách tải cùng lúc đều vào đây và chờ đến lượt đọc. Cột Điện thoại là máy đã tải video đó. Cột Đủ 3 ô hiện sau khi đọc xong: số kết quả có đủ số điện thoại, tên và id, trên tổng số điện thoại trong video. Đọc xong thì file video bị xóa ngay. Kết quả đã đọc vẫn giữ. Không lưu video để đọc lại. Video lỗi còn file thì có nút Đọc lại. Nút Xem kết quả cạnh tên video mở đúng các dòng video đó đọc được. Khi ổ đĩa đầy, video lỗi cũ và bản tải dở bị xóa trước; video đang chờ và đang đọc không bị xóa.</p>
+    <p class="note">Nhiều danh sách tải cùng lúc đều vào đây và chờ đến lượt đọc. Cột Điện thoại là máy đã tải video đó. Cột Đủ 3 ô hiện sau khi đọc xong: số kết quả có đủ số điện thoại, tên và id, trên tổng số điện thoại trong video. Video và kết quả đã đọc đều được giữ. Video đã đọc xong không có nút Đọc lại. Video lỗi còn file thì có nút Đọc lại để lấy kết quả lần đầu. Nút Xem kết quả cạnh tên video mở đúng các dòng video đó đọc được. Khi ổ đĩa đầy 80%, video cũ nhất đã đọc xong tự xóa để còn chỗ. Video đang chờ và đang đọc không bị xóa.</p>
     <p class="note">Thứ tự đọc: video bấm <b>Đọc gấp</b> trước. Còn lại xoay vòng theo điện thoại: mỗi máy lần lượt được đọc một video, nên một máy tải cả chục video không làm video của máy khác phải chờ hết đợt đó.</p>
     <div id="queue"></div>
   </section>
@@ -906,7 +906,7 @@
     var html = "<table><tr><th>Video</th><th>Điện thoại</th><th>Đủ 3 ô</th><th>Đọc bởi</th><th>Trạng thái</th></tr>";
     items.forEach(function (item) {
       var extra = item.error ? "<div class='warn'>" + escapeHtml(item.error) + "</div>" : "";
-      var canReread = (item.status === "error" || item.status === "done") && item.has_file;
+      var canReread = item.status === "error" && item.has_file;
       var retry = canReread ? " <button class='ghost' type='button' data-retry='" + item.id + "'>Đọc lại</button>" : "";
       var urgent = "";
       if (item.status === "queued" && !item.check_pass) {

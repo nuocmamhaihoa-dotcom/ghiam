@@ -2065,38 +2065,8 @@ def _mark_video_done(
     return cur.rowcount == 1
 
 
-def release_read_file(db_path: Path, video_id: int) -> None:
-    """Xóa file video vừa đọc xong. Dòng kết quả và dòng video vẫn giữ.
-
-    Video lỗi không bị xóa: file còn thì bấm đọc lại để lấy kết quả.
-    Video đang chờ hoặc đang đọc cũng không bị đụng tới.
-    """
-    with connect(db_path) as conn:
-        row = conn.execute(
-            "SELECT path FROM videos WHERE id = ? AND status = 'done'",
-            (video_id,),
-        ).fetchone()
-        if row is None:
-            return
-        path = str(row["path"] or "")
-        if not path:
-            return
-        cur = conn.execute(
-            "UPDATE videos SET path = '' WHERE id = ? AND status = 'done' AND path = ?",
-            (video_id, path),
-        )
-        if cur.rowcount != 1:
-            return
-    target = Path(path)
-    try:
-        if target.is_file():
-            target.unlink()
-    except OSError:
-        return
-
-
 def finish(db_path: Path, video_id: int, table: Table, lease: str | None = None) -> bool:
-    """Ghi kết quả một lần đọc video, rồi xóa file để khỏi giữ video cho lần đọc sau.
+    """Ghi kết quả một lần đọc video. File video vẫn giữ.
 
     Đọc lại một video thì bỏ các dòng cần xem và chưa mở hồ sơ mà chính video đó
     để lại từ lần đọc trước, rồi ghi kết quả mới; nếu không, dòng sai của bộ đọc
@@ -2104,11 +2074,10 @@ def finish(db_path: Path, video_id: int, table: Table, lease: str | None = None)
     Dòng do video khác tạo ra không bị đụng tới.
 
     Video đang ở lần kiểm thì không ghi đè. Chỉ đối chiếu các dòng đã đủ ba ô.
-    Kiểm xong cũng xóa file.
 
     Có phiếu thì chỉ ghi khi video vẫn thuộc đúng lượt đó: máy chủ đang đọc,
     hoặc PC đang giữ. Phiếu sai, hoặc video đã sang lượt khác, thì không đổi
-    dòng nào và không xóa file.
+    dòng nào.
     """
     phones, full = video_counts(table)
     with connect(db_path) as conn:
@@ -2144,7 +2113,6 @@ def finish(db_path: Path, video_id: int, table: Table, lease: str | None = None)
             conn.execute("ROLLBACK")
             return False
         conn.execute("COMMIT")
-    release_read_file(db_path, video_id)
     return True
 
 
@@ -2391,14 +2359,14 @@ def fail(db_path: Path, video_id: int, message: str, lease: str | None = None) -
 
 
 def retry(db_path: Path, video_id: int) -> bool:
-    """Đưa video lỗi hoặc đã đọc xong về hàng chờ, nếu file còn trên máy chủ.
+    """Đưa video lỗi về hàng chờ, nếu file còn trên máy chủ.
 
-    Đọc lại dùng bộ đọc hiện tại. Dòng đã lưu của video khác giữ nguyên.
-    Dòng đã lưu của chính video này được thay bằng lần đọc mới.
+    Video đã đọc xong không đọc lại. File và kết quả của video đó giữ nguyên.
+    Video lỗi đọc lại để lấy kết quả lần đầu. Dòng đã lưu của video khác giữ nguyên.
     """
     with connect(db_path) as conn:
         row = conn.execute("SELECT path, status FROM videos WHERE id = ?", (video_id,)).fetchone()
-        if row is None or row["status"] not in ("error", "done") or not row["path"] or not Path(row["path"]).exists():
+        if row is None or row["status"] != "error" or not row["path"] or not Path(row["path"]).exists():
             return False
         cur = conn.execute(
             """
@@ -2407,7 +2375,7 @@ def retry(db_path: Path, video_id: int) -> bool:
                 phone_count = NULL, full_count = NULL,
                 helper = '', lease = '', lease_at = NULL, check_pass = 0,
                 check_from = '', check_error = '', heal_tries = 0
-            WHERE id = ? AND status IN ('error', 'done')
+            WHERE id = ? AND status = 'error'
             """,
             (video_id,),
         )
