@@ -89,6 +89,14 @@ class VideoStoreTests(unittest.TestCase):
         commit_upload(self.db, video_id, str(path))
         return video_id
 
+    def _put_file_back(self, video_id: int, payload: bytes = b"video") -> Path:
+        """Đặt lại file sau khi đọc xong. Dùng để thử đọc lại khi file còn, không phải cách máy đang chạy."""
+        path = Path(self._tmp.name) / f"{video_id}.mp4"
+        path.write_bytes(payload)
+        with connect(self.db) as conn:
+            conn.execute("UPDATE videos SET path = ? WHERE id = ?", (str(path), video_id))
+        return path
+
     def test_upload_abandoned_for_half_an_hour_is_removed(self) -> None:
         fresh = begin_upload(self.db, name="dang-tai.mp4", size_bytes=10, sha256="fresh")
         stale = begin_upload(self.db, name="dut.mp4", size_bytes=10, sha256="stale")
@@ -1038,20 +1046,23 @@ class VideoStoreTests(unittest.TestCase):
         fail(self.db, video_id, "hỏng lần nữa")
         self.assertFalse(retry(self.db, video_id))
 
-    def test_finished_video_kept_on_disk_can_be_read_again(self) -> None:
+    def test_a_finished_read_drops_the_file_and_keeps_the_rows(self) -> None:
         video_id = self._add("a.mp4", "a")
         claim(self.db, 4)
         finish(self.db, video_id, Table(unopened=[Unopened("0919313090", "Truc")]))
         item = list_videos(self.db)[0]
-        self.assertTrue(item["has_file"])
-        self.assertNotIn("path", item)
+        self.assertEqual(item["status"], "done")
+        self.assertFalse(item["has_file"])
+        self.assertFalse((Path(self._tmp.name) / f"{video_id}.mp4").exists())
+        self.assertEqual(search_results(self.db, "0919313090")[0]["name"], "Truc")
+        self.assertFalse(retry(self.db, video_id))
+        self._put_file_back(video_id)
         self.assertTrue(retry(self.db, video_id))
         self.assertEqual(stats(self.db)["queued"], 1)
         self.assertIsNone(list_videos(self.db)[0]["phone_count"])
         claim(self.db, 4)
         finish(self.db, video_id, Table(rows=[Row("0919313090", "Truc", "@truc31798")]))
         self.assertEqual(search_results(self.db, "0919313090")[0]["bucket"], "Đã lưu")
-        Path(self._tmp.name, f"{video_id}.mp4").unlink()
         self.assertFalse(list_videos(self.db)[0]["has_file"])
         self.assertFalse(retry(self.db, video_id))
 
@@ -1070,6 +1081,7 @@ class VideoStoreTests(unittest.TestCase):
                 review=[Review("", "", "CA", "@ff", "đã mở hồ sơ nhưng không thấy số cùng tên")],
             ),
         )
+        self._put_file_back(video_id)
         self.assertTrue(retry(self.db, video_id))
         claim(self.db, 4)
         finish(
@@ -1132,8 +1144,12 @@ class VideoStoreTests(unittest.TestCase):
         path.write_bytes(payload)
         claim(self.db, 7)
         finish(self.db, video_id, Table(rows=[Row(phone, name, "@" + sha)]))
+        path.write_bytes(payload)
         with connect(self.db) as conn:
-            conn.execute("UPDATE videos SET created_at = ? WHERE id = ?", (created_at, video_id))
+            conn.execute(
+                "UPDATE videos SET path = ?, created_at = ? WHERE id = ?",
+                (str(path), created_at, video_id),
+            )
         return video_id, path
 
     def test_old_videos_are_deleted_when_the_disk_passes_the_limit(self) -> None:
@@ -1429,6 +1445,11 @@ class PcClaimTests(unittest.TestCase):
         page = result_page(self.db, "0900000091")
         self.assertEqual(page["items"][0]["helper"], "May-A")
         self.assertEqual(page["items"][0]["video_id"], video_id)
+        self.assertFalse(list_videos(self.db)[0]["has_file"])
+        again_path = self.root / f"{video_id}.mp4"
+        again_path.write_bytes(b"video")
+        with connect(self.db) as conn:
+            conn.execute("UPDATE videos SET path = ? WHERE id = ?", (str(again_path), video_id))
         self.assertTrue(retry(self.db, video_id))
         again = list_videos(self.db)[0]
         self.assertEqual(again["status"], "queued")
@@ -1653,6 +1674,9 @@ class FullCheckTests(unittest.TestCase):
         commit_upload(self.db, video_id, str(path))
         claim(self.db, 4)
         self.assertTrue(finish(self.db, video_id, Table(rows=[Row(phone, person, handle)])))
+        path.write_bytes(b"video")
+        with connect(self.db) as conn:
+            conn.execute("UPDATE videos SET path = ? WHERE id = ?", (str(path), video_id))
         return video_id
 
     def test_start_queues_only_finished_videos_that_still_have_a_file(self) -> None:

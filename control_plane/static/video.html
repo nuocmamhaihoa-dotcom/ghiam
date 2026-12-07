@@ -148,14 +148,14 @@
       <button type="button" class="ghost" data-span="all">Toàn bộ thời gian</button>
     </div>
     <p id="queueScope" class="note"></p>
-    <p class="note">Nhiều danh sách tải cùng lúc đều vào đây và chờ đến lượt đọc. Cột Điện thoại là máy đã tải video đó. Cột Đủ 3 ô hiện sau khi đọc xong: số kết quả có đủ số điện thoại, tên và id, trên tổng số điện thoại trong video. Video mới được giữ trên máy chủ. Khi ổ đĩa đầy 80%, video cũ nhất tự xóa để còn chỗ. Kết quả đã đọc vẫn giữ. Video còn trên máy chủ có nút Đọc lại để đọc lại bằng bộ đọc mới nhất. Nút Xem kết quả cạnh tên video mở đúng các dòng video đó đọc được.</p>
+    <p class="note">Nhiều danh sách tải cùng lúc đều vào đây và chờ đến lượt đọc. Cột Điện thoại là máy đã tải video đó. Cột Đủ 3 ô hiện sau khi đọc xong: số kết quả có đủ số điện thoại, tên và id, trên tổng số điện thoại trong video. Đọc xong thì file video bị xóa ngay. Kết quả đã đọc vẫn giữ. Không lưu video để đọc lại. Video lỗi còn file thì có nút Đọc lại. Nút Xem kết quả cạnh tên video mở đúng các dòng video đó đọc được. Khi ổ đĩa đầy, video lỗi cũ và bản tải dở bị xóa trước; video đang chờ và đang đọc không bị xóa.</p>
     <p class="note">Thứ tự đọc: video bấm <b>Đọc gấp</b> trước. Còn lại xoay vòng theo điện thoại: mỗi máy lần lượt được đọc một video, nên một máy tải cả chục video không làm video của máy khác phải chờ hết đợt đó.</p>
     <div id="queue"></div>
   </section>
 
   <section>
     <h2>Kiểm lại dòng đủ 3 ô</h2>
-    <p>Bấm <b>Bắt đầu</b> để đọc lại mọi video còn file, chỉ để đối chiếu các dòng đã đủ số điện thoại, tên và id. Hai lần đọc ra cùng một bộ ba ô thì ghi <b>Khớp</b>. Lệch thì giữ nguyên bộ ba đã lưu và hiện lần đọc sau. Không xóa dòng chỉ vì lần đọc sau không thấy lại.</p>
+    <p>Bấm <b>Bắt đầu</b> để đọc lại video còn file, chỉ để đối chiếu các dòng đã đủ số điện thoại, tên và id. Video đã đọc xong không còn file nên không vào hàng kiểm. Hai lần đọc ra cùng một bộ ba ô thì ghi <b>Khớp</b>. Lệch thì giữ nguyên bộ ba đã lưu và hiện lần đọc sau. Không xóa dòng chỉ vì lần đọc sau không thấy lại.</p>
     <p class="note">Bấm <b>Kết thúc</b> để dừng các video chưa bắt đầu kiểm. Video đang đọc vẫn kiểm nốt. Video mới tải lên được đọc trước hàng kiểm.</p>
     <p class="row" style="margin-top:0.8rem">
       <button id="checkStart" class="primary" type="button">Bắt đầu</button>
