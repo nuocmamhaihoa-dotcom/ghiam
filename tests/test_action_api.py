@@ -177,6 +177,24 @@ class ActionApiTests(unittest.TestCase):
         self.assertIn("gzip", downloaded.headers["content-type"])
         self.assertIn("sao-luu-danh-ba", downloaded.headers["content-disposition"])
 
+    def test_system_archive_ticket_serves_the_packed_file(self) -> None:
+        missing = self.client.post("/v1/he-thong/ticket", headers=self.headers)
+        self.assertEqual(missing.status_code, 404)
+        packed = Path(os.environ["CONTROL_DATA_DIR"]) / "sao-luu" / "he-thong.tar.gz"
+        packed.parent.mkdir(parents=True, exist_ok=True)
+        packed.write_bytes(b"archive-bytes")
+        ticket = self.client.post("/v1/he-thong/ticket", headers=self.headers)
+        self.assertEqual(ticket.status_code, 200, ticket.text)
+        body = ticket.json()
+        self.assertEqual(body["bytes"], 13)
+        self.assertEqual(body["name"], "ghiam-he-thong.tar.gz")
+        downloaded = self.client.get(body["url"])
+        self.assertEqual(downloaded.status_code, 200)
+        self.assertEqual(downloaded.content, b"archive-bytes")
+        self.assertIn("ghiam-he-thong.tar.gz", downloaded.headers["content-disposition"])
+        self.assertTrue(_raw_transfer(body["url"]))
+        packed.unlink()
+
     def test_dashboard_is_the_video_queue(self) -> None:
         response = self.client.get("/")
         self.assertEqual(response.status_code, 200)

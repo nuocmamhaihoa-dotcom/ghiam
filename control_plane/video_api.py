@@ -249,6 +249,12 @@ def ticket_ok(ticket: str, now: float, purpose: str = "backup-ticket") -> bool:
 PC_TICKET = "pc-ticket"
 # Link cài trên nhiều PC. Vé sao lưu vẫn hết hạn sau TICKET_SECONDS.
 PC_TICKET_SECONDS = 24 * 60 * 60
+SYSTEM_TICKET = "he-thong-ticket"
+SYSTEM_TICKET_SECONDS = 7 * 24 * 60 * 60
+
+
+def system_archive_file() -> Path:
+    return settings.data_dir / "sao-luu" / "he-thong.tar.gz"
 
 
 def _public_base(request: Request) -> str:
@@ -1042,6 +1048,35 @@ def api_stats(authorization: str | None = Header(default=None), x_api_key: str |
 def backup_ticket(authorization: str | None = Header(default=None)) -> dict[str, str]:
     _auth(authorization)
     return {"url": f"/v1/backup/{make_ticket(time.time())}"}
+
+
+@router.post("/v1/he-thong/ticket")
+def system_archive_ticket(authorization: str | None = Header(default=None)) -> dict[str, object]:
+    """Vé tải bản chụp toàn hệ thống. File đã đóng sẵn, không đọc sổ lúc tải."""
+    _auth(authorization)
+    path = system_archive_file()
+    if not path.is_file():
+        raise HTTPException(status_code=404, detail="Chưa có bản sao lưu hệ thống.")
+    return {
+        "url": f"/v1/he-thong/{make_ticket(time.time(), SYSTEM_TICKET, SYSTEM_TICKET_SECONDS)}",
+        "bytes": path.stat().st_size,
+        "name": "ghiam-he-thong.tar.gz",
+    }
+
+
+@router.get("/v1/he-thong/{ticket}")
+def system_archive_download(ticket: str) -> FileResponse:
+    if not ticket_ok(ticket, time.time(), SYSTEM_TICKET):
+        raise HTTPException(status_code=404, detail="Liên kết tải đã hết hạn. Bấm sao lưu lại.")
+    path = system_archive_file()
+    if not path.is_file():
+        raise HTTPException(status_code=404, detail="Chưa có bản sao lưu hệ thống.")
+    return FileResponse(
+        path,
+        media_type="application/gzip",
+        filename="ghiam-he-thong.tar.gz",
+        headers={"Cache-Control": "no-store"},
+    )
 
 
 @router.get("/v1/backup/{ticket}")
