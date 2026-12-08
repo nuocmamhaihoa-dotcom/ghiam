@@ -11,6 +11,7 @@ Features:
 from __future__ import annotations
 
 import hashlib
+import hmac
 import json
 import os
 import threading
@@ -271,6 +272,66 @@ def health() -> dict[str, Any]:
     }
 
 
+def _page_password() -> str:
+    return os.environ.get("PAGE_PASSWORD", "").strip()
+
+
+def _session_value() -> str:
+    password = _page_password()
+    return hmac.new(
+        (settings.token or "ghiam").encode("utf-8"),
+        f"phien:{password}".encode("utf-8"),
+        hashlib.sha256,
+    ).hexdigest()
+
+
+def _same_text(left: str, right: str) -> bool:
+    if len(left) != len(right):
+        return False
+    return hmac.compare_digest(left, right)
+
+
+def _page_open(request: Request) -> bool:
+    if not _page_password():
+        return True
+    return _same_text(request.cookies.get("ghiam_phien", ""), _session_value())
+
+
+def _login_page(wrong: bool = False) -> HTMLResponse:
+    note = "<p class='warn'>Mật khẩu chưa đúng.</p>" if wrong else ""
+    body = f"""<!DOCTYPE html>
+<html lang="vi">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Đăng nhập</title>
+  <style>
+    body {{ margin: 0; font-family: system-ui, sans-serif; background: #f4f1ea; color: #1c1915; }}
+    main {{ max-width: 22rem; margin: 12vh auto; padding: 1.4rem; background: #fff; border-radius: 12px; }}
+    h1 {{ font-size: 1.25rem; margin: 0 0 0.8rem; }}
+    label {{ display: block; margin: 0.7rem 0 0.25rem; }}
+    input {{ width: 100%; box-sizing: border-box; padding: 0.55rem 0.7rem; font-size: 1rem; }}
+    button {{ margin-top: 0.9rem; padding: 0.55rem 1rem; font-size: 1rem; }}
+    .warn {{ color: #8a1f1f; }}
+    .account {{ font-weight: 600; }}
+  </style>
+</head>
+<body>
+  <main>
+    <h1>Đăng nhập</h1>
+    <p>Tài khoản <span class="account">admin</span></p>
+    {note}
+    <form method="post" action="/v1/phien">
+      <label for="password">Mật khẩu</label>
+      <input id="password" name="password" type="password" autocomplete="current-password" autofocus />
+      <button type="submit">Vào trang</button>
+    </form>
+  </main>
+</body>
+</html>"""
+    return HTMLResponse(body, status_code=401 if wrong else 200, headers={"Cache-Control": "no-store"})
+
+
 def _html(name: str) -> HTMLResponse:
     path = STATIC_DIR / name
     if not path.exists():
@@ -281,17 +342,42 @@ def _html(name: str) -> HTMLResponse:
     return HTMLResponse(text, headers={"Cache-Control": "no-cache"})
 
 
+@app.post("/v1/phien")
+async def open_session(request: Request) -> Response:
+    """Mở trang bằng mật khẩu. Điện thoại và PC vẫn dùng mã máy chủ, không đi qua cửa này."""
+    if not _page_password():
+        return RedirectResponse("/", status_code=303)
+    form = await request.form()
+    password = str(form.get("password") or "")
+    if not _same_text(password, _page_password()):
+        return _login_page(wrong=True)
+    response = RedirectResponse("/", status_code=303)
+    response.set_cookie(
+        "ghiam_phien",
+        _session_value(),
+        max_age=7 * 24 * 3600,
+        httponly=True,
+        samesite="lax",
+        path="/",
+    )
+    return response
+
+
 @app.get("/", response_class=HTMLResponse)
-def dashboard() -> HTMLResponse:
+def dashboard(request: Request) -> HTMLResponse:
     """Trang duy nhất: thêm video, xem thống kê, tải bản sao lưu."""
+    if not _page_open(request):
+        return _login_page()
     page = _html("video.html")
     page.headers["Cache-Control"] = "no-cache, no-store, must-revalidate"
     return page
 
 
 @app.get("/ket-qua", response_class=HTMLResponse)
-def result_board() -> HTMLResponse:
+def result_board(request: Request) -> HTMLResponse:
     """Bảng kết quả đọc được: lọc thống kê theo ngày, máy và loại, tải toàn bộ, nạp file."""
+    if not _page_open(request):
+        return _login_page()
     page = _html("ketqua.html")
     page.headers["Cache-Control"] = "no-cache, no-store, must-revalidate"
     return page

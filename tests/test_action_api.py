@@ -217,6 +217,28 @@ class ActionApiTests(unittest.TestCase):
         self.assertNotIn("Check proxy ngay", response.text)
         self.assertNotIn("Mở giả lập điện thoại trên PC", response.text)
 
+    def test_page_password_hides_the_token_until_login(self) -> None:
+        os.environ["PAGE_PASSWORD"] = "123456"
+        try:
+            locked = self.client.get("/")
+            self.assertEqual(locked.status_code, 200)
+            self.assertIn("Tài khoản", locked.text)
+            self.assertIn("admin", locked.text)
+            self.assertNotIn("serverToken", locked.text)
+            bad = self.client.post("/v1/phien", data={"password": "sai"})
+            self.assertEqual(bad.status_code, 401)
+            self.assertNotIn("serverToken", bad.text)
+            opened = self.client.post("/v1/phien", data={"password": "123456"}, follow_redirects=False)
+            self.assertEqual(opened.status_code, 303)
+            home = self.client.get("/")
+            self.assertIn("Đọc video danh bạ", home.text)
+            self.assertIn("serverToken", home.text)
+            results = self.client.get("/ket-qua")
+            self.assertIn("serverToken", results.text)
+        finally:
+            os.environ.pop("PAGE_PASSWORD", None)
+            self.client.cookies.clear()
+
     def test_employee_report_rejects_a_bad_day(self) -> None:
         missing = self.client.get("/v1/videos/employees")
         self.assertEqual(missing.status_code, 401)
