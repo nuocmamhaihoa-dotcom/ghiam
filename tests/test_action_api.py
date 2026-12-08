@@ -195,6 +195,21 @@ class ActionApiTests(unittest.TestCase):
         self.assertTrue(_raw_transfer(body["url"]))
         packed.unlink()
 
+    def test_software_archive_ticket_serves_the_small_pack(self) -> None:
+        missing = self.client.post("/v1/phan-mem/ticket", headers=self.headers)
+        self.assertEqual(missing.status_code, 404)
+        packed = Path(os.environ["CONTROL_DATA_DIR"]) / "sao-luu" / "phan-mem.tar.gz"
+        packed.parent.mkdir(parents=True, exist_ok=True)
+        packed.write_bytes(b"code-pack")
+        ticket = self.client.post("/v1/phan-mem/ticket", headers=self.headers)
+        self.assertEqual(ticket.status_code, 200, ticket.text)
+        body = ticket.json()
+        self.assertEqual(body["bytes"], 9)
+        downloaded = self.client.get(body["url"])
+        self.assertEqual(downloaded.content, b"code-pack")
+        self.assertTrue(_raw_transfer(body["url"]))
+        packed.unlink()
+
     def test_dashboard_is_the_video_queue(self) -> None:
         response = self.client.get("/")
         self.assertEqual(response.status_code, 200)

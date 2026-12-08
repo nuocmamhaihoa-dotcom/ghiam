@@ -257,6 +257,13 @@ def system_archive_file() -> Path:
     return settings.data_dir / "sao-luu" / "he-thong.tar.gz"
 
 
+SOFTWARE_TICKET = "phan-mem-ticket"
+
+
+def software_archive_file() -> Path:
+    return settings.data_dir / "sao-luu" / "phan-mem.tar.gz"
+
+
 def _public_base(request: Request) -> str:
     host = request.headers.get("x-forwarded-host") or request.headers.get("host") or ""
     if not host or "\n" in host or "\r" in host:
@@ -1075,6 +1082,35 @@ def system_archive_download(ticket: str) -> FileResponse:
         path,
         media_type="application/gzip",
         filename="ghiam-he-thong.tar.gz",
+        headers={"Cache-Control": "no-store"},
+    )
+
+
+@router.post("/v1/phan-mem/ticket")
+def software_archive_ticket(authorization: str | None = Header(default=None)) -> dict[str, object]:
+    """Vé tải gói mã phần mềm, đủ nhỏ để đưa vào chat khác."""
+    _auth(authorization)
+    path = software_archive_file()
+    if not path.is_file():
+        raise HTTPException(status_code=404, detail="Chưa có bản sao lưu mã phần mềm.")
+    return {
+        "url": f"/v1/phan-mem/{make_ticket(time.time(), SOFTWARE_TICKET, SYSTEM_TICKET_SECONDS)}",
+        "bytes": path.stat().st_size,
+        "name": "ghiam-phan-mem-khoi-phuc.tar.gz",
+    }
+
+
+@router.get("/v1/phan-mem/{ticket}")
+def software_archive_download(ticket: str) -> FileResponse:
+    if not ticket_ok(ticket, time.time(), SOFTWARE_TICKET):
+        raise HTTPException(status_code=404, detail="Liên kết tải đã hết hạn. Bấm sao lưu lại.")
+    path = software_archive_file()
+    if not path.is_file():
+        raise HTTPException(status_code=404, detail="Chưa có bản sao lưu mã phần mềm.")
+    return FileResponse(
+        path,
+        media_type="application/gzip",
+        filename="ghiam-phan-mem-khoi-phuc.tar.gz",
         headers={"Cache-Control": "no-store"},
     )
 
