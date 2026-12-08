@@ -343,6 +343,14 @@ def main() -> None:
             return thread
 
         threads = [start_feeder() for _ in range(feeders)]
+
+        def _beat() -> None:
+            # Việc dọn sổ có thể lâu hơn 20 giây. Nhịp này giữ trang thấy bộ đọc còn sống.
+            while not stop.is_set():
+                touch_heartbeat(heartbeat_path())
+                stop.wait(5)
+
+        threading.Thread(target=_beat, daemon=True).start()
         threading.Thread(target=_shrink_loop, args=(db_path, stop), daemon=True).start()
         threading.Thread(target=webhook_loop, args=(db_path, stop), daemon=True).start()
         while not broken.is_set():
