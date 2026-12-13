@@ -29,9 +29,9 @@ uv venv --python 3.12 .venv
 source .venv/bin/activate
 uv pip install -e ".[control]"
 
-if ! command -v tesseract >/dev/null 2>&1 || ! command -v ffmpeg >/dev/null 2>&1; then
+if ! command -v tesseract >/dev/null 2>&1 || ! command -v ffmpeg >/dev/null 2>&1 || ! command -v 7z >/dev/null 2>&1; then
   apt-get update -y
-  apt-get install -y tesseract-ocr tesseract-ocr-vie ffmpeg
+  apt-get install -y tesseract-ocr tesseract-ocr-vie ffmpeg p7zip-full
 fi
 # Bộ chữ lớn đọc số và dấu tiếng Việt đúng hơn bộ chữ đi kèm Ubuntu.
 mkdir -p "$APP_DIR/tessdata_best"
@@ -61,7 +61,13 @@ else
   echo "Không cài được VietOCR. Bộ đọc sẽ chỉ dùng tesseract."
 fi
 
-mkdir -p "$APP_DIR/control_data/packages" "$APP_DIR/control_data/sync" "$APP_DIR/logs"
+mkdir -p "$APP_DIR/control_data/packages" "$APP_DIR/control_data/sync" "$APP_DIR/control_data/pc-tools" "$APP_DIR/logs"
+
+# Bộ cài Windows: PC chỉ tải từ máy chủ. Trang video báo nếu còn thiếu.
+export CONTROL_DATA_DIR="$APP_DIR/control_data"
+if ! uv run python -m control_plane.pc_pack; then
+  echo "Chưa đóng gói xong bộ cài PC. Sau khi hub chạy: cd $APP_DIR && .venv/bin/python -m control_plane.pc_pack"
+fi
 
 if [[ -z "$TOKEN" ]]; then
   if [[ -f "$APP_DIR/control_data/server.env" ]]; then

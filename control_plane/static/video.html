@@ -156,7 +156,7 @@
 
   <section id="pc-cung-doc">
     <h2>PC cùng đọc</h2>
-    <p>Nối máy tính Windows để tận dụng CPU và RAM máy đó. Mỗi PC lấy một video đang chờ khác nhau, tải bộ đọc từ máy chủ, rồi tách khung, OCR, ghép số-tên-@id giống 100% VPS. Nhiều PC có thể mở cùng lúc. VPS vẫn đọc một video. Đường truyền không bị giới hạn tốc độ.</p>
+    <p>Nhiều PC có thể mở cùng lúc. Mỗi PC lấy một video đang chờ khác nhau, đọc bằng đúng bộ đọc trên máy chủ, rồi gửi kết quả lên. VPS vẫn đọc một video. Đường truyền không bị giới hạn tốc độ.</p>
     <p class="note">Máy chủ đổi cách đọc hoặc cách tải thì PC đang mở tự lấy bản mới. Không cần tải lại, không cần cài lại kết nối.</p>
     <p class="note">Trên PC, bấm nút bên dưới hoặc mở link. Trình duyệt tải <b>ghiam-pc.bat</b>. Bấm mở file đó. PC tự cài đủ phần đọc và tự nối máy chủ. Không cần gõ địa chỉ, không cần giải nén. Cứ để cửa sổ đó mở. Tên máy tính hiện ở cột Đọc bởi. Nếu Windows hỏi quyền cài, bấm Có.</p>
     <p id="pcKit" class="note"></p>
@@ -165,7 +165,7 @@
     <div id="pcLink"></div>
     <h3>Các PC</h3>
     <p class="note">Mỗi dòng là một PC đã nối: đang làm gì, tới đâu, đọc nhanh hay chậm. Tạm dừng thì PC đọc xong video đang dở rồi không nhận thêm. Giờ đọc ghi theo giờ Việt Nam, ví dụ <b>22:00-06:00</b>, để trống là đọc mọi lúc. PC hỏng 3 video liền nhau thì tự bị loại, video về hàng chờ.</p>
-    <div id="pcBoard"><p class="note">Chưa có PC nào nối. Bấm Tải bản kết nối PC trên máy tính Windows, mở file ghiam-pc.bat, để cửa sổ mở.</p></div>
+    <div id="pcBoard"><p class="note">Chưa có PC nào nối.</p></div>
     <h3>Mã mời PC</h3>
     <p class="note">Link mời không hết hạn, dùng được cho nhiều PC. Mỗi mã mời có mã nối riêng, chỉ mở được phần PC cần để đọc, không mở được trang hay kết quả. Thu hồi mã thì mọi PC dùng mã đó ngừng nối.</p>
     <div class="row" style="margin-top:0.55rem">
@@ -425,7 +425,7 @@
     pcSig = sig;
     pcItems = items;
     if (!items.length) {
-      box.innerHTML = "<p class='note'>Chưa có PC nào nối. Bấm Tải bản kết nối PC trên máy tính Windows, mở file ghiam-pc.bat, để cửa sổ mở.</p>";
+      box.innerHTML = "<p class='note'>Chưa có PC nào nối.</p>";
       return;
     }
     var html = "<table><tr><th>PC</th><th>Đang làm</th><th>Gần đây</th></tr>";
@@ -575,7 +575,7 @@
     if (!body.tessdata) missing.push("bộ chữ lớn");
     if (!body.tessdata_default) missing.push("bộ chữ quét");
     if (missing.length) {
-      kit.textContent = "Máy chủ chưa đủ bộ cài để PC đọc giống máy chủ: " + missing.join(", ") + ".";
+      kit.textContent = "Máy chủ chưa đủ bộ cài để PC đọc giống máy chủ: " + missing.join(", ") + ". Trên máy chủ chạy python -m control_plane.pc_pack.";
       kit.className = "note warn";
       return;
     }
