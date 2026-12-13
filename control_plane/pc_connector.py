@@ -26,7 +26,7 @@ import urllib.request
 import zipfile
 from pathlib import Path
 
-CONNECTOR_VERSION = 8
+CONNECTOR_VERSION = 9
 # Trần tài nguyên của PC. Máy chủ không đặt biến này nên máy chủ vẫn dùng hết nhân.
 PC_HEADROOM = 0.8
 # Video chờ đọc nằm trên đĩa PC, tối đa 50 GB. Video đang đọc không tính vào mức này.
@@ -856,9 +856,10 @@ def _self_test() -> str:
 
 
 def _read(video: Path, progress=None):
-    """Nạp bộ đọc vừa tải. Gói doc_video chỉ có sau khi giải nén, nên nhập ở đây.
+    """Nạp bộ đọc vừa tải rồi gọi đúng read_video như máy chủ.
 
-    Bộ đọc cũ chưa nhận progress thì vẫn đọc, chỉ không báo tiến độ.
+    Gói doc_video chỉ có sau khi giải nén, nên nhập ở đây. Bộ đọc cũ chưa nhận
+    progress, work_dir hoặc make_room thì vẫn đọc.
     """
     global _LOADED
     root = str(CACHE / "reader")
@@ -868,9 +869,20 @@ def _read(video: Path, progress=None):
     from doc_video.pipeline import read_video
 
     _LOADED = True
-    if progress is not None and "progress" in inspect.signature(read_video).parameters:
-        return read_video([video], progress=progress)
-    return read_video([video])
+    work_dir = CACHE / "frames" / video.stem
+    work_dir.mkdir(parents=True, exist_ok=True)
+    extra: dict[str, object] = {}
+    signature = inspect.signature(read_video)
+    if progress is not None and "progress" in signature.parameters:
+        extra["progress"] = progress
+    if "work_dir" in signature.parameters:
+        extra["work_dir"] = work_dir
+    if "make_room" in signature.parameters:
+        extra["make_room"] = lambda need, keep=video: _make_frame_room(need, keep)
+    try:
+        return read_video([video], **extra)
+    finally:
+        shutil.rmtree(work_dir, ignore_errors=True)
 
 
 def _payload(result) -> dict:
@@ -988,6 +1000,33 @@ def _disk_ready(extra: int = 0) -> bool:
     folder.mkdir(parents=True, exist_ok=True)
     usage = shutil.disk_usage(folder)
     return disk_has_headroom(usage.total, usage.free, extra)
+
+
+def _make_frame_room(need: int, keep: Path | None = None) -> None:
+    """Khi đĩa chặt lúc tách khung, xóa video chờ trên PC. Không đụng file đang đọc."""
+    extra = max(0, int(need))
+    if _disk_ready(extra):
+        return
+    folder = CACHE / "videos"
+    keep_path = keep.resolve() if keep is not None and keep.exists() else None
+    if folder.is_dir():
+        waiting = []
+        for path in folder.glob("*"):
+            if not path.is_file():
+                continue
+            try:
+                if keep_path is not None and path.resolve() == keep_path:
+                    continue
+            except OSError:
+                continue
+            waiting.append(path)
+        waiting.sort(key=lambda item: item.stat().st_mtime if item.exists() else 0)
+        for path in waiting:
+            forget_local(path)
+            if _disk_ready(extra):
+                return
+    if not _disk_ready(extra):
+        raise OSError("Không còn chỗ cắt khung trên PC.")
 
 
 def _ram_ready() -> bool:
@@ -1651,6 +1690,7 @@ def main() -> int:
     name = pc_name()
     print("PC đang nối máy chủ. Cứ để cửa sổ này mở. Đóng cửa sổ là PC ngừng đọc.")
     print(f"PC này tên là {name}. Nhiều PC có thể mở cùng lúc, mỗi máy đọc một video đang chờ.")
+    print("PC đọc bằng đúng bộ đọc máy chủ: cùng mã, cùng bộ chữ, cùng bộ đọc dấu, ghép số-tên-@id giống máy chủ.")
     print(
         f"Trong lúc đang đọc, PC giữ tới {_gb_text(PC_CACHE_BYTES)} video chờ trên đĩa của máy. "
         "Đọc xong video nào thì xóa video đó khỏi máy."

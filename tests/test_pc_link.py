@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import os
+import sys
 import tempfile
 import threading
 import time
@@ -152,6 +153,11 @@ class LinkTests(unittest.TestCase):
         self.assertIn("ghiam-pc.bat", page)
         self.assertIn("Không cần gõ địa chỉ, không cần giải nén.", page)
         self.assertNotIn("ghiam-pc.zip", page)
+        self.assertIn('id="pc-cung-doc"', page)
+        self.assertIn('id="pcKit"', page)
+        self.assertIn("giống 100%", page)
+        self.assertLess(page.index('id="pc-cung-doc"'), page.index('id="ket-qua-da-luu"'))
+        self.assertGreater(page.index('id="pc-cung-doc"'), page.index('id="hang-doi"'))
 
     def test_pc_name_is_one_short_line(self) -> None:
         self.assertEqual(clean_pc_name("  May\nA  "), "May A")
@@ -816,6 +822,62 @@ class SyncTests(unittest.TestCase):
             patch("control_plane.pc_connector.subprocess.run", run),
         ):
             self.assertTrue(pc_connector._tools_ok())
+
+    def test_pc_read_calls_the_same_read_video_as_the_server(self) -> None:
+        seen: dict[str, object] = {}
+
+        def fake_read_video(paths, submit=None, work_dir=None, progress=None, make_room=None):
+            seen["paths"] = paths
+            seen["work_dir"] = work_dir
+            seen["progress"] = progress
+            seen["make_room"] = make_room
+            return SimpleNamespace(rows=[], review=[], unopened=[]), []
+
+        def progress(stage: str, done: int, total: int) -> None:
+            del stage, done, total
+
+        with tempfile.TemporaryDirectory() as tmp:
+            cache = Path(tmp)
+            video = cache / "videos" / "12.mp4"
+            video.parent.mkdir(parents=True)
+            video.write_bytes(b"x")
+            (cache / "reader").mkdir()
+            old_path = list(sys.path)
+            old_loaded = pc_connector._LOADED
+            try:
+                with (
+                    patch.object(pc_connector, "CACHE", cache),
+                    patch.object(pc_connector, "_prepare_env"),
+                    patch("doc_video.pipeline.read_video", fake_read_video),
+                ):
+                    table, frames = pc_connector._read(video, progress)
+            finally:
+                pc_connector._LOADED = old_loaded
+                sys.path[:] = old_path
+            self.assertEqual(table.rows, [])
+            self.assertEqual(frames, [])
+            self.assertEqual(seen["paths"], [video])
+            self.assertEqual(seen["work_dir"], cache / "frames" / "12")
+            self.assertIs(seen["progress"], progress)
+            self.assertTrue(callable(seen["make_room"]))
+            self.assertFalse((cache / "frames" / "12").exists())
+
+    def test_frame_room_drops_waiting_videos_but_keeps_the_one_being_read(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            cache = Path(tmp)
+            folder = cache / "videos"
+            folder.mkdir(parents=True)
+            keep = folder / "keep.mp4"
+            keep.write_bytes(b"keep")
+            drop = folder / "old.mp4"
+            drop.write_bytes(b"old")
+            with (
+                patch.object(pc_connector, "CACHE", cache),
+                patch.object(pc_connector, "_disk_ready", side_effect=[False, True]),
+            ):
+                pc_connector._make_frame_room(8, keep)
+            self.assertTrue(keep.is_file())
+            self.assertFalse(drop.exists())
 
 
 if __name__ == "__main__":

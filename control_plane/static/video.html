@@ -150,7 +150,30 @@
     <p id="queueScope" class="note"></p>
     <p class="note">Nhiều danh sách tải cùng lúc đều vào đây và chờ đến lượt đọc. Cột Điện thoại là máy đã tải video đó. Cột Đủ 3 ô hiện sau khi đọc xong: số kết quả có đủ số điện thoại, tên và id, trên tổng số điện thoại trong video. Đọc xong thì file video bị xóa ngay. Kết quả đã đọc vẫn giữ. Video đã đọc xong không có nút Đọc lại. Video lỗi còn file thì có nút Đọc lại để lấy kết quả lần đầu. Nút Xem kết quả cạnh tên video mở đúng các dòng video đó đọc được. Video đang chờ và đang đọc không bị xóa.</p>
     <p class="note">Thứ tự đọc: video bấm <b>Đọc gấp</b> trước. Còn lại xoay vòng theo điện thoại: mỗi máy lần lượt được đọc một video, nên một máy tải cả chục video không làm video của máy khác phải chờ hết đợt đó.</p>
+    <p class="note">Muốn đọc nhanh hơn, <a href="#pc-cung-doc">nối PC Windows</a>. PC dùng CPU và RAM máy đó, đọc và ghép số-tên-@id giống 100% máy chủ. VPS vẫn đọc một video.</p>
     <div id="queue"></div>
+  </section>
+
+  <section id="pc-cung-doc">
+    <h2>PC cùng đọc</h2>
+    <p>Nhiều PC có thể mở cùng lúc. Mỗi PC lấy một video đang chờ khác nhau, đọc bằng đúng bộ đọc trên máy chủ, rồi gửi kết quả lên. VPS vẫn đọc một video. Đường truyền không bị giới hạn tốc độ.</p>
+    <p class="note">Máy chủ đổi cách đọc hoặc cách tải thì PC đang mở tự lấy bản mới. Không cần tải lại, không cần cài lại kết nối.</p>
+    <p class="note">Trên PC, bấm nút bên dưới hoặc mở link. Trình duyệt tải <b>ghiam-pc.bat</b>. Bấm mở file đó. PC tự cài đủ phần đọc và tự nối máy chủ. Không cần gõ địa chỉ, không cần giải nén. Cứ để cửa sổ đó mở. Tên máy tính hiện ở cột Đọc bởi. Nếu Windows hỏi quyền cài, bấm Có.</p>
+    <p id="pcKit" class="note"></p>
+    <p style="margin-top:0.8rem"><button id="pcDownload" class="primary" type="button">Tải bản kết nối PC</button></p>
+    <p id="pcNote" class="note"></p>
+    <div id="pcLink"></div>
+    <h3>Các PC</h3>
+    <p class="note">Mỗi dòng là một PC đã nối: đang làm gì, tới đâu, đọc nhanh hay chậm. Tạm dừng thì PC đọc xong video đang dở rồi không nhận thêm. Giờ đọc ghi theo giờ Việt Nam, ví dụ <b>22:00-06:00</b>, để trống là đọc mọi lúc. PC hỏng 3 video liền nhau thì tự bị loại, video về hàng chờ.</p>
+    <div id="pcBoard"><p class="note">Chưa có PC nào nối.</p></div>
+    <h3>Mã mời PC</h3>
+    <p class="note">Link mời không hết hạn, dùng được cho nhiều PC. Mỗi mã mời có mã nối riêng, chỉ mở được phần PC cần để đọc, không mở được trang hay kết quả. Thu hồi mã thì mọi PC dùng mã đó ngừng nối.</p>
+    <div class="row" style="margin-top:0.55rem">
+      <input id="inviteLabel" type="text" maxlength="60" placeholder="Ghi chú, ví dụ PC văn phòng" style="flex:1 1 14rem; width:auto" />
+      <button id="inviteMake" class="primary" type="button">Tạo mã mời</button>
+    </div>
+    <p id="inviteNote" class="note"></p>
+    <div id="inviteList"></div>
   </section>
 
   <section>
@@ -216,27 +239,6 @@
     <p id="resultVideoNote" class="note"></p>
     <p id="resultCount" class="note"></p>
     <div id="results"></div>
-  </section>
-
-  <section>
-    <h2>PC cùng đọc</h2>
-    <p>Nhiều PC có thể mở cùng lúc. Mỗi PC lấy một video đang chờ khác nhau, đọc bằng đúng bộ đọc trên máy chủ, rồi gửi kết quả lên. VPS vẫn đọc một video. Đường truyền không bị giới hạn tốc độ.</p>
-    <p class="note">Máy chủ đổi cách đọc hoặc cách tải thì PC đang mở tự lấy bản mới. Không cần tải lại, không cần cài lại kết nối.</p>
-    <p class="note">Trên PC, bấm nút bên dưới hoặc mở link. Trình duyệt tải <b>ghiam-pc.bat</b>. Bấm mở file đó. PC tự cài đủ phần đọc và tự nối máy chủ. Không cần gõ địa chỉ, không cần giải nén. Cứ để cửa sổ đó mở. Tên máy tính hiện ở cột Đọc bởi. Nếu Windows hỏi quyền cài, bấm Có.</p>
-    <p style="margin-top:0.8rem"><button id="pcDownload" class="primary" type="button">Tải bản kết nối PC</button></p>
-    <p id="pcNote" class="note"></p>
-    <div id="pcLink"></div>
-    <h3>Các PC</h3>
-    <p class="note">Mỗi dòng là một PC đã nối: đang làm gì, tới đâu, đọc nhanh hay chậm. Tạm dừng thì PC đọc xong video đang dở rồi không nhận thêm. Giờ đọc ghi theo giờ Việt Nam, ví dụ <b>22:00-06:00</b>, để trống là đọc mọi lúc. PC hỏng 3 video liền nhau thì tự bị loại, video về hàng chờ.</p>
-    <div id="pcBoard"><p class="note">Chưa có PC nào nối.</p></div>
-    <h3>Mã mời PC</h3>
-    <p class="note">Link mời không hết hạn, dùng được cho nhiều PC. Mỗi mã mời có mã nối riêng, chỉ mở được phần PC cần để đọc, không mở được trang hay kết quả. Thu hồi mã thì mọi PC dùng mã đó ngừng nối.</p>
-    <div class="row" style="margin-top:0.55rem">
-      <input id="inviteLabel" type="text" maxlength="60" placeholder="Ghi chú, ví dụ PC văn phòng" style="flex:1 1 14rem; width:auto" />
-      <button id="inviteMake" class="primary" type="button">Tạo mã mời</button>
-    </div>
-    <p id="inviteNote" class="note"></p>
-    <div id="inviteList"></div>
   </section>
 
   <section>
@@ -558,12 +560,36 @@
     });
   }
 
+  async function loadPcKit() {
+    var kit = document.getElementById("pcKit");
+    if (!kit) return;
+    var response = await api("/v1/pc/reader");
+    if (!response.ok) return;
+    var body = await response.json();
+    var missing = [];
+    var tools = body.tools || {};
+    ["python.zip", "wheels.zip", "ffmpeg.zip", "tesseract.zip", "crt.zip", "runtime.zip"].forEach(function (name) {
+      if (tools[name] === false) missing.push(name);
+    });
+    if (!body.weights) missing.push("bộ đọc dấu");
+    if (!body.tessdata) missing.push("bộ chữ lớn");
+    if (!body.tessdata_default) missing.push("bộ chữ quét");
+    if (missing.length) {
+      kit.textContent = "Máy chủ chưa đủ bộ cài để PC đọc giống máy chủ: " + missing.join(", ") + ". Trên máy chủ chạy python -m control_plane.pc_pack.";
+      kit.className = "note warn";
+      return;
+    }
+    kit.textContent = "Máy chủ đã có đủ bộ đọc. PC tải về sẽ tách khung, OCR, ghép số-tên-@id giống 100% máy chủ.";
+    kit.className = "note ok";
+  }
+
   async function loadPcs() {
     var response = await api("/v1/pcs");
     if (!response.ok) return;
     var body = await response.json();
     renderPcs(body.items || []);
     renderInvites(body.invites || []);
+    loadPcKit();
   }
 
   function reportLink(span, extra) {
