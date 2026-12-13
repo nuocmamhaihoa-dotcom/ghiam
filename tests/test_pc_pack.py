@@ -40,11 +40,19 @@ class PackSourceTests(unittest.TestCase):
         self.assertNotIn("python.org", opened)
 
     def test_install_hub_runs_the_packer(self) -> None:
-        script = (Path(__file__).resolve().parents[1] / "deploy" / "vps" / "install-hub.sh").read_text(
-            encoding="utf-8"
-        )
+        root = Path(__file__).resolve().parents[1]
+        script = (root / "deploy" / "vps" / "install-hub.sh").read_text(encoding="utf-8")
         self.assertIn("p7zip-full", script)
         self.assertIn("python -m control_plane.pc_pack", script)
+
+    def test_vps_sync_keeps_live_data(self) -> None:
+        script = (Path(__file__).resolve().parents[1] / "deploy" / "vps" / "sync-now.sh").read_text(
+            encoding="utf-8"
+        )
+        self.assertIn("exclude 'control_data/'", script)
+        self.assertIn("codeload.github.com", script)
+        self.assertIn("systemctl restart fb-poller-hub fb-poller-video", script)
+        self.assertNotIn("uninstall-hub", script)
 
 
 class UniqueWheelTests(unittest.TestCase):
