@@ -93,6 +93,16 @@ def runtime_info() -> dict[str, object] | None:
     return {"sha256": digest, "bytes": path.stat().st_size}
 
 
+def tools_present() -> dict[str, bool]:
+    """File cài Windows đã nằm trên máy chủ thì PC mới tự cài được, không tải từ mạng ngoài."""
+    folder = pc_tools_dir()
+    present: dict[str, bool] = {}
+    for name, filename in PC_TOOL_FILES.items():
+        path = folder / filename
+        present[name] = path.is_file() and path.stat().st_size > 0
+    return present
+
+
 def reader_zip() -> bytes:
     buffer = io.BytesIO()
     with zipfile.ZipFile(buffer, "w", compression=zipfile.ZIP_DEFLATED) as archive:
@@ -193,6 +203,7 @@ def reader_manifest() -> dict[str, object]:
         "tessdata": tessdata_info(),
         "tessdata_default": default_tessdata_info(),
         "runtime": runtime_info(),
+        "tools": tools_present(),
     }
 
 

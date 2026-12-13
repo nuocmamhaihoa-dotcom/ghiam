@@ -30,7 +30,7 @@ from fastapi.testclient import TestClient  # noqa: E402
 from control_plane.app import _raw_transfer, app  # noqa: E402
 from control_plane.pc_connector import bundle_sha256  # noqa: E402
 from control_plane.pc_fleet import update_pc  # noqa: E402
-from control_plane.pc_reader import connector_template_sha256  # noqa: E402
+from control_plane.pc_reader import PC_TOOL_FILES, connector_template_sha256  # noqa: E402
 from control_plane.settings import settings  # noqa: E402
 from control_plane import video_api as stats_api  # noqa: E402
 from control_plane.video_api import PC_TICKET, PC_TICKET_SECONDS, ticket_ok  # noqa: E402
@@ -871,6 +871,8 @@ class PcReaderApiTests(unittest.TestCase):
         self.assertEqual(body["entry"], "doc_video.pipeline:read_video")
         self.assertIn("doc_video/pipeline.py", body["files"])
         self.assertIn("runtime", body)
+        self.assertIn("tools", body)
+        self.assertEqual(set(body["tools"]), set(PC_TOOL_FILES))
         package = self.client.get("/v1/pc/reader.zip", headers=self.headers)
         self.assertEqual(package.status_code, 200)
         self.assertEqual(package.headers["x-reader-sha256"], body["sha256"])
