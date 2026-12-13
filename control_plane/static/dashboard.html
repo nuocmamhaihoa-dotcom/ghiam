@@ -569,7 +569,7 @@
         const sampleErr = (dieItems[0] && dieItems[0].error) || "";
         if (dieItems.length && /502|407|user:pass|whitelist/i.test(sampleErr)) {
           $("dieHint").textContent =
-            "Gợi ý: ProxyVN host:port thường cần user:pass (hoặc whitelist IP VPS 14.225.192.11). " +
+            "Gợi ý: ProxyVN host:port thường cần user:pass (hoặc whitelist IP máy này " + location.hostname + "). " +
             "Gửi thêm user/pass hoặc format host:port:user:pass để check LIVE chính xác.";
         } else {
           $("dieHint").textContent = "";

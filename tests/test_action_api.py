@@ -210,6 +210,34 @@ class ActionApiTests(unittest.TestCase):
         self.assertTrue(_raw_transfer(body["url"]))
         packed.unlink()
 
+    def test_software_does_not_name_a_retired_hub(self) -> None:
+        root = Path(__file__).resolve().parents[1]
+        retired = "14.225." + "224.16"
+        current = "14.225." + "192.11"
+        skip = {".git", ".venv", "__pycache__", "control_data"}
+        allowed = {".py", ".html", ".js", ".sh", ".ps1", ".md", ".txt", ".json", ".yml", ".toml", ".service"}
+        hits = []
+        for path in root.rglob("*"):
+            if not path.is_file() or any(part in skip for part in path.parts):
+                continue
+            if path.suffix.lower() not in allowed:
+                continue
+            try:
+                text = path.read_text(encoding="utf-8")
+            except UnicodeDecodeError:
+                continue
+            if retired in text:
+                hits.append(path.relative_to(root).as_posix())
+        self.assertEqual(hits, [])
+        html = (root / "control_plane" / "static" / "dashboard.html").read_text(encoding="utf-8")
+        self.assertIn("location.hostname", html)
+        self.assertNotIn(current, html)
+        script = (root / "deploy" / "vps" / "uninstall-hub.sh").read_text(encoding="utf-8")
+        self.assertIn("fb-poller-hub", script)
+        self.assertIn("fb-poller-video", script)
+        self.assertIn("/opt/fb-poller", script)
+        self.assertIn("--yes", script)
+
     def test_dashboard_is_the_video_queue(self) -> None:
         response = self.client.get("/")
         self.assertEqual(response.status_code, 200)
