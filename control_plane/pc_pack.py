@@ -448,7 +448,7 @@ def main(argv: list[str] | None = None) -> int:
         return 1
     for name, path in written.items():
         print(f"{name}: {path.name} ({path.stat().st_size} byte)")
-    print(f"Đã ghi vào {dest}. Trang video: Tải bản kết nối PC → ghiam-pc.bat.")
+    print(f"Đã ghi vào {dest}. Trang tải: /tai-pc hoặc /tai/ghiam-pc.bat.")
     return 0
 
 

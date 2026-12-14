@@ -30,6 +30,7 @@ class PackSourceTests(unittest.TestCase):
             encoding="utf-8"
         )
         self.assertIn("ghiam-pc.bat", page)
+        self.assertIn("/tai/ghiam-pc.bat", page)
         self.assertNotIn("ghiam-pc.zip", page)
         self.assertIn("python -m control_plane.pc_pack", page)
         self.assertIn("Nhiều PC có thể mở cùng lúc", page)

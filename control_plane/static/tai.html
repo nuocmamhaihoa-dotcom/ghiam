@@ -34,6 +34,12 @@
 </head>
 <body>
   <h1>Tải phần mềm</h1>
+  <h2>Phần mềm kết nối PC</h2>
+  <p>Đọc và phân tích video trên PC Windows. Mở link trên PC, tải file, bấm mở ghiam-pc.bat. Cứ để cửa sổ đó mở.</p>
+  <p class="url" id="pcUrl">/tai/ghiam-pc.bat</p>
+  <a class="btn" href="/tai/ghiam-pc.bat">Tải ghiam-pc.bat</a>
+  <a class="btn ghost" href="/tai-pc">Trang tải phần mềm kết nối PC</a>
+  <h2>App iPhone</h2>
   <p>Đường này mở app trên iPhone và tải gói giao diện. Không cần cài từ App Store.</p>
   <p class="url" id="appUrl">/iphone</p>
   <a class="btn" id="openApp" href="/iphone">Mở app</a>
@@ -59,8 +65,10 @@
   <script>
     const appUrl = location.origin + "/iphone";
     const danhbaUrl = location.origin + "/danhba/";
+    const pcUrl = location.origin + "/tai/ghiam-pc.bat";
     document.getElementById("appUrl").textContent = appUrl;
     document.getElementById("danhbaUrl").textContent = danhbaUrl;
+    document.getElementById("pcUrl").textContent = pcUrl;
     document.getElementById("copyUrl").addEventListener("click", async () => {
       const button = document.getElementById("copyUrl");
       try {

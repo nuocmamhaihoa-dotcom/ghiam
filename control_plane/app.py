@@ -124,6 +124,8 @@ def _raw_transfer(path: str) -> bool:
         "/v1/pc/tessdata-default.zip",
         "/v1/pc/open.ps1",
         "/v1/pc/launcher.bat",
+        "/tai/ghiam-pc.bat",
+        "/ghiam-pc.bat",
     }:
         return True
     if path.startswith(("/v1/pc/package/", "/v1/pc/join/", "/v1/pc/tools/", "/v1/results/export/", "/v1/he-thong/", "/v1/phan-mem/", "/v1/backup/")):
@@ -269,6 +271,8 @@ def health() -> dict[str, Any]:
         "danhbaBuild": DANHBA_BUILD,
         "danhba": "/danhba/",
         "delivery": "/tai",
+        "pcSoftware": "/tai-pc",
+        "pcDownload": "/tai/ghiam-pc.bat",
     }
 
 
@@ -401,6 +405,12 @@ def delivery_page() -> HTMLResponse:
     return _html("tai.html")
 
 
+@app.get("/tai-pc", response_class=HTMLResponse)
+def pc_software_page() -> HTMLResponse:
+    """Trang tải phần mềm kết nối PC. Mở trên Windows rồi bấm tải ghiam-pc.bat."""
+    return _html("tai-pc.html")
+
+
 @app.get("/v1/delivery")
 def delivery_info() -> dict[str, Any]:
     pkg = ensure_package(STATIC_DIR, settings.data_dir)
@@ -416,6 +426,8 @@ def delivery_info() -> dict[str, Any]:
             "sha256": _sha256(pkg),
             "path": "/tai/goi.zip",
         },
+        "pcPath": "/tai-pc",
+        "pcFile": "/tai/ghiam-pc.bat",
     }
     danhba = ensure_danhba_package(ROOT / "ios" / "DanhBa", settings.data_dir)
     if danhba is not None and danhba.is_file():

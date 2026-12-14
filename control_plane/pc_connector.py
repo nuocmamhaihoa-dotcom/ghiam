@@ -1677,7 +1677,7 @@ def _read_one(job: dict, on_ready=None) -> str:
 def main() -> int:
     global _IDLE, _DISK_WAIT, _RAM_WAIT, _WAIT_NOTE, _AUTH_NOTE
     if not _configured():
-        print("File này chưa được tải từ trang video. Mở trang máy chủ và bấm Tải bản kết nối PC.")
+        print("File này chưa được tải từ máy chủ. Mở link /tai/ghiam-pc.bat trên trang máy chủ.")
         return 1
     waited = False
     while not _single_instance():
