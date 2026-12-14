@@ -63,9 +63,9 @@ fi
 
 if [[ -x "$APP_DIR/.venv/bin/python" ]]; then
   export CONTROL_DATA_DIR="$APP_DIR/control_data"
-  if ! "$APP_DIR/.venv/bin/python" -m control_plane.pc_pack --status; then
+  if ! ( cd "$APP_DIR" && "$APP_DIR/.venv/bin/python" -m control_plane.pc_pack --status ); then
     echo "Bộ cài PC còn thiếu. Đang đóng gói trên máy chủ."
-    "$APP_DIR/.venv/bin/python" -m control_plane.pc_pack || echo "Chưa đóng gói xong bộ cài PC. Chạy lại: $APP_DIR/.venv/bin/python -m control_plane.pc_pack"
+    ( cd "$APP_DIR" && "$APP_DIR/.venv/bin/python" -m control_plane.pc_pack ) || echo "Chưa đóng gói xong bộ cài PC. Chạy lại: cd $APP_DIR && $APP_DIR/.venv/bin/python -m control_plane.pc_pack"
   fi
 fi
 

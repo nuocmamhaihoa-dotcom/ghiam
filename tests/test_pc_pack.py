@@ -54,6 +54,7 @@ class PackSourceTests(unittest.TestCase):
         self.assertIn("codeload.github.com", script)
         self.assertIn("cursor/pc-download-link-ed01", script)
         self.assertIn("SSH_PUBKEY", script)
+        self.assertIn('cd "$APP_DIR"', script)
         self.assertIn("systemctl restart fb-poller-hub fb-poller-video", script)
         self.assertNotIn("uninstall-hub", script)
 
