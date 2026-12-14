@@ -180,8 +180,8 @@ def _disk_snapshot() -> tuple[int, int, int, int]:
 
 
 DISK_FULL_DETAIL = (
-    "Ổ đĩa gần đầy. Video chưa đọc vẫn nằm trên đĩa. "
-    "Đợi đọc xong hoặc nối thêm PC rồi tải tiếp."
+    "Ổ đĩa chỉ còn chỗ rất ít. Video đã vào hàng chờ vẫn được đọc. "
+    "Điện thoại giữ danh sách và tự gửi tiếp khi có chỗ trống."
 )
 BROKEN_CHUNK_DETAIL = "Mảnh vừa gửi bị đứt. Bấm Tải lại để nối tiếp phần đã lên."
 
@@ -223,7 +223,9 @@ def prepare_upload_room(
                 protect_newest=False,
             )
         used, free, total = _usage_numbers(read())
-    if free < max(int(incoming), 1) or not upload_room(used, free, total, settings.video_disk_percent):
+    if free < max(int(incoming), 1) or not upload_room(
+        used, free, total, settings.video_disk_percent, incoming
+    ):
         return DISK_FULL_DETAIL
     return None
 
@@ -586,9 +588,6 @@ async def _publish_file(src: Path, original: str, size: int, digest: str, device
             protect_newest=False,
         )
     )
-    used, free, total, _limit = _disk_snapshot()
-    if not upload_room(used, free, total, settings.video_disk_percent):
-        raise HTTPException(status_code=507, detail=DISK_FULL_DETAIL)
     created: dict[str, object] | None = None
     final: Path | None = None
     try:

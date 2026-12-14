@@ -77,7 +77,7 @@
     .small { font-size: 0.86rem; color: var(--muted); }
     #employees td.num { font-weight: 750; font-size: 1.2rem; }
     #employeeSpan input { padding: 0.4rem 0.5rem; font: inherit; font-size: 0.9rem; border: 1px solid #cfd5dc; border-radius: 8px; }
-    /* iPhone hủy sự kiện change nếu input bị display:none và khung chọn ảnh mở lâu (vài chục video). */
+    /* iPhone hủy sự kiện change nếu input bị display:none và khung chọn ảnh mở lâu (nhiều video). */
     #file { position: fixed; top: -9999px; left: -9999px; width: 48px; height: 48px; }
   </style>
 </head>
@@ -134,7 +134,7 @@
       <p class="note">hoặc</p>
       <button class="file" type="button" id="pick">Chọn nhiều video</button>
       <input id="file" type="file" accept="video/*,image/*" multiple />
-      <p class="note">Không giới hạn số video. Chọn một lần vài chục video, hoặc chọn thêm danh sách khác trong lúc danh sách trước đang tải. Video mới nối vào, không xóa video đã chọn.</p>
+      <p class="note">Không giới hạn số video. Tải bao nhiêu cũng được, tất cả vào hàng chờ. Chưa hết thì chọn thêm lần nữa, danh sách mới nối vào, không xóa video đang tải.</p>
       <p class="note">Vài video lên máy chủ cùng lúc. Video đã lên thì nằm trong hàng chờ, máy chủ đọc lần lượt.</p>
       <p class="note">Trên iPhone, trong khung chọn ảnh bấm định dạng ở góc dưới và chọn Hiện tại, rồi chọn hết. Máy khỏi chuyển đổi từng video trước khi đưa vào danh sách.</p>
       <p class="note">Video được chia nhỏ. Mạng đứt thì tải nối tiếp phần còn lại, không gửi lại từ đầu.</p>
@@ -1229,6 +1229,7 @@
   var jobs = [];
   var activeSlots = 0;
   var diskFull = false;
+  var diskRetryTimer = 0;
   var nextBatch = 1;
   var batchCursor = 0;
   var UPLOAD_AT_ONCE = 3;
@@ -1757,7 +1758,7 @@
       if (lists > 1) text += " từ " + lists + " danh sách";
       text += ".";
       if (lined) text += " Còn " + lined + " video chờ lượt tải.";
-      if (diskFull) text += " Ổ đĩa máy chủ đã đầy. Video đã vào hàng chờ vẫn được đọc. Bấm Tải lại khi có chỗ.";
+      if (diskFull) text += " Ổ đĩa máy chủ đang chặt. Video đã vào hàng chờ vẫn được đọc. Danh sách còn lại được giữ, điện thoại tự gửi tiếp khi có chỗ.";
       else text += " Video đã lên máy chủ vào hàng chờ, máy chủ đọc lần lượt. Mạng đứt thì nối tiếp phần còn lại. Giữ trang mở đến khi tất cả hiện Đã vào hàng chờ.";
       note.textContent = text;
       note.className = diskFull ? "note warn" : "note";
@@ -1805,9 +1806,15 @@
         refresh();
         return;
       }
+      if (result.status === 507) {
+        diskFull = true;
+        job.state = "wait";
+        job.detail = "Ổ đĩa đang chặt. Giữ video trong danh sách, máy chủ đọc xong sẽ nhận tiếp.";
+        scheduleDiskRetry();
+        return;
+      }
       job.state = "fail";
       job.detail = result.body.detail || (result.status === 0 ? "Mất kết nối. Bấm Tải lại để nối tiếp phần đã lên." : "Lỗi " + result.status);
-      if (result.status === 507) diskFull = true;
     }).catch(function () {
       job.state = "fail";
       job.detail = "Mất kết nối. Bấm Tải lại để nối tiếp phần đã lên.";
@@ -1816,6 +1823,15 @@
       if (activeSlots < 0) activeSlots = 0;
       pump();
     });
+  }
+
+  function scheduleDiskRetry() {
+    if (diskRetryTimer) return;
+    diskRetryTimer = setTimeout(function () {
+      diskRetryTimer = 0;
+      diskFull = false;
+      pump();
+    }, 20000);
   }
 
   function pump() {
@@ -1888,8 +1904,9 @@
       pickerWatch = false;
       return;
     }
-    if (attempt < 16) {
-      setTimeout(function () { catchPicker(attempt + 1); }, 500);
+    // iPhone chuyển nhiều video có thể mất vài phút. Chờ đến khi có file.
+    if (attempt < 360) {
+      setTimeout(function () { catchPicker(attempt + 1); }, attempt < 40 ? 400 : 1000);
       return;
     }
     pickerOpen = false;
