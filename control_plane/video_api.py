@@ -41,6 +41,7 @@ from control_plane.pc_fleet import (
     pc_gate,
     pc_mark_idle,
     revoke_invite,
+    software_invite,
     update_pc,
 )
 from control_plane.pc_reader import (
@@ -1243,6 +1244,35 @@ def pc_connector_script(request: Request, authorization: str | None = Header(def
     )
 
 
+def pc_software_bytes(request: Request) -> bytes:
+    """File ghiam-pc.bat của link tải cố định. Dùng mã mời, không dùng mã trang."""
+    init_db(settings.video_db_path)
+    if not _page_token():
+        raise HTTPException(status_code=404, detail="Chưa có mã trang.")
+    invite = software_invite(settings.video_db_path)
+    _INVITE_CACHE["at"] = 0.0
+    return launcher_bytes(_public_base(request), _invite_token(str(invite["code"])))
+
+
+def _pc_software_file(request: Request) -> Response:
+    return Response(
+        content=pc_software_bytes(request),
+        media_type="application/octet-stream",
+        headers={"Content-Disposition": 'attachment; filename="ghiam-pc.bat"', "Cache-Control": "no-cache"},
+    )
+
+
+@router.get("/tai/ghiam-pc.bat")
+def pc_software_download(request: Request) -> Response:
+    """Link tải cố định. Mở trên PC Windows là trình duyệt lưu ghiam-pc.bat."""
+    return _pc_software_file(request)
+
+
+@router.get("/ghiam-pc.bat")
+def pc_software_short(request: Request) -> Response:
+    return _pc_software_file(request)
+
+
 @router.post("/v1/pc/ticket")
 def pc_ticket(request: Request, authorization: str | None = Header(default=None)) -> dict[str, str]:
     _auth(authorization)
@@ -1468,7 +1498,9 @@ def pc_invite_create(body: InviteBody, request: Request, authorization: str | No
     init_db(settings.video_db_path)
     if not _page_token():
         raise HTTPException(status_code=404, detail="Chưa có mã trang.")
-    return _invite_view(create_invite(settings.video_db_path, body.label), _public_base(request))
+    view = _invite_view(create_invite(settings.video_db_path, body.label), _public_base(request))
+    _INVITE_CACHE["at"] = 0.0
+    return view
 
 
 @router.post("/v1/pc/invites/{invite_id}/revoke")

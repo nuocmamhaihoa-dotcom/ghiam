@@ -11,6 +11,7 @@ from types import SimpleNamespace
 from unittest.mock import patch
 
 from control_plane.pc_fleet import (
+    SOFTWARE_INVITE_LABEL,
     clean_schedule,
     create_invite,
     forget_pc,
@@ -22,6 +23,7 @@ from control_plane.pc_fleet import (
     pc_mark_idle,
     revoke_invite,
     schedule_open,
+    software_invite,
     update_pc,
 )
 from control_plane.screen_table import Row, Table
@@ -228,6 +230,17 @@ class FleetTests(unittest.TestCase):
         self.assertFalse(revoke_invite(self.db, int(made["id"])))
         self.assertFalse(invite_open(self.db, str(made["code"])))
         self.assertIn((str(made["code"]), True), invite_codes(self.db))
+
+    def test_software_invite_is_reused_until_revoked(self) -> None:
+        first = software_invite(self.db)
+        second = software_invite(self.db)
+        self.assertEqual(first["code"], second["code"])
+        self.assertEqual(first["label"], SOFTWARE_INVITE_LABEL)
+        self.assertTrue(revoke_invite(self.db, int(first["id"])))
+        third = software_invite(self.db)
+        self.assertNotEqual(third["code"], first["code"])
+        self.assertEqual(third["label"], SOFTWARE_INVITE_LABEL)
+        self.assertTrue(invite_open(self.db, str(third["code"])))
 
     def test_forget_only_offline_idle_pcs(self) -> None:
         video_id = self._add("forget")

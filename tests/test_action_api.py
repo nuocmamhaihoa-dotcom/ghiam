@@ -29,7 +29,7 @@ from fastapi.testclient import TestClient  # noqa: E402
 
 from control_plane.app import _raw_transfer, app  # noqa: E402
 from control_plane.pc_connector import bundle_sha256  # noqa: E402
-from control_plane.pc_fleet import update_pc  # noqa: E402
+from control_plane.pc_fleet import SOFTWARE_INVITE_LABEL, update_pc  # noqa: E402
 from control_plane.pc_reader import PC_TOOL_FILES, connector_template_sha256  # noqa: E402
 from control_plane.settings import settings  # noqa: E402
 from control_plane import video_api as stats_api  # noqa: E402
@@ -248,6 +248,9 @@ class ActionApiTests(unittest.TestCase):
         self.assertIn("Mỗi @id chỉ tính một lần", response.text)
         self.assertIn('id="employeeFrom"', response.text)
         self.assertIn("Báo cáo nhanh", response.text)
+        self.assertIn('href="/tai-pc"', response.text)
+        self.assertIn("/tai/ghiam-pc.bat", response.text)
+        self.assertIn("Tải ghiam-pc.bat", response.text)
         self.assertIn("Thống kê hôm nay", response.text)
         self.assertIn("Thống kê toàn bộ thời gian", response.text)
         self.assertIn("Chi tiết theo điện thoại", response.text)
@@ -286,6 +289,12 @@ class ActionApiTests(unittest.TestCase):
             self.assertIn("Tài khoản", locked.text)
             self.assertIn("admin", locked.text)
             self.assertNotIn("serverToken", locked.text)
+            software = self.client.get("/tai-pc")
+            self.assertEqual(software.status_code, 200)
+            self.assertIn("Tải ghiam-pc.bat", software.text)
+            bat = self.client.get("/tai/ghiam-pc.bat")
+            self.assertEqual(bat.status_code, 200)
+            self.assertIn("ghiam-pc.bat", bat.headers["content-disposition"])
             bad = self.client.post("/v1/phien", data={"password": "sai"})
             self.assertEqual(bad.status_code, 401)
             self.assertNotIn("serverToken", bad.text)
@@ -755,6 +764,8 @@ class ActionApiTests(unittest.TestCase):
         body = health.json()
         build = str(body["iphoneBuild"])
         self.assertEqual(body["delivery"], "/tai")
+        self.assertEqual(body["pcSoftware"], "/tai-pc")
+        self.assertEqual(body["pcDownload"], "/tai/ghiam-pc.bat")
         self.assertEqual(build, "5")
         self.assertIn("Mở app", page.text)
         self.assertIn('href="/iphone"', page.text)
@@ -768,6 +779,8 @@ class ActionApiTests(unittest.TestCase):
         self.assertEqual(payload["iphoneBuild"], 5)
         self.assertEqual(payload["iphonePath"], "/iphone")
         self.assertEqual(payload["installPath"], "/tai")
+        self.assertEqual(payload["pcPath"], "/tai-pc")
+        self.assertEqual(payload["pcFile"], "/tai/ghiam-pc.bat")
         package = payload["package"]
         self.assertEqual(package["path"], "/tai/goi.zip")
         self.assertEqual(package["name"], f"fb-poller-iphone-{build}.zip")
@@ -793,6 +806,9 @@ class ActionApiTests(unittest.TestCase):
         denied = self.client.get(f"/v1/updates/packages/{package['name']}")
         self.assertEqual(denied.status_code, 401)
 
+        self.assertIn("Tải ghiam-pc.bat", page.text)
+        self.assertIn('href="/tai/ghiam-pc.bat"', page.text)
+        self.assertIn('href="/tai-pc"', page.text)
         self.assertIn("Tải phần mềm Danh bạ", page.text)
         self.assertIn('href="/tai/danhba.zip"', page.text)
         self.assertIn("Cài Danh bạ trên iPhone", page.text)
@@ -932,7 +948,15 @@ class PcReaderApiTests(unittest.TestCase):
         self.assertIn("/v1/pc/tools/crt.zip", steps)
         self.assertIn("/v1/pc/tools/ffmpeg.zip", steps)
         self.assertTrue(_raw_transfer("/v1/pc/open.ps1"))
+        self.assertTrue(_raw_transfer("/v1/pc/connector.py"))
         self.assertTrue(_raw_transfer("/v1/pc/tessdata-default.zip"))
+        gzipped = self.client.get(
+            "/v1/pc/connector.py",
+            headers={**self.headers, "Accept-Encoding": "gzip"},
+        )
+        self.assertEqual(gzipped.status_code, 200)
+        self.assertNotIn("gzip", gzipped.headers.get("content-encoding", ""))
+        self.assertIn("def main", gzipped.content.decode("utf-8"))
         script = self.client.get("/v1/pc/connector.py", headers=self.headers)
         self.assertEqual(script.status_code, 200)
         program = script.content.decode("utf-8")
@@ -1033,6 +1057,42 @@ class PcReaderApiTests(unittest.TestCase):
         path.write_bytes(b"v" * 64)
         commit_upload(settings.video_db_path, video_id, str(path))
         return video_id
+
+    def test_public_pc_software_link_uses_a_pc_only_invite(self) -> None:
+        page = self.client.get("/tai-pc")
+        self.assertEqual(page.status_code, 200, page.text)
+        self.assertIn("/tai/ghiam-pc.bat", page.text)
+        self.assertIn("Tải ghiam-pc.bat", page.text)
+        self.assertTrue(_raw_transfer("/tai/ghiam-pc.bat"))
+        self.assertTrue(_raw_transfer("/ghiam-pc.bat"))
+        downloaded = self.client.get("/tai/ghiam-pc.bat")
+        self.assertEqual(downloaded.status_code, 200)
+        self.assertIn("ghiam-pc.bat", downloaded.headers["content-disposition"])
+        self.assertEqual(downloaded.headers["cache-control"], "no-cache")
+        body = downloaded.content.decode("utf-8")
+        self.assertIn("/v1/pc/open.ps1", body)
+        self.assertNotIn(settings.page_token, body)
+        self.assertNotIn("__GHIAM_", body)
+        found = re.search(r"\$token = '([^']+)'", body)
+        assert found is not None
+        token = found.group(1)
+        pc = {"Authorization": f"Bearer {token}"}
+        self.assertEqual(self.client.get("/v1/pc/reader", headers=pc).status_code, 200)
+        self.assertEqual(self.client.get("/v1/results", headers=pc).status_code, 401)
+        alias = self.client.get("/ghiam-pc.bat")
+        self.assertEqual(alias.status_code, 200)
+        self.assertEqual(alias.content, downloaded.content)
+        listed = self.client.get("/v1/pcs", headers=self.headers).json()
+        invite = next(item for item in listed["invites"] if item["label"] == SOFTWARE_INVITE_LABEL)
+        revoked = self.client.post(f"/v1/pc/invites/{invite['id']}/revoke", headers=self.headers)
+        self.assertEqual(revoked.status_code, 200)
+        self.assertEqual(self.client.get("/v1/pc/reader", headers=pc).status_code, 401)
+        fresh = self.client.get("/tai/ghiam-pc.bat")
+        self.assertEqual(fresh.status_code, 200)
+        again = re.search(r"\$token = '([^']+)'", fresh.content.decode("utf-8"))
+        assert again is not None
+        self.assertNotEqual(again.group(1), token)
+        self.assertEqual(self.client.get("/v1/pc/reader", headers={"Authorization": f"Bearer {again.group(1)}"}).status_code, 200)
 
     def test_invite_link_gives_a_pc_only_code_that_can_be_revoked(self) -> None:
         made = self.client.post("/v1/pc/invites", headers=self.headers, json={"label": "Văn phòng"})

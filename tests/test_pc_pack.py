@@ -30,6 +30,7 @@ class PackSourceTests(unittest.TestCase):
             encoding="utf-8"
         )
         self.assertIn("ghiam-pc.bat", page)
+        self.assertIn("/tai/ghiam-pc.bat", page)
         self.assertNotIn("ghiam-pc.zip", page)
         self.assertIn("python -m control_plane.pc_pack", page)
         self.assertIn("Nhiều PC có thể mở cùng lúc", page)
@@ -51,6 +52,9 @@ class PackSourceTests(unittest.TestCase):
         )
         self.assertIn("exclude 'control_data/'", script)
         self.assertIn("codeload.github.com", script)
+        self.assertIn("cursor/pc-download-link-ed01", script)
+        self.assertIn("SSH_PUBKEY", script)
+        self.assertIn('cd "$APP_DIR"', script)
         self.assertIn("systemctl restart fb-poller-hub fb-poller-video", script)
         self.assertNotIn("uninstall-hub", script)
 

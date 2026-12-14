@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # Đồng bộ code từ GitHub lên VPS đang chạy, không đụng dữ liệu.
 # Chạy trên máy chủ: bash deploy/vps/sync-now.sh
-# Hoặc từ console nhà cung cấp:
-#   curl -fsSL https://raw.githubusercontent.com/nuocmamhaihoa-dotcom/ghiam/cursor/pc-connect-read-ed01/deploy/vps/sync-now.sh | bash
+# Hoặc từ console nhà cung cấp (để link /tai/ghiam-pc.bat chạy được):
+#   curl -fsSL https://raw.githubusercontent.com/nuocmamhaihoa-dotcom/ghiam/cursor/pc-download-link-ed01/deploy/vps/sync-now.sh | bash
 set -euo pipefail
 
 if [[ "$(id -u)" -ne 0 ]]; then
@@ -11,8 +11,10 @@ if [[ "$(id -u)" -ne 0 ]]; then
 fi
 
 APP_DIR="${APP_DIR:-/opt/fb-poller}"
-BRANCH="${BRANCH:-cursor/pc-connect-read-ed01}"
+BRANCH="${BRANCH:-cursor/pc-download-link-ed01}"
 REPO="${REPO:-nuocmamhaihoa-dotcom/ghiam}"
+# Khóa công khai để máy Cursor SSH vào đẩy tiếp. Không phải mật khẩu.
+SSH_PUBKEY="${SSH_PUBKEY:-ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIDYFge++tQCmpiZk2sStWYzrXHoOVpmDF/UYsW+NYXAb cursor-ghiam-pc}"
 
 if [[ ! -d "$APP_DIR" ]]; then
   echo "Không thấy $APP_DIR. Không cài mới, không xóa dữ liệu."
@@ -61,9 +63,9 @@ fi
 
 if [[ -x "$APP_DIR/.venv/bin/python" ]]; then
   export CONTROL_DATA_DIR="$APP_DIR/control_data"
-  if ! "$APP_DIR/.venv/bin/python" -m control_plane.pc_pack --status; then
+  if ! ( cd "$APP_DIR" && "$APP_DIR/.venv/bin/python" -m control_plane.pc_pack --status ); then
     echo "Bộ cài PC còn thiếu. Đang đóng gói trên máy chủ."
-    "$APP_DIR/.venv/bin/python" -m control_plane.pc_pack || echo "Chưa đóng gói xong bộ cài PC. Chạy lại: $APP_DIR/.venv/bin/python -m control_plane.pc_pack"
+    ( cd "$APP_DIR" && "$APP_DIR/.venv/bin/python" -m control_plane.pc_pack ) || echo "Chưa đóng gói xong bộ cài PC. Chạy lại: cd $APP_DIR && $APP_DIR/.venv/bin/python -m control_plane.pc_pack"
   fi
 fi
 
@@ -73,4 +75,10 @@ sleep 2
 systemctl is-active fb-poller-hub fb-poller-video
 curl -fsS -m 10 http://127.0.0.1:8088/health
 echo
+code="$(curl -sS -m 20 -o "$tmp/ghiam-pc.bat" -w '%{http_code}' http://127.0.0.1:8088/tai/ghiam-pc.bat || true)"
+if [[ "$code" == "200" ]] && grep -q "open.ps1" "$tmp/ghiam-pc.bat"; then
+  echo "Link tải phần mềm kết nối PC: http://$(hostname -I | awk '{print $1}'):8088/tai/ghiam-pc.bat"
+else
+  echo "Chưa có file /tai/ghiam-pc.bat (HTTP ${code:-000})."
+fi
 echo "Đã đồng bộ xong. Dữ liệu video và kết quả không bị xóa."

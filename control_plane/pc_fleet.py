@@ -370,6 +370,9 @@ def forget_pc(db_path: Path, name: str, now: datetime | None = None) -> bool:
         return True
 
 
+SOFTWARE_INVITE_LABEL = "Phần mềm kết nối PC"
+
+
 def create_invite(db_path: Path, label: str) -> dict[str, object]:
     """Mã mời không hết hạn. Mỗi mã cho ra một mã nối riêng, thu hồi mã thì các PC dùng mã đó ngừng nối."""
     code = secrets.token_urlsafe(18)
@@ -382,6 +385,25 @@ def create_invite(db_path: Path, label: str) -> dict[str, object]:
         )
         invite_id = int(cur.lastrowid or 0)
     return {"id": invite_id, "code": code, "label": text, "created_at": stamp, "revoked_at": None}
+
+
+def software_invite(db_path: Path) -> dict[str, object]:
+    """Mã mời cho link tải cố định /tai/ghiam-pc.bat. Thu hồi thì lần tải sau tạo mã mới, link không đổi."""
+    with connect(db_path) as conn:
+        row = conn.execute(
+            "SELECT id, code, label, created_at, revoked_at FROM pc_invites "
+            "WHERE label = ? AND revoked_at IS NULL ORDER BY id DESC LIMIT 1",
+            (SOFTWARE_INVITE_LABEL,),
+        ).fetchone()
+    if row is not None:
+        return {
+            "id": int(row["id"]),
+            "code": str(row["code"]),
+            "label": str(row["label"] or ""),
+            "created_at": str(row["created_at"]),
+            "revoked_at": row["revoked_at"],
+        }
+    return create_invite(db_path, SOFTWARE_INVITE_LABEL)
 
 
 def list_invites(db_path: Path) -> list[dict[str, object]]:

@@ -1,0 +1,60 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+  <meta name="theme-color" content="#ffffff" />
+  <title>Tải phần mềm kết nối PC</title>
+  <style>
+    :root { --font: -apple-system, "Segoe UI", system-ui, sans-serif; }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0; font-family: var(--font); font-size: 16px; color: #111; background: #fff;
+      padding: calc(1rem + env(safe-area-inset-top)) max(1rem, env(safe-area-inset-right)) calc(1.4rem + env(safe-area-inset-bottom)) max(1rem, env(safe-area-inset-left));
+    }
+    h1 { font-size: 1.35rem; margin: 0 0 0.35rem; }
+    p { margin: 0 0 0.8rem; line-height: 1.4; }
+    .url {
+      margin: 0 0 0.8rem; padding: 0.75rem 0.8rem; background: #f4f5f7; border-radius: 12px;
+      word-break: break-all; font-weight: 650;
+    }
+    a.btn, button {
+      display: flex; align-items: center; justify-content: center;
+      width: 100%; min-height: 48px; margin: 0 0 0.55rem;
+      border: 0; border-radius: 12px; font-size: 16px; font-weight: 700;
+      text-decoration: none; color: #fff; background: #111;
+    }
+    button.ghost, a.ghost { background: #f4f5f7; color: #111; }
+    ol { margin: 0.2rem 0 1rem; padding-left: 1.2rem; }
+    li { margin: 0.35rem 0; }
+  </style>
+</head>
+<body>
+  <h1>Tải phần mềm kết nối PC</h1>
+  <p>Phần mềm chạy trên PC Windows 64 bit. PC dùng CPU và RAM máy đó để đọc và phân tích video, ghép số-tên-@id giống 100% máy chủ.</p>
+  <p class="url" id="pcUrl">/tai/ghiam-pc.bat</p>
+  <a class="btn" id="download" href="/tai/ghiam-pc.bat">Tải ghiam-pc.bat</a>
+  <button class="ghost" id="copyUrl" type="button">Sao chép link tải</button>
+  <ol>
+    <li>Mở trang này hoặc dán link trên vào trình duyệt của PC Windows.</li>
+    <li>Bấm Tải ghiam-pc.bat. Trình duyệt lưu file đó.</li>
+    <li>Bấm mở file ghiam-pc.bat. Nếu Windows hỏi quyền, bấm Có.</li>
+    <li>Cứ để cửa sổ đó mở. PC tự cài đủ phần đọc rồi tự nối máy chủ. Không cần gõ địa chỉ.</li>
+  </ol>
+  <p>Nhiều PC có thể mở cùng lúc. Mỗi máy lấy một video đang chờ khác nhau. Tên máy tính hiện ở cột Đọc bởi trên trang video.</p>
+  <a class="btn ghost" href="/">Về trang đọc video</a>
+  <script>
+    const pcUrl = location.origin + "/tai/ghiam-pc.bat";
+    document.getElementById("pcUrl").textContent = pcUrl;
+    document.getElementById("copyUrl").addEventListener("click", async () => {
+      const button = document.getElementById("copyUrl");
+      try {
+        await navigator.clipboard.writeText(pcUrl);
+        button.textContent = "Đã sao chép";
+      } catch (err) {
+        button.textContent = pcUrl;
+      }
+    });
+  </script>
+</body>
+</html>

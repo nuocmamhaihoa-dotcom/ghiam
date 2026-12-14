@@ -29,6 +29,7 @@
       font: inherit; font-weight: 700; border: 0; border-radius: 10px; min-height: 46px; padding: 0 1rem; cursor: pointer;
     }
     button.primary, .file { background: var(--blue); color: #fff; }
+    a.file { text-decoration: none; display: inline-flex; align-items: center; justify-content: center; }
     button.ghost { background: #eef1f4; color: var(--ink); }
     button:disabled { opacity: 0.55; cursor: default; }
     .drop {
@@ -105,6 +106,7 @@
     <div class="stats" id="statsAll"></div>
     <a class="report" href="#hang-doi">Đang đọc lúc này</a>
     <div class="stats" id="statsLive"></div>
+    <a class="report" href="/tai-pc">Tải phần mềm kết nối PC</a>
     <p id="statScope" class="note"></p>
     <p id="reader" class="note"></p>
   </section>
@@ -158,11 +160,16 @@
     <h2>PC cùng đọc</h2>
     <p>Nhiều PC có thể mở cùng lúc. Mỗi PC lấy một video đang chờ khác nhau, đọc bằng đúng bộ đọc trên máy chủ, rồi gửi kết quả lên. VPS vẫn đọc một video. Đường truyền không bị giới hạn tốc độ.</p>
     <p class="note">Máy chủ đổi cách đọc hoặc cách tải thì PC đang mở tự lấy bản mới. Không cần tải lại, không cần cài lại kết nối.</p>
-    <p class="note">Trên PC, bấm nút bên dưới hoặc mở link. Trình duyệt tải <b>ghiam-pc.bat</b>. Bấm mở file đó. PC tự cài đủ phần đọc và tự nối máy chủ. Không cần gõ địa chỉ, không cần giải nén. Cứ để cửa sổ đó mở. Tên máy tính hiện ở cột Đọc bởi. Nếu Windows hỏi quyền cài, bấm Có.</p>
+    <p class="note">Mở link bên dưới trên PC Windows 64 bit. Trình duyệt tải <b>ghiam-pc.bat</b>. Bấm mở file đó. PC tự cài đủ phần đọc và tự nối máy chủ. Không cần gõ địa chỉ, không cần giải nén. Cứ để cửa sổ đó mở. Tên máy tính hiện ở cột Đọc bởi. Nếu Windows hỏi quyền cài, bấm Có.</p>
     <p id="pcKit" class="note"></p>
-    <p style="margin-top:0.8rem"><button id="pcDownload" class="primary" type="button">Tải bản kết nối PC</button></p>
+    <p class="note">Link tải phần mềm kết nối PC:</p>
+    <input id="pcDownloadUrl" type="url" readonly value="/tai/ghiam-pc.bat" />
+    <p class="row" style="margin-top:0.8rem">
+      <a id="pcDownload" class="file" href="/tai/ghiam-pc.bat">Tải ghiam-pc.bat</a>
+      <button id="pcCopyLink" class="ghost" type="button">Sao chép link</button>
+    </p>
     <p id="pcNote" class="note"></p>
-    <div id="pcLink"></div>
+    <p class="note"><a href="/tai-pc">Trang tải phần mềm kết nối PC</a>. Link không hết hạn. Mở trên PC khác vẫn tải được.</p>
     <h3>Các PC</h3>
     <p class="note">Mỗi dòng là một PC đã nối: đang làm gì, tới đâu, đọc nhanh hay chậm. Tạm dừng thì PC đọc xong video đang dở rồi không nhận thêm. Giờ đọc ghi theo giờ Việt Nam, ví dụ <b>22:00-06:00</b>, để trống là đọc mọi lúc. PC hỏng 3 video liền nhau thì tự bị loại, video về hàng chờ.</p>
     <div id="pcBoard"><p class="note">Chưa có PC nào nối.</p></div>
@@ -2014,51 +2021,21 @@
     note.className = "note ok";
     window.location.href = body.url + (query ? "?" + query : "");
   });
-  document.getElementById("pcDownload").addEventListener("click", async function () {
-    var note = document.getElementById("pcNote");
-    note.textContent = "Đang tạo liên kết tải...";
-    note.className = "note";
-    var response = await api("/v1/pc/ticket", { method: "POST" });
-    if (!response.ok) {
-      note.textContent = "Chưa tải được. Thử lại sau vài giây.";
-      note.className = "note warn";
-      return;
-    }
-    var body = await response.json();
-    var link = body.link || body.url || "";
-    note.textContent = "Đã tải ghiam-pc.bat. Bấm mở file đó. PC tự nối, không cần nhập gì. Link bên dưới dùng 24 giờ để mở trên PC khác.";
-    note.className = "note ok";
-    var box = document.getElementById("pcLink");
-    box.textContent = "";
-    var label = document.createElement("p");
-    label.className = "note";
-    label.textContent = "Link tải chương trình kết nối PC:";
-    var field = document.createElement("input");
-    field.type = "url";
-    field.readOnly = true;
-    field.value = link;
-    var copy = document.createElement("button");
-    copy.type = "button";
-    copy.className = "ghost";
-    copy.style.marginTop = "0.45rem";
-    copy.textContent = "Sao chép link";
-    copy.addEventListener("click", function () {
-      field.select();
-      var done = function () {
-        note.textContent = "Đã sao chép link. Mở link đó trên PC khác để tải chương trình.";
-      };
-      if (navigator.clipboard && navigator.clipboard.writeText) {
-        navigator.clipboard.writeText(link).then(done, function () { document.execCommand("copy"); done(); });
-      } else {
-        document.execCommand("copy");
-        done();
-      }
+  function pcDownloadLink() {
+    return location.origin + "/tai/ghiam-pc.bat";
+  }
+  function showPcDownloadLink() {
+    var field = document.getElementById("pcDownloadUrl");
+    if (field) field.value = pcDownloadLink();
+  }
+  document.getElementById("pcCopyLink").addEventListener("click", function () {
+    var field = document.getElementById("pcDownloadUrl");
+    var link = (field && field.value) || pcDownloadLink();
+    copyText(link, field, function () {
+      var note = document.getElementById("pcNote");
+      note.textContent = "Đã sao chép link. Mở link đó trên PC Windows để tải ghiam-pc.bat.";
+      note.className = "note ok";
     });
-    box.appendChild(label);
-    box.appendChild(field);
-    box.appendChild(document.createElement("br"));
-    box.appendChild(copy);
-    if (body.url) window.location.href = body.url;
   });
   document.getElementById("inviteMake").addEventListener("click", async function () {
     var note = document.getElementById("inviteNote");
@@ -2273,6 +2250,7 @@
     if (savedReport && typeof savedReport === "object") paintStats(savedReport);
   } catch (error) {}
   renderThisPhone();
+  showPcDownloadLink();
   refresh();
   loadShare();
   setInterval(refresh, 4000);
