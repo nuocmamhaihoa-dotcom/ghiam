@@ -26,8 +26,9 @@ function Save-Url([string]$Url, [string]$Dest, [string]$Label) {
       if (Test-Path -LiteralPath $part) { $start = (Get-Item -LiteralPath $part).Length }
       $req = [System.Net.HttpWebRequest]([System.Net.WebRequest]::Create($Url))
       $req.Method = 'GET'
-      $req.AllowAutoRedirect = $true
-      $req.AutomaticDecompression = [System.Net.DecompressionMethods]::None
+      $req.KeepAlive = $false
+      $req.AllowAutoRedirect = $false
+      $req.AutomaticDecompression = [System.Net.DecompressionMethods]::GZip -bor [System.Net.DecompressionMethods]::Deflate
       $req.Timeout = 120000
       $req.ReadWriteTimeout = 300000
       $req.UserAgent = 'GhiamPC'

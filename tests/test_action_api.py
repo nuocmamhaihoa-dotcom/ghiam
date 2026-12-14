@@ -948,7 +948,15 @@ class PcReaderApiTests(unittest.TestCase):
         self.assertIn("/v1/pc/tools/crt.zip", steps)
         self.assertIn("/v1/pc/tools/ffmpeg.zip", steps)
         self.assertTrue(_raw_transfer("/v1/pc/open.ps1"))
+        self.assertTrue(_raw_transfer("/v1/pc/connector.py"))
         self.assertTrue(_raw_transfer("/v1/pc/tessdata-default.zip"))
+        gzipped = self.client.get(
+            "/v1/pc/connector.py",
+            headers={**self.headers, "Accept-Encoding": "gzip"},
+        )
+        self.assertEqual(gzipped.status_code, 200)
+        self.assertNotIn("gzip", gzipped.headers.get("content-encoding", ""))
+        self.assertIn("def main", gzipped.content.decode("utf-8"))
         script = self.client.get("/v1/pc/connector.py", headers=self.headers)
         self.assertEqual(script.status_code, 200)
         program = script.content.decode("utf-8")

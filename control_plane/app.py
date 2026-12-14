@@ -123,6 +123,7 @@ def _raw_transfer(path: str) -> bool:
         "/v1/pc/tessdata.zip",
         "/v1/pc/tessdata-default.zip",
         "/v1/pc/open.ps1",
+        "/v1/pc/connector.py",
         "/v1/pc/launcher.bat",
         "/tai/ghiam-pc.bat",
         "/ghiam-pc.bat",

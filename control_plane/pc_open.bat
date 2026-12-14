@@ -20,6 +20,7 @@ $ErrorActionPreference = 'Stop'
 try { chcp 65001 | Out-Null } catch {}
 try { [Console]::OutputEncoding = [Text.UTF8Encoding]::new($false) } catch {}
 [System.Net.ServicePointManager]::Expect100Continue = $false
+try { [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12 } catch {}
 $server = '__GHIAM_SERVER__'
 $token = '__GHIAM_TOKEN__'
 if (-not [Environment]::Is64BitOperatingSystem) {
@@ -55,27 +56,42 @@ New-Item -ItemType Directory -Force -Path $root | Out-Null
 # File này tải về một lần. Phần cài nằm trên máy chủ và được tải lại mỗi lượt,
 # nên máy chủ sửa phần cài là cửa sổ đang mở tự nhận ở lượt sau.
 function Get-Installer {
-  $req = [System.Net.HttpWebRequest]([System.Net.WebRequest]::Create($base + '/v1/pc/open.ps1'))
-  $req.Method = 'GET'
-  $req.AutomaticDecompression = [System.Net.DecompressionMethods]::None
-  $req.Timeout = 60000
-  $req.ReadWriteTimeout = 120000
-  $req.UserAgent = 'GhiamPC'
-  $proxy = [System.Net.WebRequest]::GetSystemWebProxy()
-  $proxy.Credentials = [System.Net.CredentialCache]::DefaultNetworkCredentials
-  $req.Proxy = $proxy
-  $req.Headers.Add('Authorization', ('Bearer ' + $token))
-  $resp = $req.GetResponse()
-  try {
-    $memory = New-Object System.IO.MemoryStream
-    $resp.GetResponseStream().CopyTo($memory)
-    $text = $utf8.GetString($memory.ToArray())
-  } finally {
-    $resp.Close()
+  $last = $null
+  for ($try = 1; $try -le 5; $try++) {
+    $resp = $null
+    $stream = $null
+    try {
+      $req = [System.Net.HttpWebRequest]([System.Net.WebRequest]::Create($base + '/v1/pc/open.ps1'))
+      $req.Method = 'GET'
+      $req.KeepAlive = $false
+      $req.AllowAutoRedirect = $false
+      $req.AutomaticDecompression = [System.Net.DecompressionMethods]::GZip -bor [System.Net.DecompressionMethods]::Deflate
+      $req.Timeout = 60000
+      $req.ReadWriteTimeout = 120000
+      $req.UserAgent = 'GhiamPC'
+      $proxy = [System.Net.WebRequest]::GetSystemWebProxy()
+      $proxy.Credentials = [System.Net.CredentialCache]::DefaultNetworkCredentials
+      $req.Proxy = $proxy
+      $req.Headers.Add('Authorization', ('Bearer ' + $token))
+      $resp = $req.GetResponse()
+      $stream = $resp.GetResponseStream()
+      $memory = New-Object System.IO.MemoryStream
+      $stream.CopyTo($memory)
+      $text = $utf8.GetString($memory.ToArray())
+      if ($text.Length -gt 0 -and $text[0] -eq [char]0xFEFF) { $text = $text.Substring(1) }
+      if (-not $text.StartsWith('# GHIAM-OPEN')) { throw 'Bản cài tải về không đúng.' }
+      return $text
+    } catch {
+      $last = $_
+      if ($_.Exception.Response) { try { $_.Exception.Response.Close() } catch {} }
+      Write-Host ("Chưa lấy được bản cài. Thử lại lần " + $try + ".")
+      Start-Sleep -Seconds (3 * $try)
+    } finally {
+      if ($stream) { $stream.Dispose() }
+      if ($resp) { $resp.Close() }
+    }
   }
-  if ($text.Length -gt 0 -and $text[0] -eq [char]0xFEFF) { $text = $text.Substring(1) }
-  if (-not $text.StartsWith('# GHIAM-OPEN')) { throw 'Bản cài tải về không đúng.' }
-  return $text
+  throw $last
 }
 
 while ($true) {
