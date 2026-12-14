@@ -48,7 +48,12 @@ from control_plane.recordings import (
     steps_to_events,
 )
 from control_plane.settings import ROOT, settings
-from control_plane.video_api import BROKEN_CHUNK_DETAIL, prepare_upload_room, router as video_router
+from control_plane.video_api import (
+    BROKEN_CHUNK_DETAIL,
+    DISK_FULL_DETAIL,
+    prepare_upload_room,
+    router as video_router,
+)
 from control_plane.video_store import guard_disk, init_db as init_video_db
 from control_plane.video_store import merge_close_results
 
@@ -93,7 +98,7 @@ class LimitUploadSizeMiddleware(BaseHTTPMiddleware):
             try:
                 detail = await run_in_threadpool(prepare_upload_room, incoming)
             except OSError:
-                detail = "Ổ đĩa gần đầy. Đợi đọc xong video đang chờ rồi tải tiếp."
+                detail = DISK_FULL_DETAIL
             if detail:
                 return JSONResponse({"detail": detail}, status_code=507)
         return await call_next(request)
