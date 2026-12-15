@@ -8,6 +8,7 @@ Mỗi lỗi đã gặp có một cách sửa, và lần sau gặp lại thì là
 - Tiến trình đọc đã tắt: trả video về hàng chờ. Pid còn sống không bị cắt.
 - Tải dở quá hạn mà file đã đủ byte: đưa vào hàng chờ. Chưa đủ thì bỏ dòng tải.
 - PC mất nhịp hoặc đọc xong không gửi: trả video về hàng chờ.
+- PC giữ sẵn quá hai video: trả phần thừa về hàng chờ cho PC khác.
 - PC ghi đang đọc, không giữ video, đã mất kết nối: ghi đang nghỉ. Không đổi giờ nhìn thấy.
 - Khung JPEG hỏng, đĩa đầy, khóa cơ sở dữ liệu, đĩa đọc lỗi, hết bộ nhớ, nhóm tiến trình gãy:
   file còn và chưa có kết quả thì xếp sau hàng chờ. Lỗi này không phải của file, đọc lại được.
@@ -43,6 +44,7 @@ from control_plane.video_store import (
     drop_stale_uploads,
     fill_username_keys,
     recover_dead,
+    release_extra_pc_holds,
     release_stale_pc,
     utcnow,
 )
@@ -503,6 +505,9 @@ def heal_once(
     released = release_stale_pc(db_path)
     if released:
         notes.append(f"Trả {released} video PC mất nhịp hoặc đọc xong không gửi về hàng chờ.")
+    extras = release_extra_pc_holds(db_path)
+    if extras:
+        notes.append(f"Trả {extras} video PC giữ sẵn quá mức về hàng chờ cho máy khác.")
     notes.extend(_requeue_behind(db_path, video_dir))
     notes.extend(_restore_returned_files(db_path, video_dir))
     notes.extend(_mark_missing_queued(db_path, video_dir))

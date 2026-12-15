@@ -84,7 +84,7 @@
 <body>
 <main>
   <h1>Đọc video danh bạ</h1>
-  <p class="lead">Nhiều điện thoại mở trang này cùng lúc. Mỗi máy chọn một tên, rồi chọn bao nhiêu video cũng được. Nhiều danh sách trên một máy cũng tải lên cùng lúc. Video đã vào hàng chờ thì máy chủ đọc từng video một, kể cả khi tắt trang.</p>
+  <p class="lead">Nhiều điện thoại mở trang này cùng lúc. Mỗi máy chọn một tên, rồi chọn bao nhiêu video cũng được. Nhiều danh sách trên một máy cũng tải lên cùng lúc. Video đã vào hàng chờ thì nằm đó đợi PC đọc. Nhiều PC cùng đọc, mỗi máy một video. Tắt trang, việc đọc vẫn tiếp tục.</p>
 
   <section>
     <h2>Nhân viên</h2>
@@ -134,8 +134,8 @@
       <p class="note">hoặc</p>
       <button class="file" type="button" id="pick">Chọn nhiều video</button>
       <input id="file" type="file" accept="video/*,image/*" multiple />
-      <p class="note">Không giới hạn số video. Tải bao nhiêu cũng được, tất cả vào hàng chờ. Chưa hết thì chọn thêm lần nữa, danh sách mới nối vào, không xóa video đang tải.</p>
-      <p class="note">Vài video lên máy chủ cùng lúc. Video đã lên thì nằm trong hàng chờ, máy chủ đọc lần lượt.</p>
+      <p class="note">Không giới hạn số video. Tải bao nhiêu cũng được, tất cả vào hàng chờ đợi PC đọc. Chưa hết thì chọn thêm lần nữa, danh sách mới nối vào, không xóa video đang tải.</p>
+      <p class="note">Vài video lên máy chủ cùng lúc. Video đã lên thì nằm trong hàng chờ. Có PC thì PC đọc, không cướp video của nhau.</p>
       <p class="note">Trên iPhone, trong khung chọn ảnh bấm định dạng ở góc dưới và chọn Hiện tại, rồi chọn hết. Máy khỏi chuyển đổi từng video trước khi đưa vào danh sách.</p>
       <p class="note">Video được chia nhỏ. Mạng đứt thì tải nối tiếp phần còn lại, không gửi lại từ đầu.</p>
     </div>
@@ -152,13 +152,13 @@
     <p id="queueScope" class="note"></p>
     <p class="note">Nhiều danh sách tải cùng lúc đều vào đây và chờ đến lượt đọc. Cột Điện thoại là máy đã tải video đó. Cột Đủ 3 ô hiện sau khi đọc xong: số kết quả có đủ số điện thoại, tên và id, trên tổng số điện thoại trong video. Đọc xong thì file video bị xóa ngay. Kết quả đã đọc vẫn giữ. Video đã đọc xong không có nút Đọc lại. Video lỗi còn file thì có nút Đọc lại để lấy kết quả lần đầu. Nút Xem kết quả cạnh tên video mở đúng các dòng video đó đọc được. Video đang chờ và đang đọc không bị xóa.</p>
     <p class="note">Thứ tự đọc: video bấm <b>Đọc gấp</b> trước. Còn lại xoay vòng theo điện thoại: mỗi máy lần lượt được đọc một video, nên một máy tải cả chục video không làm video của máy khác phải chờ hết đợt đó.</p>
-    <p class="note">Muốn đọc nhanh hơn, <a href="#pc-cung-doc">nối PC Windows</a>. PC dùng CPU và RAM máy đó, đọc và ghép số-tên-@id giống 100% máy chủ. VPS vẫn đọc một video.</p>
+    <p class="note">Muốn đọc nhanh hơn, <a href="#pc-cung-doc">nối nhiều PC Windows</a>. Mỗi PC đọc một video và tải sẵn video kế. Video còn lại ở hàng chờ cho máy khác. PC dùng CPU và RAM máy đó, đọc và ghép số-tên-@id giống 100% máy chủ. Không có PC thì máy chủ đọc một video.</p>
     <div id="queue"></div>
   </section>
 
   <section id="pc-cung-doc">
     <h2>PC cùng đọc</h2>
-    <p>Nhiều PC có thể mở cùng lúc. Mỗi PC lấy một video đang chờ khác nhau, đọc bằng đúng bộ đọc trên máy chủ, rồi gửi kết quả lên. VPS vẫn đọc một video. Đường truyền không bị giới hạn tốc độ.</p>
+    <p>Nhiều PC có thể mở cùng lúc. Mỗi PC lấy một video đang chờ khác nhau, đọc bằng đúng bộ đọc trên máy chủ, rồi gửi kết quả lên. Mỗi máy chỉ giữ một video đang đọc và một video tải sẵn, nên thêm PC là thêm chỗ đọc, không máy nào ôm hết hàng chờ. Có PC đang nối thì máy chủ nhường video thường cho PC. Máy chủ chỉ đọc khi không có PC, hoặc video đã hỏng trên hai PC. Đường truyền không bị giới hạn tốc độ.</p>
     <p class="note">Máy chủ đổi cách đọc hoặc cách tải thì PC đang mở tự lấy bản mới. Không cần tải lại, không cần cài lại kết nối.</p>
     <p class="note">Mở link bên dưới trên PC Windows 64 bit. Trình duyệt tải <b>ghiam-pc.bat</b>. Bấm mở file đó. PC tự cài đủ phần đọc và tự nối máy chủ. Không cần gõ địa chỉ, không cần giải nén. Cứ để cửa sổ đó mở. Tên máy tính hiện ở cột Đọc bởi. Nếu Windows hỏi quyền cài, bấm Có.</p>
     <p id="pcKit" class="note"></p>
@@ -711,10 +711,10 @@
     } else if (body.running > 0 || body.queued > 0 || (body.pc || 0) > 0) {
       var pcNote = (body.pc || 0) > 0 ? " PC đang đọc " + body.pc + " video." : "";
       var checkNote = (body.checking || 0) > 0 ? " Đang kiểm " + body.checking + " video." : "";
-      reader.textContent = "Máy chủ đang đọc " + body.running + " video. " + body.queued + " video nằm trong hàng chờ." + pcNote + checkNote + " Tắt trang, việc đọc vẫn tiếp tục.";
+      reader.textContent = "Máy chủ đang đọc " + body.running + " video. " + body.queued + " video nằm trong hàng chờ đợi PC." + pcNote + checkNote + " Tắt trang, việc đọc vẫn tiếp tục.";
       reader.className = "note ok";
     } else {
-      reader.textContent = "Bộ đọc đang chạy. Video mới sẽ được đọc lần lượt, video còn lại chờ đến lượt.";
+      reader.textContent = "Bộ đọc đang chạy. Video mới vào hàng chờ, PC đang nối sẽ nhận và đọc.";
       reader.className = "note ok";
     }
     fillResultDevices();
@@ -1759,12 +1759,12 @@
       text += ".";
       if (lined) text += " Còn " + lined + " video chờ lượt tải.";
       if (diskFull) text += " Ổ đĩa máy chủ đang chặt. Video đã vào hàng chờ vẫn được đọc. Danh sách còn lại được giữ, điện thoại tự gửi tiếp khi có chỗ.";
-      else text += " Video đã lên máy chủ vào hàng chờ, máy chủ đọc lần lượt. Mạng đứt thì nối tiếp phần còn lại. Giữ trang mở đến khi tất cả hiện Đã vào hàng chờ.";
+      else text += " Video đã lên máy chủ vào hàng chờ đợi PC đọc. Mạng đứt thì nối tiếp phần còn lại. Giữ trang mở đến khi tất cả hiện Đã vào hàng chờ.";
       note.textContent = text;
       note.className = diskFull ? "note warn" : "note";
       return;
     }
-    var doneText = "Đã đưa " + queued + " video vào hàng chờ. Bạn có thể tắt trang hoặc dùng phần mềm khác, máy chủ đọc tiếp từng video.";
+    var doneText = "Đã đưa " + queued + " video vào hàng chờ đợi PC đọc. Bạn có thể tắt trang hoặc dùng phần mềm khác. Có PC thì PC đọc, không có PC thì máy chủ đọc.";
     if (failed) doneText += " Còn " + failed + " video chưa lên được, bấm Tải lại.";
     note.textContent = doneText;
     note.className = failed ? "note warn" : "note ok";

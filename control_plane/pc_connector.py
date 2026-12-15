@@ -3,7 +3,8 @@
 Mỗi vòng nó hỏi máy chủ bản đọc và bản nối hiện tại. File trên máy chủ đổi
 thì PC tự lấy bản mới, kể cả cách đọc và cách tải, không cần cài lại.
 PC chỉ dùng tối đa 80% CPU, RAM và ổ đĩa. Đường truyền không bị giới hạn tốc độ.
-Trong lúc đọc, PC giữ tới 50 GB video chờ trên đĩa của máy. Đọc xong video nào thì xóa video đó.
+Mỗi PC đọc một video và tải sẵn video kế. Video còn lại ở hàng chờ cho PC khác.
+Đọc xong video nào thì xóa video đó.
 """
 
 from __future__ import annotations
@@ -26,10 +27,12 @@ import urllib.request
 import zipfile
 from pathlib import Path
 
-CONNECTOR_VERSION = 9
+CONNECTOR_VERSION = 10
 # Trần tài nguyên của PC. Máy chủ không đặt biến này nên máy chủ vẫn dùng hết nhân.
 PC_HEADROOM = 0.8
-# Video chờ đọc nằm trên đĩa PC, tối đa 50 GB. Video đang đọc không tính vào mức này.
+# Một đang đọc, một tải sẵn. Máy chủ cũng chỉ giao chừng này, phần còn lại cho PC khác.
+PC_HOLD_LIMIT = 2
+# Trần đĩa trên PC, ngoài video đang đọc. Không giữ hàng chục GB khi còn PC khác.
 PC_CACHE_BYTES = 50 * 1024 * 1024 * 1024
 # Hết video thì PC nằm chờ tối đa từng này giây. Có video thì máy chủ trả lời trước.
 REST_SECONDS = 20
@@ -1214,10 +1217,9 @@ def _fetch_video(video_id: int, lease: str, local: Path, expected: str, progress
 
 
 class _Cache:
-    """Giữ tới 50 GB video chờ trên đĩa PC trong lúc đang đọc.
+    """Giữ video đang đọc và một video tải sẵn. Tải lần lượt, không tải song song.
 
-    Tải lần lượt, không tải song song. Đọc xong video nào thì xóa file đó.
-    Cập nhật chương trình thì giữ file và phiếu, để không tải lại hàng chục GB.
+    Đọc xong video nào thì xóa file đó. Cập nhật chương trình thì giữ file và phiếu.
     """
 
     def __init__(self) -> None:
@@ -1261,7 +1263,7 @@ class _Cache:
             self._cond.notify_all()
 
     def take(self, timeout: float = 30) -> dict | None:
-        """Lấy video đã tải đủ. Video này rời khỏi 50 GB chờ và sang lượt đọc.
+        """Lấy video đã tải đủ. Video này rời khỏi chỗ chờ và sang lượt đọc.
 
         Hết video thì nằm chờ đến hết giờ. Có video tải xong, hoặc trang đổi lệnh, thì trả về ngay.
         """
@@ -1334,6 +1336,9 @@ class _Cache:
     def _waiting_locked(self) -> int:
         sizes = [int(item.get("bytes") or 0) for item in self._ready]
         return waiting_cache_bytes(sizes, self._reading is not None)
+
+    def _held_locked(self) -> int:
+        return (1 if self._reading is not None else 0) + len(self._ready)
 
     def _rows_locked(self) -> list[dict]:
         rows: list[dict] = []
@@ -1427,7 +1432,7 @@ class _Cache:
         if self._noted_full:
             return
         self._noted_full = True
-        print(f"PC đã giữ đủ {_gb_text(PC_CACHE_BYTES)} video chờ đọc. Đọc xong sẽ tải thêm.")
+        print("PC đang đọc một video và đã tải sẵn video kế. Video còn lại ở hàng chờ cho máy khác.")
 
     def _rest(self) -> None:
         """Nằm chờ máy chủ. Có video hoặc trang đổi lệnh thì dậy ngay. Dừng PC thì thôi chờ."""
@@ -1469,7 +1474,7 @@ class _Cache:
                     self._cond.wait()
                 if self._stop.is_set():
                     return
-                full = self._waiting_locked() >= PC_CACHE_BYTES
+                full = self._held_locked() >= PC_HOLD_LIMIT or self._waiting_locked() >= PC_CACHE_BYTES
                 if full:
                     self._note_full()
             if full:
@@ -1691,10 +1696,8 @@ def main() -> int:
     print("PC đang nối máy chủ. Cứ để cửa sổ này mở. Đóng cửa sổ là PC ngừng đọc.")
     print(f"PC này tên là {name}. Nhiều PC có thể mở cùng lúc, mỗi máy đọc một video đang chờ.")
     print("PC đọc bằng đúng bộ đọc máy chủ: cùng mã, cùng bộ chữ, cùng bộ đọc dấu, ghép số-tên-@id giống máy chủ.")
-    print(
-        f"Trong lúc đang đọc, PC giữ tới {_gb_text(PC_CACHE_BYTES)} video chờ trên đĩa của máy. "
-        "Đọc xong video nào thì xóa video đó khỏi máy."
-    )
+    print("Mỗi PC đọc một video và tải sẵn video kế. Video còn lại nằm ở hàng chờ cho PC khác.")
+    print("Đọc xong video nào thì xóa video đó khỏi máy.")
     print("PC dùng tối đa 80% CPU, RAM và ổ đĩa. 20% còn lại để máy vẫn chạy ổn.")
     ready = False
     cache = _Cache()
