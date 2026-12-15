@@ -15,6 +15,7 @@ from pathlib import Path
 
 from control_plane.results_out import saved_rows_after
 from control_plane.screen_table import Review, Row, Table, Unopened
+from control_plane.pc_fleet import pc_checkin
 from control_plane.video_store import (
     abort_upload,
     backfill_video_counts,
@@ -52,6 +53,7 @@ from control_plane.video_store import (
     defer_for_disk,
     queue_order,
     recover_dead,
+    release_extra_pc_holds,
     release_pc,
     release_stale_pc,
     report_progress,
@@ -68,6 +70,7 @@ from control_plane.video_store import (
     stats,
     stop_full_check,
     touch_pc,
+    pcs_ready_to_read,
 )
 
 
@@ -1287,6 +1290,13 @@ class PcClaimTests(unittest.TestCase):
         commit_upload(self.db, video_id, str(path))
         return video_id
 
+    def _age_pc(self, name: str = "PC") -> None:
+        with connect(self.db) as conn:
+            conn.execute(
+                "UPDATE pcs SET last_seen = '2020-01-01T00:00:00+00:00' WHERE name = ?",
+                (name,),
+            )
+
     def test_fail_without_a_lease_leaves_a_pc_video_alone(self) -> None:
         video_id = self._add("a.mp4", "pc-fail")
         job = claim_pc(self.db, "PC")
@@ -1294,6 +1304,7 @@ class PcClaimTests(unittest.TestCase):
         self.assertFalse(fail(self.db, video_id, "nhầm"))
         self.assertEqual(stats(self.db)["pc"], 1)
         self.assertEqual(stats(self.db)["error"], 0)
+        self._age_pc("PC")
         running = self._add("b.mp4", "vps-fail")
         claim(self.db, 6)
         self.assertTrue(fail(self.db, running, "hỏng"))
@@ -1324,6 +1335,7 @@ class PcClaimTests(unittest.TestCase):
                 "UPDATE videos SET lease_at = '2020-01-01T00:00:00+00:00' WHERE id = ?",
                 (video_id,),
             )
+        self._age_pc("PC")
         self.assertEqual(release_stale_pc(self.db), 1)
         again = claim(self.db, 5)
         self.assertEqual(again["id"], video_id)
@@ -1337,6 +1349,7 @@ class PcClaimTests(unittest.TestCase):
                 "UPDATE videos SET lease_at = '2020-01-01T00:00:00+00:00' WHERE id = ?",
                 (video_id,),
             )
+        self._age_pc("PC")
         taken = claim(self.db, 5)
         assert taken is not None
         self.assertEqual(taken["id"], video_id)
@@ -1355,6 +1368,7 @@ class PcClaimTests(unittest.TestCase):
         self.assertTrue(touch_pc(self.db, video_id, str(job["lease"])))
         self.assertFalse(touch_pc(self.db, video_id, "sai"))
         self.assertTrue(release_pc(self.db, video_id, str(job["lease"])))
+        self._age_pc("PC")
         self.assertIsNotNone(claim(self.db, 8))
 
     def test_pc_result_is_stored_once(self) -> None:
@@ -1421,6 +1435,61 @@ class PcClaimTests(unittest.TestCase):
         self.assertEqual(stats(self.db)["pc"], 6)
         self.assertEqual(stats(self.db)["queued"], 0)
         self.assertIsNone(claim(self.db, 11))
+
+    def test_one_pc_leaves_the_rest_in_the_queue_for_other_pcs(self) -> None:
+        first = self._add("a.mp4", "share-a")
+        second = self._add("b.mp4", "share-b")
+        third = self._add("c.mp4", "share-c")
+        one = claim_pc(self.db, "May-A")
+        two = claim_pc(self.db, "May-A")
+        assert one is not None and two is not None
+        self.assertEqual({int(one["id"]), int(two["id"])}, {first, second})
+        self.assertIsNone(claim_pc(self.db, "May-A"))
+        self.assertEqual(self._video(third)["status"], "queued")
+        other = claim_pc(self.db, "May-B")
+        assert other is not None
+        self.assertEqual(int(other["id"]), third)
+        fourth = self._add("d.mp4", "share-d")
+        fifth = self._add("e.mp4", "share-e")
+        more = claim_pc(self.db, "May-B")
+        assert more is not None
+        self.assertEqual(int(more["id"]), fourth)
+        self.assertIsNone(claim_pc(self.db, "May-A"))
+        self.assertIsNone(claim_pc(self.db, "May-B"))
+        self.assertEqual(self._video(fifth)["status"], "queued")
+        self.assertIsNone(claim(self.db, 21))
+
+    def test_vps_yields_when_a_pc_is_ready(self) -> None:
+        video_id = self._add("cho.mp4", "yield-pc")
+        pc_checkin(self.db, "May-Ranh", state="idle")
+        self.assertTrue(pcs_ready_to_read(self.db))
+        self.assertIsNone(claim(self.db, 22))
+        job = claim_pc(self.db, "May-Ranh")
+        assert job is not None
+        self.assertEqual(int(job["id"]), video_id)
+
+    def test_vps_reads_when_no_pc_is_ready(self) -> None:
+        video_id = self._add("vps.mp4", "no-pc")
+        self.assertFalse(pcs_ready_to_read(self.db))
+        job = claim(self.db, 23)
+        assert job is not None
+        self.assertEqual(int(job["id"]), video_id)
+
+    def test_extra_held_videos_return_to_the_queue(self) -> None:
+        ids = [self._add(f"{index}.mp4", f"hoard-{index}") for index in range(3)]
+        with patch("control_plane.video_store.PC_HOLD_LIMIT", 10):
+            for name_id in ids:
+                job = claim_pc(self.db, "May-Om")
+                assert job is not None
+                self.assertEqual(int(job["id"]), name_id)
+        self.assertEqual(stats(self.db)["pc"], 3)
+        self.assertEqual(release_extra_pc_holds(self.db), 1)
+        self.assertEqual(stats(self.db)["pc"], 2)
+        self.assertEqual(stats(self.db)["queued"], 1)
+        self.assertEqual(self._video(ids[-1])["status"], "queued")
+        other = claim_pc(self.db, "May-Nhan")
+        assert other is not None
+        self.assertEqual(int(other["id"]), ids[-1])
 
     def test_finish_records_who_read_the_video(self) -> None:
         video_id = self._add("a.mp4", "who-pc")
@@ -1596,10 +1665,11 @@ class PcClaimTests(unittest.TestCase):
         with connect(self.db) as conn:
             streak = conn.execute("SELECT fail_streak FROM pcs WHERE name = 'May-Stuck'").fetchone()
         self.assertEqual(int(streak["fail_streak"]), 0)
-        taken = claim(self.db, 21)
-        assert taken is not None
-        self.assertEqual(taken["id"], stuck)
+        again = claim_pc(self.db, "May-Stuck")
+        assert again is not None
+        self.assertEqual(int(again["id"]), stuck)
         self.assertEqual(self._video(moving)["status"], "pc")
+        self.assertIsNone(claim(self.db, 21))
 
     def test_finished_progress_is_armed_before_it_is_reclaimed(self) -> None:
         video_id = self._add("arm.mp4", "pc-arm")
@@ -1628,6 +1698,9 @@ class PcClaimTests(unittest.TestCase):
         earlier = self._video(reading)["progress_same_at"]
         self.assertTrue(touch_pc(self.db, reading, str(mid["lease"]), "read", 11, 100))
         self.assertNotEqual(self._video(reading)["progress_same_at"], earlier)
+        self.assertIsNone(claim(self.db, 22))
+        self._age_pc("May-Mid")
+        self._age_pc("May-Send")
         taken = claim(self.db, 22)
         assert taken is not None
         self.assertEqual(taken["id"], server)
