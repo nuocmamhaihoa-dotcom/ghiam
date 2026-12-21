@@ -6,14 +6,16 @@ import hmac
 from datetime import datetime, timezone
 from typing import Any
 
-from fastapi import APIRouter, Header, HTTPException
+from fastapi import APIRouter, Header, HTTPException, Query
 from pydantic import BaseModel, Field
 
 from control_plane import db
 from control_plane.call_close import detect_line_event, missing_close_fields
 from control_plane.call_store import (
     add_dnc,
+    add_zoiper_event,
     desk_settings,
+    find_customer_id_by_phone,
     get_lead,
     get_order,
     init_db as init_call_db,
@@ -26,6 +28,7 @@ from control_plane.call_store import (
     list_playbook,
     list_recordings,
     list_scores,
+    list_zoiper_events,
     on_dnc,
     overview_counts,
     save_desk_settings,
@@ -45,6 +48,7 @@ from control_plane.desk_engine import (
 )
 from control_plane.desk_parse import parse_desk_paste
 from control_plane.settings import settings
+from control_plane.zoiper import build_dial_uris, normalize_event_state
 
 router = APIRouter()
 LIST_LIMIT = 5000
@@ -121,6 +125,9 @@ class SettingsBody(BaseModel):
     speakAloud: bool | None = None
     bargeIn: bool | None = None
     followupChannel: str | None = None
+    dialScheme: str | None = None
+    dialPrefix: str | None = None
+    sipDomain: str | None = None
 
 
 class EventBody(BaseModel):
@@ -220,6 +227,7 @@ def desk_research(authorization: str | None = Header(default=None)) -> dict[str,
         "playbook": list_playbook(settings.call_db_path, limit=40),
         "scores": list_scores(settings.call_db_path, limit=12),
         "handoffs": list_handoffs(settings.call_db_path, limit=8),
+        "zoiperEvents": list_zoiper_events(settings.call_db_path, limit=8),
     }
 
 
@@ -371,6 +379,81 @@ def desk_add_dnc(body: PhoneBody, authorization: str | None = Header(default=Non
         if clean_phone(row.get("phone")) == saved["phone"]:
             upsert_lead(settings.call_db_path, row["id"], saved["phone"], status="stopped", last_outcome="stopped")
     return saved
+
+
+def _token_ok(authorization: str | None, token: str | None) -> None:
+    if authorization:
+        _auth(authorization)
+        return
+    accepted = [item for item in (settings.token, settings.page_token) if item]
+    if not accepted:
+        return
+    if token and any(hmac.compare_digest(token, item) for item in accepted if len(token) == len(item)):
+        return
+    raise HTTPException(status_code=401, detail="unauthorized")
+
+
+@router.get("/v1/desk/zoiper/dial/{customer_id}")
+def desk_zoiper_dial(customer_id: str, authorization: str | None = Header(default=None)) -> dict[str, Any]:
+    _auth(authorization)
+    _ready()
+    row = _customer_map().get(customer_id)
+    if row is None:
+        raise HTTPException(status_code=404, detail="Không thấy khách.")
+    desk = desk_settings(settings.call_db_path)
+    try:
+        dial = build_dial_uris(
+            str(row.get("phone") or ""),
+            scheme=str(desk.get("dialScheme") or "zoiper"),
+            prefix=str(desk.get("dialPrefix") or ""),
+            sip_domain=str(desk.get("sipDomain") or ""),
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    dial["customerId"] = customer_id
+    dial["name"] = row.get("name") or ""
+    return dial
+
+
+@router.api_route("/v1/desk/zoiper/event", methods=["GET", "POST"])
+def desk_zoiper_event(
+    phone: str = Query(default=""),
+    state: str = Query(default=""),
+    direction: str = Query(default=""),
+    token: str | None = Query(default=None),
+    authorization: str | None = Header(default=None),
+) -> dict[str, Any]:
+    _token_ok(authorization, token)
+    _ready()
+    cleaned = clean_phone(phone)
+    event_state = normalize_event_state(state)
+    saved = add_zoiper_event(
+        settings.call_db_path,
+        cleaned,
+        event_state,
+        direction,
+        f"{phone}|{state}|{direction}",
+    )
+    customer_id = find_customer_id_by_phone(settings.db_path, cleaned)
+    lead = None
+    if customer_id and event_state in {"busy", "rejected", "missed"}:
+        outcome = "busy" if event_state == "busy" else "no_answer"
+        lead = apply_lead_outcome(
+            settings.call_db_path,
+            customer_id=customer_id,
+            phone=cleaned,
+            outcome=outcome,
+            increment_attempt=True,
+        )
+    elif customer_id and event_state == "answered":
+        lead = upsert_lead(
+            settings.call_db_path,
+            customer_id,
+            cleaned,
+            status="calling",
+            last_outcome="answered",
+        )
+    return {"ok": True, "event": saved, "customerId": customer_id, "lead": lead}
 
 
 @router.post("/v1/desk/simulate")

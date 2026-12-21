@@ -9,6 +9,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
+from control_plane import db
 from control_plane.customers import clean_phone, collapse
 
 
@@ -145,6 +146,14 @@ def init_db(db_path: Path) -> None:
               score INTEGER NOT NULL DEFAULT 0,
               detail_json TEXT NOT NULL DEFAULT '{}',
               created_at TEXT NOT NULL
+            );
+            CREATE TABLE IF NOT EXISTS desk_zoiper_events (
+              id INTEGER PRIMARY KEY AUTOINCREMENT,
+              phone TEXT NOT NULL DEFAULT '',
+              state TEXT NOT NULL DEFAULT '',
+              direction TEXT NOT NULL DEFAULT '',
+              raw TEXT NOT NULL DEFAULT '',
+              at TEXT NOT NULL
             );
             CREATE INDEX IF NOT EXISTS idx_call_turns_session ON call_turns(session_id);
             CREATE INDEX IF NOT EXISTS idx_call_attempts_phone ON call_attempts(phone, purpose, at);
@@ -528,6 +537,9 @@ DEFAULT_DESK_SETTINGS = {
     "speakAloud": True,
     "bargeIn": True,
     "followupChannel": "sms",
+    "dialScheme": "zoiper",
+    "dialPrefix": "",
+    "sipDomain": "",
 }
 
 
@@ -570,6 +582,10 @@ def save_desk_settings(db_path: Path, patch: dict[str, Any]) -> dict[str, Any]:
     current["voiceRegion"] = region if region in {"bac", "trung", "nam"} else "bac"
     channel = collapse(str(current.get("followupChannel") or "sms")).lower()
     current["followupChannel"] = channel if channel in {"sms", "zalo"} else "sms"
+    scheme = collapse(str(current.get("dialScheme") or "zoiper")).lower()
+    current["dialScheme"] = scheme if scheme in {"zoiper", "tel", "callto", "sip"} else "zoiper"
+    current["dialPrefix"] = collapse(str(current.get("dialPrefix") or ""))[:12]
+    current["sipDomain"] = collapse(str(current.get("sipDomain") or ""))[:120]
     stamp = utcnow()
     with connect(db_path) as conn:
         conn.execute(
@@ -864,6 +880,44 @@ def list_scores(db_path: Path, limit: int = 30) -> list[dict[str, Any]]:
             }
         )
     return items
+
+
+def add_zoiper_event(db_path: Path, phone: str, state: str, direction: str, raw: str) -> dict[str, str]:
+    init_db(db_path)
+    stamp = utcnow()
+    with connect(db_path) as conn:
+        conn.execute(
+            """
+            INSERT INTO desk_zoiper_events (phone, state, direction, raw, at)
+            VALUES (?, ?, ?, ?, ?)
+            """,
+            (clean_phone(phone), collapse(state)[:40], collapse(direction)[:20], collapse(raw)[:400], stamp),
+        )
+        conn.commit()
+    return {"phone": clean_phone(phone), "state": collapse(state)[:40], "direction": collapse(direction)[:20], "at": stamp}
+
+
+def list_zoiper_events(db_path: Path, limit: int = 20) -> list[dict[str, str]]:
+    init_db(db_path)
+    with connect(db_path) as conn:
+        rows = conn.execute(
+            "SELECT phone, state, direction, at FROM desk_zoiper_events ORDER BY id DESC LIMIT ?",
+            (max(1, int(limit)),),
+        ).fetchall()
+    return [
+        {"phone": row["phone"], "state": row["state"], "direction": row["direction"], "at": row["at"]}
+        for row in rows
+    ]
+
+
+def find_customer_id_by_phone(customer_db: Path, phone: str) -> str:
+    cleaned = clean_phone(phone)
+    if not cleaned:
+        return ""
+    for row in db.iter_customers(customer_db):
+        if clean_phone(row.get("phone")) == cleaned:
+            return str(row.get("id") or "")
+    return ""
 
 
 def _lead(row: sqlite3.Row) -> dict[str, Any]:

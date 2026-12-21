@@ -154,6 +154,23 @@
             <option value="0">Tắt</option>
           </select>
         </div>
+        <div>
+          <label for="dialScheme">Cách mở Zoiper</label>
+          <select id="dialScheme">
+            <option value="zoiper">zoiper:</option>
+            <option value="tel">tel:</option>
+            <option value="callto">callto:</option>
+            <option value="sip">sip:</option>
+          </select>
+        </div>
+        <div>
+          <label for="dialPrefix">Tiền tố số gọi</label>
+          <input type="text" id="dialPrefix" placeholder="Để trống, hoặc +84" />
+        </div>
+        <div>
+          <label for="sipDomain">Tên miền SIP nếu dùng sip:</label>
+          <input type="text" id="sipDomain" placeholder="sip.nhacungcap.vn" />
+        </div>
       </div>
       <div class="row">
         <label><input type="checkbox" id="speakAloud" /> Đọc lời AI bằng giọng Việt trên máy</label>
@@ -161,6 +178,9 @@
         <button type="button" class="primary" id="saveSettings">Lưu cài đặt</button>
       </div>
       <p class="status" id="shopStatus"></p>
+      <p class="muted">Zoiper: mở phần mềm trên cùng máy đang mở trang này. Vào Settings → Features → Automation, bật đăng ký callto/sip/tel. Bấm <b>Gọi Zoiper</b> để máy tự quay số. Người nói chuyện trên Zoiper; trang này hiện kịch bản AI. Nếu có Zoiper PRO/Biz, thêm Event Rule mở URL sự kiện bên dưới để ghi nghe máy / cúp máy.</p>
+      <p class="muted" id="zoiperHook"></p>
+      <ul id="zoiperEvents"></ul>
     </section>
 
     <section>
@@ -276,11 +296,18 @@
       document.getElementById("voiceRegion").value = settings.voiceRegion || "bac";
       document.getElementById("followupChannel").value = settings.followupChannel || "sms";
       document.getElementById("autoEnroll").value = settings.autoEnroll ? "1" : "0";
+      document.getElementById("dialScheme").value = settings.dialScheme || "zoiper";
+      document.getElementById("dialPrefix").value = settings.dialPrefix || "";
+      document.getElementById("sipDomain").value = settings.sipDomain || "";
       document.getElementById("speakAloud").checked = !!settings.speakAloud;
       document.getElementById("bargeIn").checked = !!settings.bargeIn;
+      const hook = location.origin + "/v1/desk/zoiper/event?phone={phone}&state=answered&token=" + encodeURIComponent(TOKEN || "");
+      document.getElementById("zoiperHook").textContent =
+        "URL sự kiện Zoiper khi nghe máy: " + hook +
+        " — đổi state=answered thành hangup, busy hoặc missed cho từng quy tắc.";
       document.getElementById("windowNote").textContent =
         "Khung gọi " + String(settings.hourStart).padStart(2,"0") + ":00–" +
-        String(settings.hourEnd).padStart(2,"0") + ":00 giờ Việt Nam. Chưa nối tổng đài: gọi thử bằng chữ.";
+        String(settings.hourEnd).padStart(2,"0") + ":00 giờ Việt Nam. Gọi thật bằng Zoiper trên máy này; AI hỗ trợ kịch bản trên trang.";
     }
 
     async function saveSettings() {
@@ -300,6 +327,9 @@
             voiceRegion: document.getElementById("voiceRegion").value,
             followupChannel: document.getElementById("followupChannel").value,
             autoEnroll: document.getElementById("autoEnroll").value === "1",
+            dialScheme: document.getElementById("dialScheme").value,
+            dialPrefix: document.getElementById("dialPrefix").value.trim(),
+            sipDomain: document.getElementById("sipDomain").value.trim(),
             speakAloud: document.getElementById("speakAloud").checked,
             bargeIn: document.getElementById("bargeIn").checked,
           }),
@@ -350,11 +380,15 @@
           <td>${pill}${why}</td>
           <td>${esc(row.attempts || 0)}</td>
           <td>
+            <button type="button" class="zoiperBtn" data-id="${esc(row.id)}" data-label="${esc(row.name || row.phone)}" ${disabled}>Gọi Zoiper</button>
             <button type="button" class="callBtn" data-id="${esc(row.id)}" data-label="${esc(row.name || row.phone)}" ${disabled}>Gọi AI</button>
             <button type="button" class="eventLead" data-id="${esc(row.id)}" data-event="no_answer">Không nghe</button>
           </td>
         </tr>`;
       }).join("");
+      body.querySelectorAll(".zoiperBtn").forEach((btn) => {
+        btn.addEventListener("click", () => callZoiper(btn.dataset.id, btn.dataset.label));
+      });
       body.querySelectorAll(".callBtn").forEach((btn) => {
         btn.addEventListener("click", () => startCall(btn.dataset.id, btn.dataset.label));
       });
@@ -401,6 +435,23 @@
       const open = session.status === "open";
       document.getElementById("sendReply").disabled = !open;
       document.getElementById("replyText").disabled = !open;
+    }
+
+    async function callZoiper(customerId, label) {
+      try {
+        const dial = await api("/v1/desk/zoiper/dial/" + customerId);
+        const link = document.createElement("a");
+        link.href = dial.primary;
+        link.style.display = "none";
+        document.body.appendChild(link);
+        link.click();
+        link.remove();
+        document.getElementById("importStatus").textContent =
+          "Đã gửi lệnh gọi Zoiper tới " + (dial.dial || "") + ". Nếu Zoiper không mở, kiểm tra giao thức zoiper:/tel: trên máy.";
+        await startCall(customerId, label);
+      } catch (e) {
+        document.getElementById("importStatus").textContent = "Lỗi Zoiper: " + e.message;
+      }
     }
 
     async function startCall(customerId, label) {
@@ -460,6 +511,11 @@
       document.getElementById("statPlaybook").textContent = ((data.playbook && data.playbook.length) || 0) + " mẫu câu";
       const last = (data.scores || [])[0];
       document.getElementById("statScore").textContent = last ? ("điểm " + last.score) : "chưa chấm";
+      const events = document.getElementById("zoiperEvents");
+      const rows = (data.zoiperEvents || []).map((ev) =>
+        `<li>${esc(ev.phone)} · ${esc(ev.state)} · ${esc(ev.direction)}</li>`
+      );
+      events.innerHTML = rows.length ? rows.join("") : "<li>Chưa nhận sự kiện từ Zoiper.</li>";
       const ul = document.getElementById("researchList");
       const lines = (data.playbook || []).slice(0, 12).map((p) =>
         `<li><span class="pill">${esc(p.kind)}</span> ${esc(p.text)}</li>`

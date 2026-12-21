@@ -130,7 +130,7 @@ def calls_overview(authorization: str | None = Header(default=None)) -> dict[str
     counts = overview_counts(settings.call_db_path)
     queue = _queue_rows()
     counts["queue"] = len(queue)
-    counts["telephony"] = "Chưa nối tổng đài. Hiện gọi thử bằng chữ trên trang này."
+    counts["telephony"] = "Gọi thật bằng Zoiper trên máy đang mở trang. AI hỗ trợ kịch bản trên bàn gọi."
     return {"shop": shop_profile(settings.call_db_path), "counts": counts}
 
 
