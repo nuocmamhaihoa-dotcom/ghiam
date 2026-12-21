@@ -8,6 +8,7 @@ from pathlib import Path
 from typing import Any
 
 from fastapi import APIRouter, File, Form, Header, HTTPException, UploadFile
+from fastapi.responses import FileResponse
 from pydantic import BaseModel, Field
 
 from control_plane import db
@@ -32,7 +33,9 @@ from control_plane.call_store import (
     count_sales_calls_since,
     create_session,
     desk_settings,
+    get_active_script,
     get_lead,
+    get_recording,
     get_session,
     has_consent,
     init_db,
@@ -52,6 +55,7 @@ from control_plane.call_store import (
 )
 from control_plane.desk_engine import finish_session, retry_block_reason
 from control_plane.customers import clean_phone, collapse, public_customer
+from control_plane.script_builder import script_to_playbook_rows
 from control_plane.settings import settings
 
 router = APIRouter()
@@ -182,13 +186,23 @@ def calls_start(body: SessionBody, authorization: str | None = Header(default=No
     shop = shop_profile(settings.call_db_path)
     if purpose == "close_order" and not str(shop.get("name") or "").strip():
         shop = save_shop(settings.call_db_path, "Cửa hàng", str(shop.get("address") or ""))
+    playbook = list_playbook(settings.call_db_path, limit=40)
+    active_script = get_active_script(settings.call_db_path)
+    script_rows = None
+    if active_script and purpose == "close_order":
+        script_rows = active_script.get("rows") or []
+        for kind, text in script_to_playbook_rows(active_script):
+            playbook.insert(0, {"kind": kind, "text": text, "source": active_script.get("id") or ""})
     state, opening = start_session(
         shop=shop,
         customer=customer,
         purpose=purpose,
-        playbook=list_playbook(settings.call_db_path, limit=40),
+        playbook=playbook,
         voice_region=str(desk.get("voiceRegion") or ""),
+        script_rows=script_rows,
     )
+    if active_script and purpose == "close_order":
+        state["scriptId"] = str(active_script.get("id") or "")
     if state.get("outcome") == "blocked":
         raise HTTPException(status_code=409, detail=opening)
     session = create_session(
@@ -263,6 +277,27 @@ def calls_reply(
             shop_name=shop_profile(settings.call_db_path).get("name") or "",
         )
     return saved
+
+
+@router.get("/v1/calls/recordings/{recording_id}/audio")
+def calls_recording_audio(recording_id: str, authorization: str | None = Header(default=None)) -> FileResponse:
+    _auth(authorization)
+    _ready()
+    recording = get_recording(settings.call_db_path, recording_id)
+    if recording is None or not recording.get("storedName"):
+        raise HTTPException(status_code=404, detail="Không có file nghe được.")
+    path = settings.call_audio_dir / str(recording["storedName"])
+    if not path.is_file():
+        raise HTTPException(status_code=404, detail="File ghi âm không còn trên máy chủ.")
+    media = "audio/mpeg"
+    suffix = Path(str(recording.get("originalName") or path.name)).suffix.lower()
+    if suffix == ".wav":
+        media = "audio/wav"
+    elif suffix in {".ogg", ".oga"}:
+        media = "audio/ogg"
+    elif suffix == ".m4a":
+        media = "audio/mp4"
+    return FileResponse(path, media_type=media, filename=str(recording.get("originalName") or path.name))
 
 
 @router.get("/v1/calls/recordings")

@@ -121,6 +121,8 @@
       border-radius: 10px;
     }
     details.settingsBox[open] > summary { border-radius: 10px 10px 0 0; }
+    #scriptTable input, #scriptTable textarea, #scriptTable select { width: 100%; font-size: 0.82rem; box-sizing: border-box; }
+    #scriptTable textarea { min-height: 3rem; }
     details.settingsBox > .inner {
       background: var(--card);
       border: 1px solid var(--line);
@@ -337,6 +339,39 @@
       </div>
     </details>
 
+    <details class="settingsBox" id="scriptBuilder" open>
+      <summary>Xây kịch bản gọi (bảng lời AI và khách trả lời)</summary>
+      <div class="inner">
+        <p class="muted">Kịch bản đang bật sẽ dùng làm mở đầu cuộc gọi chốt đơn. Upload file ghi âm từ Zoiper (hoặc file .txt/.vtt lời thoại), nghe lại trên trình duyệt, rồi tách thành bảng để chỉnh.</p>
+        <div class="row" style="flex-wrap:wrap; gap:0.5rem; align-items:center">
+          <select id="scriptSelect" style="min-width:14rem; flex:1"></select>
+          <button type="button" id="scriptActivate" class="primary">Dùng kịch bản này</button>
+          <button type="button" id="scriptNewTpl">Mẫu thị trường</button>
+          <button type="button" id="scriptSaveRows">Lưu bảng</button>
+        </div>
+        <p class="status" id="scriptStatus"></p>
+        <div class="row" style="flex-wrap:wrap; gap:0.5rem; align-items:center">
+          <label for="recordingSelect">Ghi âm Zoiper</label>
+          <select id="recordingSelect" style="min-width:12rem; flex:1"></select>
+          <audio id="recordingAudio" controls preload="none" style="max-width:min(100%, 280px); vertical-align:middle"></audio>
+          <button type="button" id="recordingToScript">Tách kịch bản</button>
+        </div>
+        <table id="scriptTable">
+          <thead>
+            <tr>
+              <th style="width:2.5rem">#</th>
+              <th style="width:6rem">Giai đoạn</th>
+              <th>Lời AI / NV gọi</th>
+              <th>Mẫu khách trả lời (cách nhau bởi dấu phẩy)</th>
+              <th style="width:5rem">Tiếp</th>
+            </tr>
+          </thead>
+          <tbody id="scriptRows"></tbody>
+        </table>
+        <button type="button" id="scriptAddRow">+ Thêm dòng kịch bản</button>
+      </div>
+    </details>
+
     <details class="settingsBox" id="shopSettings">
       <summary>Cửa hàng và dữ liệu phụ</summary>
       <div class="inner">
@@ -399,6 +434,8 @@
       prompted: false,
       speaking: false,
     };
+    const scriptUi = { rows: [], scriptId: "", recordings: [] };
+    const SCRIPT_PHASES = ["opening", "identity", "offer", "objection", "close", "callback", "voicemail", "handoff"];
 
     async function api(path, opts = {}) {
       const res = await fetch(path, { ...opts, headers: { ...headers(), ...(opts.headers || {}) } });
@@ -999,6 +1036,97 @@
       }
     }
 
+    function collectScriptRowsFromDom() {
+      return Array.from(document.querySelectorAll("#scriptRows tr")).map((tr, index) => ({
+        sortOrder: index + 1,
+        phase: tr.querySelector(".scrPhase")?.value || "opening",
+        stepKey: "step_" + (index + 1),
+        intent: "",
+        agentText: tr.querySelector(".scrAgent")?.value || "",
+        customerReplies: (tr.querySelector(".scrCustomer")?.value || "")
+          .split(",")
+          .map((s) => s.trim())
+          .filter(Boolean),
+        branchYes: tr.querySelector(".scrBranch")?.value || "",
+        branchNo: "",
+        playbookKind: tr.querySelector(".scrPhase")?.value || "",
+      }));
+    }
+
+    function renderScriptRows(rows) {
+      scriptUi.rows = rows || [];
+      const body = document.getElementById("scriptRows");
+      body.innerHTML = (scriptUi.rows.length ? scriptUi.rows : [{
+        sortOrder: 1, phase: "opening", agentText: "Dạ em gọi từ {shop} về {product}, giá {price} đồng. Anh chị {name} nghe máy được không ạ?",
+        customerReplies: ["ừ", "ai đấy"], branchYes: "identity",
+      }]).map((row, i) => {
+        const replies = (row.customerReplies || []).join(", ");
+        const phase = row.phase || "opening";
+        const opts = SCRIPT_PHASES.map((p) => `<option value="${p}" ${p === phase ? "selected" : ""}>${p}</option>`).join("");
+        return `<tr data-idx="${i}">
+          <td>${i + 1}</td>
+          <td><select class="scrPhase">${opts}</select></td>
+          <td><textarea class="scrAgent">${esc(row.agentText || "")}</textarea></td>
+          <td><textarea class="scrCustomer">${esc(replies)}</textarea></td>
+          <td><input class="scrBranch" value="${esc(row.branchYes || "")}" placeholder="bước" /></td>
+        </tr>`;
+      }).join("");
+    }
+
+    async function loadRecordingAudio(recordingId) {
+      const audio = document.getElementById("recordingAudio");
+      if (!recordingId) {
+        audio.removeAttribute("src");
+        return;
+      }
+      const rec = scriptUi.recordings.find((r) => r.id === recordingId);
+      if (!rec || !rec.hasAudio) {
+        audio.removeAttribute("src");
+        return;
+      }
+      const res = await fetch("/v1/calls/recordings/" + recordingId + "/audio", {
+        headers: TOKEN ? { Authorization: "Bearer " + TOKEN } : {},
+      });
+      if (!res.ok) return;
+      const blob = await res.blob();
+      const url = URL.createObjectURL(blob);
+      if (audio.dataset.blobUrl) URL.revokeObjectURL(audio.dataset.blobUrl);
+      audio.dataset.blobUrl = url;
+      audio.src = url;
+    }
+
+    async function loadScriptPanel() {
+      const [scriptsData, research] = await Promise.all([
+        api("/v1/desk/scripts"),
+        api("/v1/desk/research"),
+      ]);
+      const sel = document.getElementById("scriptSelect");
+      const items = scriptsData.items || [];
+      const activeId = scriptsData.activeScriptId || "";
+      sel.innerHTML = items.length
+        ? items.map((s) => `<option value="${esc(s.id)}" ${s.id === activeId ? "selected" : ""}>${esc(s.name)}${s.active ? " (đang dùng)" : ""}</option>`).join("")
+        : "<option value=''>— Chưa có kịch bản —</option>";
+      scriptUi.recordings = research.recordings || [];
+      const recSel = document.getElementById("recordingSelect");
+      recSel.innerHTML = scriptUi.recordings.map((r) =>
+        `<option value="${esc(r.id)}">${esc(r.originalName || r.id)}${r.hasAudio ? " · có audio" : ""}${r.hasTranscript ? " · có lời" : ""}</option>`
+      ).join("") || "<option value=''>— Chưa có ghi âm —</option>";
+      await loadRecordingAudio(recSel.value);
+      const sid = sel.value;
+      if (sid) {
+        const detail = await api("/v1/desk/scripts/" + sid);
+        scriptUi.scriptId = sid;
+        renderScriptRows(detail.rows || []);
+        document.getElementById("scriptStatus").textContent = detail.active
+          ? "Kịch bản đang dùng cho cuộc gọi."
+          : "Chọn “Dùng kịch bản này” để áp dụng khi gọi.";
+      } else {
+        scriptUi.scriptId = "";
+        renderScriptRows([]);
+        document.getElementById("scriptStatus").textContent = "Tạo mẫu thị trường hoặc tách từ ghi âm Zoiper.";
+      }
+    }
+
     async function loadResearch() {
       const data = await api("/v1/desk/research");
       document.getElementById("statRecordings").textContent = (data.counts?.recordings || 0) + " ghi âm";
@@ -1071,7 +1199,7 @@
     }
 
     async function refreshAll() {
-      await Promise.all([loadLeads(), loadReport(), loadResearch(), loadDnc(), showAfterCall()]);
+      await Promise.all([loadLeads(), loadReport(), loadResearch(), loadScriptPanel(), loadDnc(), showAfterCall()]);
     }
 
     document.getElementById("saveCallSettings").addEventListener("click", saveCallSettings);
@@ -1137,6 +1265,78 @@
       } catch (e) {
         alert(e.message);
       }
+    });
+    document.getElementById("scriptSelect").addEventListener("change", () => loadScriptPanel().catch((e) => {
+      document.getElementById("scriptStatus").textContent = e.message;
+    }));
+    document.getElementById("recordingSelect").addEventListener("change", () => {
+      loadRecordingAudio(document.getElementById("recordingSelect").value).catch(() => {});
+    });
+    document.getElementById("scriptSaveRows").addEventListener("click", async () => {
+      const sid = document.getElementById("scriptSelect").value || scriptUi.scriptId;
+      if (!sid) {
+        document.getElementById("scriptStatus").textContent = "Tạo kịch bản trước (mẫu hoặc từ ghi âm).";
+        return;
+      }
+      try {
+        const rows = collectScriptRowsFromDom();
+        await api("/v1/desk/scripts/" + sid + "/rows", { method: "PUT", body: JSON.stringify({ rows }) });
+        document.getElementById("scriptStatus").textContent = "Đã lưu " + rows.length + " dòng.";
+        await loadScriptPanel();
+      } catch (e) {
+        document.getElementById("scriptStatus").textContent = e.message;
+      }
+    });
+    document.getElementById("scriptActivate").addEventListener("click", async () => {
+      const sid = document.getElementById("scriptSelect").value;
+      if (!sid) return;
+      try {
+        await api("/v1/desk/scripts/" + sid + "/activate", { method: "POST", body: "{}" });
+        document.getElementById("scriptStatus").textContent = "Đã bật kịch bản cho cuộc gọi chốt đơn.";
+        await loadScriptPanel();
+      } catch (e) {
+        document.getElementById("scriptStatus").textContent = e.message;
+      }
+    });
+    document.getElementById("scriptNewTpl").addEventListener("click", async () => {
+      try {
+        const created = await api("/v1/desk/scripts", {
+          method: "POST",
+          body: JSON.stringify({ name: "Kịch bản mới", templateId: "tpl-chot-don-co-ban" }),
+        });
+        document.getElementById("scriptStatus").textContent = "Đã tạo: " + (created.name || "");
+        await loadScriptPanel();
+        document.getElementById("scriptSelect").value = created.id;
+        await loadScriptPanel();
+      } catch (e) {
+        document.getElementById("scriptStatus").textContent = e.message;
+      }
+    });
+    document.getElementById("recordingToScript").addEventListener("click", async () => {
+      const rid = document.getElementById("recordingSelect").value;
+      if (!rid) return;
+      try {
+        const created = await api("/v1/desk/recordings/" + rid + "/to-script", { method: "POST", body: "{}" });
+        document.getElementById("scriptStatus").textContent = "Đã tách " + (created.rows || []).length + " dòng từ ghi âm.";
+        await loadScriptPanel();
+        if (created.id) {
+          document.getElementById("scriptSelect").value = created.id;
+          await loadScriptPanel();
+        }
+      } catch (e) {
+        document.getElementById("scriptStatus").textContent = e.message;
+      }
+    });
+    document.getElementById("scriptAddRow").addEventListener("click", () => {
+      const rows = collectScriptRowsFromDom();
+      rows.push({
+        sortOrder: rows.length + 1,
+        phase: "offer",
+        agentText: "",
+        customerReplies: [],
+        branchYes: "",
+      });
+      renderScriptRows(rows);
     });
     document.getElementById("recFile").addEventListener("change", async (e) => {
       const f = e.target.files && e.target.files[0];

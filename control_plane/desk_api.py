@@ -25,8 +25,17 @@ from control_plane.call_store import (
     list_handoffs,
     list_leads,
     list_orders,
+    create_script,
+    delete_script,
+    get_active_script,
+    get_recording,
+    get_script,
     list_playbook,
     list_recordings,
+    list_script_rows,
+    list_scripts,
+    replace_script_rows,
+    set_active_script,
     list_scores,
     list_zoiper_events,
     on_dnc,
@@ -48,6 +57,12 @@ from control_plane.desk_engine import (
     status_label,
 )
 from control_plane.desk_parse import parse_desk_paste
+from control_plane.script_builder import (
+    MARKET_SCRIPT_TEMPLATES,
+    public_script,
+    rows_from_transcript,
+    script_to_playbook_rows,
+)
 from control_plane.settings import settings
 from control_plane.zoiper import build_dial_uris, normalize_event_state
 
@@ -137,6 +152,32 @@ class SettingsBody(BaseModel):
     aiListen: bool | None = None
     silenceSeconds: int | None = None
     answerWaitSeconds: int | None = None
+    activeScriptId: str | None = None
+
+
+class ScriptRowBody(BaseModel):
+    sortOrder: int | None = None
+    phase: str = "opening"
+    stepKey: str = ""
+    intent: str = ""
+    agentText: str = ""
+    customerReplies: list[str] = Field(default_factory=list)
+    branchYes: str = ""
+    branchNo: str = ""
+    playbookKind: str = ""
+
+
+class ScriptCreateBody(BaseModel):
+    name: str = "Kịch bản mới"
+    notes: str = ""
+    source: str = ""
+    templateId: str = ""
+    recordingId: str = ""
+    rows: list[ScriptRowBody] = Field(default_factory=list)
+
+
+class ScriptRowsBody(BaseModel):
+    rows: list[ScriptRowBody] = Field(default_factory=list)
 
 
 class EventBody(BaseModel):
@@ -285,6 +326,8 @@ def desk_research(authorization: str | None = Header(default=None)) -> dict[str,
         "counts": overview_counts(settings.call_db_path),
         "recordings": list_recordings(settings.call_db_path, limit=20),
         "playbook": list_playbook(settings.call_db_path, limit=40),
+        "scripts": list_scripts(settings.call_db_path, limit=30),
+        "activeScript": get_active_script(settings.call_db_path),
         "scores": list_scores(settings.call_db_path, limit=12),
         "handoffs": list_handoffs(settings.call_db_path, limit=8),
         "zoiperEvents": list_zoiper_events(settings.call_db_path, limit=8),
@@ -575,9 +618,134 @@ def desk_simulate(body: SimulateBody, authorization: str | None = Header(default
     if customer is None:
         raise HTTPException(status_code=404, detail="Không thấy khách để mô phỏng.")
     desk = desk_settings(settings.call_db_path)
+    playbook = list_playbook(settings.call_db_path, limit=20)
+    active = get_active_script(settings.call_db_path)
+    if active:
+        for kind, text in script_to_playbook_rows(active):
+            playbook.insert(0, {"kind": kind, "text": text, "source": active.get("id") or ""})
     return simulate_script(
         shop=shop_profile(settings.call_db_path),
         customer=customer,
-        playbook=list_playbook(settings.call_db_path, limit=20),
+        playbook=playbook,
         voice_region=str(desk.get("voiceRegion") or ""),
+    )
+
+
+@router.get("/v1/desk/scripts/templates")
+def desk_script_templates(authorization: str | None = Header(default=None)) -> dict[str, Any]:
+    _auth(authorization)
+    return {"count": len(MARKET_SCRIPT_TEMPLATES), "items": MARKET_SCRIPT_TEMPLATES}
+
+
+@router.get("/v1/desk/scripts")
+def desk_scripts_list(authorization: str | None = Header(default=None)) -> dict[str, Any]:
+    _auth(authorization)
+    _ready()
+    items = list_scripts(settings.call_db_path)
+    active = get_active_script(settings.call_db_path)
+    return {
+        "count": len(items),
+        "items": items,
+        "activeScriptId": (active or {}).get("id") or desk_settings(settings.call_db_path).get("activeScriptId") or "",
+    }
+
+
+@router.get("/v1/desk/scripts/{script_id}")
+def desk_script_get(script_id: str, authorization: str | None = Header(default=None)) -> dict[str, Any]:
+    _auth(authorization)
+    _ready()
+    meta = get_script(settings.call_db_path, script_id)
+    if meta is None:
+        raise HTTPException(status_code=404, detail="Không thấy kịch bản.")
+    rows = list_script_rows(settings.call_db_path, script_id)
+    return public_script(meta, rows)
+
+
+@router.post("/v1/desk/scripts")
+def desk_script_create(body: ScriptCreateBody, authorization: str | None = Header(default=None)) -> dict[str, Any]:
+    _auth(authorization)
+    _ready()
+    rows_payload: list[dict[str, Any]] = [row.model_dump() for row in body.rows]
+    source = collapse(body.source)
+    name = collapse(body.name) or "Kịch bản mới"
+    if body.templateId:
+        template = next((item for item in MARKET_SCRIPT_TEMPLATES if item["id"] == body.templateId), None)
+        if template is None:
+            raise HTTPException(status_code=400, detail="Không thấy mẫu thị trường.")
+        name = template.get("name") or name
+        source = template.get("source") or source
+        rows_payload = list(template.get("rows") or [])
+    if body.recordingId:
+        recording = get_recording(settings.call_db_path, body.recordingId)
+        if recording is None:
+            raise HTTPException(status_code=404, detail="Không thấy file ghi âm.")
+        extracted = rows_from_transcript(str(recording.get("transcript") or ""), source=body.recordingId)
+        if not extracted:
+            raise HTTPException(status_code=400, detail="Ghi âm chưa có lời thoại để tách kịch bản.")
+        rows_payload = extracted
+        source = f"recording:{body.recordingId}"
+        if not body.name or body.name == "Kịch bản mới":
+            name = f"Từ ghi âm {recording.get('originalName') or body.recordingId[:8]}"
+    created = create_script(
+        settings.call_db_path,
+        name=name,
+        source=source,
+        notes=body.notes,
+        rows=rows_payload,
+    )
+    return created
+
+
+@router.put("/v1/desk/scripts/{script_id}/rows")
+def desk_script_put_rows(
+    script_id: str,
+    body: ScriptRowsBody,
+    authorization: str | None = Header(default=None),
+) -> dict[str, Any]:
+    _auth(authorization)
+    _ready()
+    if get_script(settings.call_db_path, script_id) is None:
+        raise HTTPException(status_code=404, detail="Không thấy kịch bản.")
+    rows = replace_script_rows(settings.call_db_path, script_id, [row.model_dump() for row in body.rows])
+    meta = get_script(settings.call_db_path, script_id) or {}
+    return public_script(meta, rows)
+
+
+@router.post("/v1/desk/scripts/{script_id}/activate")
+def desk_script_activate(script_id: str, authorization: str | None = Header(default=None)) -> dict[str, Any]:
+    _auth(authorization)
+    _ready()
+    meta = set_active_script(settings.call_db_path, script_id)
+    if meta is None:
+        raise HTTPException(status_code=404, detail="Không thấy kịch bản.")
+    return meta
+
+
+@router.delete("/v1/desk/scripts/{script_id}")
+def desk_script_delete(script_id: str, authorization: str | None = Header(default=None)) -> dict[str, str]:
+    _auth(authorization)
+    _ready()
+    if not delete_script(settings.call_db_path, script_id):
+        raise HTTPException(status_code=404, detail="Không thấy kịch bản.")
+    return {"ok": "true"}
+
+
+@router.post("/v1/desk/recordings/{recording_id}/to-script")
+def desk_recording_to_script(
+    recording_id: str,
+    authorization: str | None = Header(default=None),
+) -> dict[str, Any]:
+    _auth(authorization)
+    _ready()
+    recording = get_recording(settings.call_db_path, recording_id)
+    if recording is None:
+        raise HTTPException(status_code=404, detail="Không thấy ghi âm.")
+    rows = rows_from_transcript(str(recording.get("transcript") or ""), source=recording_id)
+    if not rows:
+        raise HTTPException(status_code=400, detail="Cần lời thoại (upload file .txt/.vtt hoặc dán transcript).")
+    return create_script(
+        settings.call_db_path,
+        name=f"Từ ghi âm {recording.get('originalName') or recording_id[:8]}",
+        source=f"recording:{recording_id}",
+        rows=rows,
     )

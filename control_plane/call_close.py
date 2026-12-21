@@ -263,6 +263,31 @@ def _shop_ready(shop: dict[str, Any], purpose: str) -> str:
     return ""
 
 
+def _opening_from_script_rows(
+    script_rows: list[dict[str, Any]] | None,
+    *,
+    shop_name: str,
+    customer: dict[str, Any],
+    draft: dict[str, Any],
+    voice_region: str,
+    who: str,
+    has_name: bool,
+) -> str | None:
+    if not script_rows:
+        return None
+    from control_plane.script_builder import find_script_line, render_script_line
+
+    row = find_script_line(script_rows, phase="opening")
+    if row is None or not collapse(row.get("agentText")):
+        return None
+    merged = {**customer, **draft}
+    region = _region_lead(voice_region)
+    text = render_script_line(str(row.get("agentText")), shop=shop_name, customer=merged)
+    if has_name:
+        return f"{region}{text}"
+    return f"{region}{text}"
+
+
 def start_session(
     *,
     shop: dict[str, Any],
@@ -270,6 +295,7 @@ def start_session(
     purpose: str,
     playbook: list[dict[str, Any]] | None = None,
     voice_region: str = "",
+    script_rows: list[dict[str, Any]] | None = None,
 ) -> tuple[dict[str, Any], str]:
     problem = _shop_ready(shop, purpose)
     state: dict[str, Any] = {
@@ -289,6 +315,7 @@ def start_session(
         "note": "",
         "voiceRegion": collapse(voice_region),
         "playbookHint": _playbook_hint(playbook or []),
+        "scriptId": "",
         "bargeIn": True,
     }
     if problem:
@@ -315,7 +342,19 @@ def start_session(
         name = state["draft"]["name"]
         who = f"Anh chị {name}" if name else "Anh chị"
         region = _region_lead(state.get("voiceRegion") or "")
-        if name:
+        custom_open = _opening_from_script_rows(
+            script_rows,
+            shop_name=state["shopName"],
+            customer=customer,
+            draft=state["draft"],
+            voice_region=state.get("voiceRegion") or "",
+            who=who,
+            has_name=bool(name),
+        )
+        if custom_open:
+            state["step"] = "close_identity" if name else "close_offer"
+            line = custom_open
+        elif name:
             state["step"] = "close_identity"
             line = (
                 f"{region}Xin chào {who}, em gọi từ {state['shopName']}. "

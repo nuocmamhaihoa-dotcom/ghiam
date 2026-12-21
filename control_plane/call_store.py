@@ -102,6 +102,31 @@ def init_db(db_path: Path) -> None:
               source TEXT NOT NULL DEFAULT '',
               created_at TEXT NOT NULL
             );
+            CREATE TABLE IF NOT EXISTS desk_scripts (
+              id TEXT PRIMARY KEY,
+              name TEXT NOT NULL,
+              purpose TEXT NOT NULL DEFAULT 'close_order',
+              source TEXT NOT NULL DEFAULT '',
+              active INTEGER NOT NULL DEFAULT 0,
+              notes TEXT NOT NULL DEFAULT '',
+              created_at TEXT NOT NULL,
+              updated_at TEXT NOT NULL
+            );
+            CREATE TABLE IF NOT EXISTS desk_script_rows (
+              id INTEGER PRIMARY KEY AUTOINCREMENT,
+              script_id TEXT NOT NULL,
+              sort_order INTEGER NOT NULL,
+              phase TEXT NOT NULL,
+              step_key TEXT NOT NULL,
+              intent TEXT NOT NULL DEFAULT '',
+              agent_text TEXT NOT NULL DEFAULT '',
+              customer_replies TEXT NOT NULL DEFAULT '[]',
+              branch_yes TEXT NOT NULL DEFAULT '',
+              branch_no TEXT NOT NULL DEFAULT '',
+              playbook_kind TEXT NOT NULL DEFAULT '',
+              FOREIGN KEY(script_id) REFERENCES desk_scripts(id) ON DELETE CASCADE
+            );
+            CREATE INDEX IF NOT EXISTS idx_desk_script_rows_script ON desk_script_rows(script_id);
             CREATE TABLE IF NOT EXISTS desk_settings (
               id INTEGER PRIMARY KEY CHECK (id = 1),
               payload TEXT NOT NULL,
@@ -513,6 +538,229 @@ def list_playbook(db_path: Path, limit: int = 500) -> list[dict[str, str]]:
     ]
 
 
+def _script_row_public(row: sqlite3.Row) -> dict[str, Any]:
+    try:
+        replies = json.loads(row["customer_replies"] or "[]")
+    except json.JSONDecodeError:
+        replies = []
+    if not isinstance(replies, list):
+        replies = []
+    return {
+        "id": int(row["id"]),
+        "sortOrder": int(row["sort_order"]),
+        "phase": row["phase"],
+        "stepKey": row["step_key"],
+        "intent": row["intent"],
+        "agentText": row["agent_text"],
+        "customerReplies": [collapse(item) for item in replies if collapse(str(item))],
+        "branchYes": row["branch_yes"],
+        "branchNo": row["branch_no"],
+        "playbookKind": row["playbook_kind"],
+    }
+
+
+def _script_meta(row: sqlite3.Row) -> dict[str, Any]:
+    return {
+        "id": row["id"],
+        "name": row["name"],
+        "purpose": row["purpose"],
+        "source": row["source"],
+        "active": bool(row["active"]),
+        "notes": row["notes"],
+        "createdAt": row["created_at"],
+        "updatedAt": row["updated_at"],
+    }
+
+
+def list_scripts(db_path: Path, limit: int = 100) -> list[dict[str, Any]]:
+    init_db(db_path)
+    with connect(db_path) as conn:
+        rows = conn.execute(
+            "SELECT * FROM desk_scripts ORDER BY updated_at DESC LIMIT ?",
+            (max(1, int(limit)),),
+        ).fetchall()
+    return [_script_meta(row) for row in rows]
+
+
+def get_script(db_path: Path, script_id: str) -> dict[str, Any] | None:
+    init_db(db_path)
+    with connect(db_path) as conn:
+        row = conn.execute("SELECT * FROM desk_scripts WHERE id = ?", (script_id,)).fetchone()
+    if row is None:
+        return None
+    return _script_meta(row)
+
+
+def list_script_rows(db_path: Path, script_id: str) -> list[dict[str, Any]]:
+    init_db(db_path)
+    with connect(db_path) as conn:
+        rows = conn.execute(
+            """
+            SELECT * FROM desk_script_rows
+            WHERE script_id = ?
+            ORDER BY sort_order ASC, id ASC
+            """,
+            (script_id,),
+        ).fetchall()
+    return [_script_row_public(row) for row in rows]
+
+
+def create_script(
+    db_path: Path,
+    *,
+    name: str,
+    purpose: str = "close_order",
+    source: str = "",
+    notes: str = "",
+    rows: list[dict[str, Any]] | None = None,
+) -> dict[str, Any]:
+    from control_plane.script_builder import _normalize_rows
+
+    init_db(db_path)
+    script_id = uuid.uuid4().hex
+    stamp = utcnow()
+    title = collapse(name) or "Kịch bản mới"
+    with connect(db_path) as conn:
+        conn.execute(
+            """
+            INSERT INTO desk_scripts (id, name, purpose, source, active, notes, created_at, updated_at)
+            VALUES (?, ?, ?, ?, 0, ?, ?, ?)
+            """,
+            (
+                script_id,
+                title[:120],
+                purpose if purpose in {"close_order"} else "close_order",
+                collapse(source)[:80],
+                collapse(notes)[:500],
+                stamp,
+                stamp,
+            ),
+        )
+        conn.commit()
+    replace_script_rows(db_path, script_id, rows or [])
+    meta = get_script(db_path, script_id) or {}
+    meta["rows"] = list_script_rows(db_path, script_id)
+    return meta
+
+
+def update_script_meta(
+    db_path: Path,
+    script_id: str,
+    *,
+    name: str | None = None,
+    notes: str | None = None,
+) -> dict[str, Any] | None:
+    init_db(db_path)
+    stamp = utcnow()
+    fields: list[str] = []
+    values: list[Any] = []
+    if name is not None:
+        fields.append("name = ?")
+        values.append(collapse(name)[:120])
+    if notes is not None:
+        fields.append("notes = ?")
+        values.append(collapse(notes)[:500])
+    if not fields:
+        return get_script(db_path, script_id)
+    fields.append("updated_at = ?")
+    values.append(stamp)
+    values.append(script_id)
+    with connect(db_path) as conn:
+        conn.execute(f"UPDATE desk_scripts SET {', '.join(fields)} WHERE id = ?", values)
+        conn.commit()
+    meta = get_script(db_path, script_id)
+    if meta:
+        meta["rows"] = list_script_rows(db_path, script_id)
+    return meta
+
+
+def replace_script_rows(db_path: Path, script_id: str, rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    from control_plane.script_builder import _normalize_rows
+
+    init_db(db_path)
+    if get_script(db_path, script_id) is None:
+        return []
+    normalized = _normalize_rows(rows)
+    with connect(db_path) as conn:
+        conn.execute("DELETE FROM desk_script_rows WHERE script_id = ?", (script_id,))
+        for row in normalized:
+            conn.execute(
+                """
+                INSERT INTO desk_script_rows (
+                  script_id, sort_order, phase, step_key, intent, agent_text,
+                  customer_replies, branch_yes, branch_no, playbook_kind
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                (
+                    script_id,
+                    int(row["sortOrder"]),
+                    row["phase"],
+                    row["stepKey"],
+                    row["intent"],
+                    row["agentText"],
+                    json.dumps(row["customerReplies"], ensure_ascii=False),
+                    row["branchYes"],
+                    row["branchNo"],
+                    row["playbookKind"],
+                ),
+            )
+        conn.execute("UPDATE desk_scripts SET updated_at = ? WHERE id = ?", (utcnow(), script_id))
+        conn.commit()
+    return list_script_rows(db_path, script_id)
+
+
+def delete_script(db_path: Path, script_id: str) -> bool:
+    init_db(db_path)
+    desk = desk_settings(db_path)
+    with connect(db_path) as conn:
+        conn.execute("DELETE FROM desk_script_rows WHERE script_id = ?", (script_id,))
+        cursor = conn.execute("DELETE FROM desk_scripts WHERE id = ?", (script_id,))
+        conn.commit()
+        deleted = cursor.rowcount > 0
+    if deleted and desk.get("activeScriptId") == script_id:
+        save_desk_settings(db_path, {"activeScriptId": ""})
+        set_active_script(db_path, "")
+    return deleted
+
+
+def set_active_script(db_path: Path, script_id: str) -> dict[str, Any] | None:
+    init_db(db_path)
+    with connect(db_path) as conn:
+        conn.execute("UPDATE desk_scripts SET active = 0")
+        if script_id:
+            row = conn.execute("SELECT id FROM desk_scripts WHERE id = ?", (script_id,)).fetchone()
+            if row is None:
+                return None
+            conn.execute("UPDATE desk_scripts SET active = 1 WHERE id = ?", (script_id,))
+        conn.commit()
+    save_desk_settings(db_path, {"activeScriptId": script_id or ""})
+    if not script_id:
+        return {"id": "", "active": False}
+    meta = get_script(db_path, script_id)
+    if meta:
+        meta["rows"] = list_script_rows(db_path, script_id)
+    return meta
+
+
+def get_active_script(db_path: Path) -> dict[str, Any] | None:
+    init_db(db_path)
+    desk = desk_settings(db_path)
+    script_id = collapse(str(desk.get("activeScriptId") or ""))
+    if not script_id:
+        with connect(db_path) as conn:
+            row = conn.execute(
+                "SELECT * FROM desk_scripts WHERE active = 1 ORDER BY updated_at DESC LIMIT 1"
+            ).fetchone()
+        if row is None:
+            return None
+        script_id = row["id"]
+    meta = get_script(db_path, script_id)
+    if meta is None:
+        return None
+    meta["rows"] = list_script_rows(db_path, script_id)
+    return meta
+
+
 def overview_counts(db_path: Path) -> dict[str, int]:
     init_db(db_path)
     with connect(db_path) as conn:
@@ -557,6 +805,7 @@ DEFAULT_DESK_SETTINGS = {
     "aiListen": True,
     "silenceSeconds": 8,
     "answerWaitSeconds": 6,
+    "activeScriptId": "",
 }
 
 
@@ -612,6 +861,7 @@ def save_desk_settings(db_path: Path, patch: dict[str, Any]) -> dict[str, Any]:
     current["aiListen"] = bool(current.get("aiListen"))
     current["silenceSeconds"] = max(4, min(30, _as_int(current.get("silenceSeconds"), 8)))
     current["answerWaitSeconds"] = max(0, min(30, _as_int(current.get("answerWaitSeconds"), 6)))
+    current["activeScriptId"] = collapse(str(current.get("activeScriptId") or ""))[:64]
     stamp = utcnow()
     with connect(db_path) as conn:
         conn.execute(
