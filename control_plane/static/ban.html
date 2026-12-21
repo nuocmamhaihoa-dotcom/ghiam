@@ -200,6 +200,7 @@
             <button type="button" data-event="no_answer" class="eventBtn">Không nghe máy</button>
             <button type="button" data-event="voicemail" class="eventBtn">Hộp thư thoại</button>
             <button type="button" data-event="busy" class="eventBtn">Máy bận</button>
+            <button type="button" id="bindVoicePack">Gắn giọng tái tạo cho đơn mới</button>
           </div>
           <div id="handoffBox" class="hidden"></div>
         </div>
@@ -298,6 +299,17 @@
               <option value="trung">Trung</option>
               <option value="nam">Nam</option>
             </select>
+          </div>
+          <div>
+            <label for="agentId">Mã nhân viên khóa giọng (một cuộc một NV)</label>
+            <input type="text" id="agentId" placeholder="Để trống = giọng chung / clip khớp" />
+          </div>
+          <div>
+            <label for="consentSpoken">NV đọc câu đồng ý dùng giọng (clone nặng)</label>
+            <textarea id="consentSpoken" rows="2" placeholder="Tôi đồng ý cho cửa hàng dùng giọng tôi để gọi chốt đơn mới..."></textarea>
+            <button type="button" id="saveConsent">Lưu đồng ý giọng NV</button>
+            <p class="muted" id="consentPhrase"></p>
+            <p class="status" id="consentStatus"></p>
           </div>
           <div>
             <label for="followupChannel">Tin sau cuộc gọi</label>
@@ -412,7 +424,8 @@
         </div>
         <p class="status" id="learnStatus"></p>
         <p><span class="pill" id="statLessons">0 bài học</span>
-           <span class="pill" id="statVoice">0 đoạn giọng NV</span></p>
+           <span class="pill" id="statVoice">0 đoạn giọng NV</span>
+           <span class="pill" id="statMarket">0 tính năng tái tạo</span></p>
         <ul id="lessonList"></ul>
       </div>
     </details>
@@ -491,6 +504,7 @@
           voice.audio = null;
         }
         const clipId = voiceMeta && voiceMeta.clipId;
+        const renderId = voiceMeta && voiceMeta.renderId;
         const playBlob = async (res) => {
           const blob = await res.blob();
           const url = URL.createObjectURL(blob);
@@ -501,6 +515,17 @@
           audio.onerror = () => { voice.speaking = false; voice.audio = null; URL.revokeObjectURL(url); resolve(); };
           await audio.play();
         };
+        if (renderId) {
+          try {
+            const res = await fetch("/v1/calls/voice/renders/" + renderId + "/audio", {
+              headers: TOKEN ? { Authorization: "Bearer " + TOKEN } : {},
+            });
+            if (res.ok) {
+              await playBlob(res);
+              return;
+            }
+          } catch (_e) {}
+        }
         if (clipId) {
           try {
             const res = await fetch("/v1/calls/voice/clips/" + clipId + "/audio", {
@@ -666,6 +691,7 @@
       document.getElementById("maxAttempts").value = settings.maxAttempts;
       document.getElementById("retryMinutes").value = settings.retryMinutes;
       document.getElementById("voiceRegion").value = settings.voiceRegion || "bac";
+      document.getElementById("agentId").value = settings.agentId || "";
       document.getElementById("followupChannel").value = settings.followupChannel || "sms";
       document.getElementById("autoEnroll").value = settings.autoEnroll ? "1" : "0";
       document.getElementById("dialScheme").value = settings.dialScheme || "zoiper";
@@ -697,6 +723,12 @@
       document.getElementById("windowNote").textContent =
         "Khung gọi " + String(settings.hourStart).padStart(2,"0") + ":00–" +
         String(settings.hourEnd).padStart(2,"0") + ":00 giờ Việt Nam. Chế độ: " + modeLabel(currentMode()) + ".";
+      try {
+        const market = await api("/v1/calls/voice/market");
+        if (market.consentChallenge) {
+          document.getElementById("consentPhrase").textContent = "Câu NV phải đọc: " + market.consentChallenge;
+        }
+      } catch (_e) {}
     }
 
     function settingsPayload() {
@@ -706,6 +738,7 @@
         maxAttempts: Number(document.getElementById("maxAttempts").value),
         retryMinutes: Number(document.getElementById("retryMinutes").value),
         voiceRegion: document.getElementById("voiceRegion").value,
+        agentId: document.getElementById("agentId").value.trim(),
         followupChannel: document.getElementById("followupChannel").value,
         autoEnroll: document.getElementById("autoEnroll").value === "1",
         dialScheme: document.getElementById("dialScheme").value,
@@ -1032,9 +1065,24 @@
       box.scrollTop = box.scrollHeight;
     }
 
+    function applyVoiceStatus(voiceMeta) {
+      if (!voiceMeta) {
+        setVoiceStatus("");
+        return;
+      }
+      const pack = voiceMeta.pack || {};
+      const bits = [];
+      if (voiceMeta.source) bits.push(voiceMeta.source);
+      if (voiceMeta.agentId) bits.push("NV " + voiceMeta.agentId);
+      if (voiceMeta.renderId) bits.push("file tái tạo");
+      if (pack.lineCount) bits.push(pack.rendered + "/" + pack.lineCount + " câu đơn mới");
+      setVoiceStatus(bits.join(" · "));
+    }
+
     function renderSession(session) {
       sessionId = session.id;
       lastVoice = session.voice || null;
+      applyVoiceStatus(lastVoice);
       const box = document.getElementById("transcript");
       box.innerHTML = "";
       (session.turns || []).forEach((turn) => addTurn(turn.role === "customer" ? "kh" : "ai", turn.text));
@@ -1095,7 +1143,11 @@
       try {
         const session = await api("/v1/calls/sessions", {
           method: "POST",
-          body: JSON.stringify({ customerId, purpose: "close_order" }),
+          body: JSON.stringify({
+            customerId,
+            purpose: "close_order",
+            agentId: (settings.agentId || document.getElementById("agentId").value || "").trim(),
+          }),
         });
         renderSession(session);
         await loadResearch();
@@ -1262,6 +1314,12 @@
       const lessons = data.lessons || [];
       document.getElementById("statLessons").textContent = lessons.length + " bài học";
       document.getElementById("statVoice").textContent = (data.voiceClips || 0) + " đoạn giọng NV";
+      try {
+        const market = await api("/v1/calls/voice/market");
+        document.getElementById("statMarket").textContent = (market.count || 0) + " tính năng tái tạo";
+      } catch (_e) {
+        document.getElementById("statMarket").textContent = "tính năng tái tạo";
+      }
       document.getElementById("lessonList").innerHTML = lessons.slice(0, 12).map((item) =>
         `<li><span class="pill">${esc(item.kind)}</span> <span class="pill">${esc(item.status)}</span> ${esc(item.agentText || item.customerText)}</li>`
       ).join("") || "<li>Chưa có bài học. Tải ghi âm kèm lời thoại rồi bấm phân tích.</li>";
@@ -1324,9 +1382,48 @@
       await Promise.all([loadLeads(), loadReport(), loadResearch(), loadScriptPanel(), loadDnc(), showAfterCall()]);
     }
 
+    async function bindVoicePack() {
+      if (!sessionId) return;
+      try {
+        const session = await api("/v1/calls/sessions/" + sessionId + "/voice-pack", {
+          method: "POST",
+          body: "{}",
+        });
+        renderSession(session);
+      } catch (e) {
+        setVoiceStatus("Chưa gắn được giọng đơn mới: " + e.message);
+      }
+    }
+
+    async function saveAgentConsent() {
+      const st = document.getElementById("consentStatus");
+      const agentId = document.getElementById("agentId").value.trim();
+      if (!agentId) {
+        st.textContent = "Điền mã nhân viên trước khi lưu đồng ý giọng.";
+        return;
+      }
+      try {
+        const saved = await api("/v1/calls/voice/consent", {
+          method: "POST",
+          body: JSON.stringify({
+            agentId,
+            agreed: true,
+            challengeSpoken: document.getElementById("consentSpoken").value,
+          }),
+        });
+        st.textContent = saved.challengeOk
+          ? "Đã lưu đồng ý + câu xác nhận. Có thể clone nặng."
+          : "Đã tick đồng ý. Chưa đủ câu xác nhận nên chưa clone nặng.";
+      } catch (e) {
+        st.textContent = "Lỗi: " + e.message;
+      }
+    }
+
     document.getElementById("saveCallSettings").addEventListener("click", saveCallSettings);
     document.getElementById("saveShop").addEventListener("click", saveShop);
     document.getElementById("startCallBtn").addEventListener("click", startCalling);
+    document.getElementById("bindVoicePack").addEventListener("click", bindVoicePack);
+    document.getElementById("saveConsent").addEventListener("click", saveAgentConsent);
     document.getElementById("reloadBtn").addEventListener("click", refreshAll);
     document.getElementById("sendReply").addEventListener("click", sendReply);
     document.getElementById("simBtn").addEventListener("click", runSim);

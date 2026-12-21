@@ -147,5 +147,8 @@ Không mua giọng hay kịch bản của họ. Học **cơ chế**:
 | RVC realtime | Không thay TTS; không đổi giọng khách |
 | Descript Overdub | Sửa transcript → render lại câu NV, không phải editor podcast |
 | Vbee/FPT TTS kho | Fallback Piper vais1000 khi chưa có clip |
+| Clone rồi gọi đơn mới | `voicePack` theo giá/sản phẩm đơn mới; bàn `/ban` phát `renderId` trước clip |
+
+20 tính năng trên đã gắn local: `control_plane/voice_market.py`, API `/v1/calls/voice/market`, consent có câu đọc, cổng mẫu `/v1/calls/voice/gate`, xuất 8 kHz `/telephony`, MOS rollback, watermark `.wm.json`. Chốt đơn mới: `POST /v1/calls/sessions` (purpose `close_order`) tạo pack; `POST /v1/calls/sessions/{id}/voice-pack` gắn lại.
 
 Nguồn chi tiết TTS/STT/dialer khác: `docs/nang-cap-8-lop-thi-truong.md`.

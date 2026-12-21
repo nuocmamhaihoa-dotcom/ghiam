@@ -113,11 +113,17 @@ def clone_agent_voice(
     *,
     reference: Path,
     consent: dict[str, Any] | None,
+    source: str = "",
 ) -> dict[str, Any]:
     if not consent_allows_clone(consent):
         return {"ok": False, "reason": "need_agent_consent", "engine": ""}
     if str((consent or {}).get("role")) == "customer":
         return {"ok": False, "reason": "customer_clone_forbidden", "engine": ""}
+    if not (consent or {}).get("challengeOk"):
+        return {"ok": False, "reason": "need_consent_challenge", "engine": ""}
+    folded_source = fold(source)
+    if any(marker in folded_source for marker in ("fakeyou", "celebrity", "cong dong", "community")):
+        return {"ok": False, "reason": "community_voice_forbidden", "engine": ""}
     try:
         from vieneu import Vieneu  # type: ignore
     except Exception:

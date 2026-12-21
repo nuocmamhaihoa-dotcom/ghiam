@@ -155,6 +155,7 @@ class SettingsBody(BaseModel):
     silenceSeconds: int | None = None
     answerWaitSeconds: int | None = None
     activeScriptId: str | None = None
+    agentId: str | None = None
 
 
 class ScriptRowBody(BaseModel):

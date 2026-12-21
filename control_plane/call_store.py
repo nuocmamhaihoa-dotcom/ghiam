@@ -244,7 +244,9 @@ def init_db(db_path: Path) -> None:
               agreed INTEGER NOT NULL DEFAULT 0,
               scope TEXT NOT NULL DEFAULT 'clip-and-clone',
               agreed_at TEXT NOT NULL DEFAULT '',
-              revoked INTEGER NOT NULL DEFAULT 0
+              revoked INTEGER NOT NULL DEFAULT 0,
+              challenge_phrase TEXT NOT NULL DEFAULT '',
+              challenge_ok INTEGER NOT NULL DEFAULT 0
             );
             CREATE TABLE IF NOT EXISTS voice_playback_log (
               id TEXT PRIMARY KEY,
@@ -291,9 +293,13 @@ def init_db(db_path: Path) -> None:
               pitch_hz REAL NOT NULL DEFAULT 0,
               rate REAL NOT NULL DEFAULT 1,
               sha256 TEXT NOT NULL DEFAULT '',
-              created_at TEXT NOT NULL
+              created_at TEXT NOT NULL,
+              purpose TEXT NOT NULL DEFAULT '',
+              phase TEXT NOT NULL DEFAULT '',
+              order_key TEXT NOT NULL DEFAULT ''
             );
             CREATE INDEX IF NOT EXISTS idx_pc_renders_text ON pc_voice_renders(text_norm, agent_id);
+            CREATE INDEX IF NOT EXISTS idx_pc_renders_order ON pc_voice_renders(order_key, purpose);
             """
         )
         for stmt in (
@@ -301,6 +307,11 @@ def init_db(db_path: Path) -> None:
             "ALTER TABLE voice_clips ADD COLUMN quality INTEGER NOT NULL DEFAULT 0",
             "ALTER TABLE voice_clips ADD COLUMN phase TEXT NOT NULL DEFAULT ''",
             "ALTER TABLE call_recordings ADD COLUMN sha256 TEXT NOT NULL DEFAULT ''",
+            "ALTER TABLE voice_agent_consents ADD COLUMN challenge_phrase TEXT NOT NULL DEFAULT ''",
+            "ALTER TABLE voice_agent_consents ADD COLUMN challenge_ok INTEGER NOT NULL DEFAULT 0",
+            "ALTER TABLE pc_voice_renders ADD COLUMN purpose TEXT NOT NULL DEFAULT ''",
+            "ALTER TABLE pc_voice_renders ADD COLUMN phase TEXT NOT NULL DEFAULT ''",
+            "ALTER TABLE pc_voice_renders ADD COLUMN order_key TEXT NOT NULL DEFAULT ''",
         ):
             try:
                 conn.execute(stmt)
@@ -493,6 +504,21 @@ def get_session(db_path: Path, session_id: str) -> dict[str, Any] | None:
         "updatedAt": row["updated_at"],
         "turns": [{"role": turn["role"], "text": turn["text"], "at": turn["at"]} for turn in turns],
     }
+
+
+def update_session_state(db_path: Path, session_id: str, state: dict[str, Any]) -> dict[str, Any] | None:
+    init_db(db_path)
+    stamp = utcnow()
+    with connect(db_path) as conn:
+        row = conn.execute("SELECT id FROM call_sessions WHERE id = ?", (session_id,)).fetchone()
+        if row is None:
+            return None
+        conn.execute(
+            "UPDATE call_sessions SET state_json = ?, updated_at = ? WHERE id = ?",
+            (json.dumps(state, ensure_ascii=False), stamp, session_id),
+        )
+        conn.commit()
+    return get_session(db_path, session_id)
 
 
 def append_reply(db_path: Path, session_id: str, customer_text: str, state: dict[str, Any], agent_text: str) -> dict[str, Any] | None:
@@ -1192,6 +1218,7 @@ DEFAULT_DESK_SETTINGS = {
     "silenceSeconds": 8,
     "answerWaitSeconds": 6,
     "activeScriptId": "",
+    "agentId": "",
 }
 
 
@@ -1248,6 +1275,7 @@ def save_desk_settings(db_path: Path, patch: dict[str, Any]) -> dict[str, Any]:
     current["silenceSeconds"] = max(4, min(30, _as_int(current.get("silenceSeconds"), 8)))
     current["answerWaitSeconds"] = max(0, min(30, _as_int(current.get("answerWaitSeconds"), 6)))
     current["activeScriptId"] = collapse(str(current.get("activeScriptId") or ""))[:64]
+    current["agentId"] = collapse(str(current.get("agentId") or ""))[:80]
     stamp = utcnow()
     with connect(db_path) as conn:
         conn.execute(
@@ -1678,17 +1706,39 @@ def add_voice_audit(db_path: Path, action: str, detail: str = "", actor: str = "
     return {"id": item_id, "action": action, "detail": detail, "createdAt": stamp}
 
 
-def save_agent_consent(db_path: Path, agent_id: str, *, agreed: bool, scope: str = "clip-and-clone") -> dict[str, Any]:
+def save_agent_consent(
+    db_path: Path,
+    agent_id: str,
+    *,
+    agreed: bool,
+    scope: str = "clip-and-clone",
+    challenge_phrase: str = "",
+    challenge_ok: bool = False,
+) -> dict[str, Any]:
     init_db(db_path)
     stamp = utcnow()
     with connect(db_path) as conn:
         conn.execute(
             """
-            INSERT INTO voice_agent_consents (agent_id, role, agreed, scope, agreed_at, revoked)
-            VALUES (?, 'agent', ?, ?, ?, 0)
-            ON CONFLICT(agent_id) DO UPDATE SET agreed = excluded.agreed, scope = excluded.scope, agreed_at = excluded.agreed_at, revoked = 0
+            INSERT INTO voice_agent_consents
+              (agent_id, role, agreed, scope, agreed_at, revoked, challenge_phrase, challenge_ok)
+            VALUES (?, 'agent', ?, ?, ?, 0, ?, ?)
+            ON CONFLICT(agent_id) DO UPDATE SET
+              agreed = excluded.agreed,
+              scope = excluded.scope,
+              agreed_at = excluded.agreed_at,
+              revoked = 0,
+              challenge_phrase = excluded.challenge_phrase,
+              challenge_ok = excluded.challenge_ok
             """,
-            (collapse(agent_id)[:80], 1 if agreed else 0, collapse(scope)[:80], stamp),
+            (
+                collapse(agent_id)[:80],
+                1 if agreed else 0,
+                collapse(scope)[:80],
+                stamp,
+                collapse(challenge_phrase)[:400],
+                1 if challenge_ok else 0,
+            ),
         )
         conn.commit()
     return get_agent_consent(db_path, agent_id) or {}
@@ -1700,6 +1750,7 @@ def get_agent_consent(db_path: Path, agent_id: str) -> dict[str, Any] | None:
         row = conn.execute("SELECT * FROM voice_agent_consents WHERE agent_id = ?", (collapse(agent_id),)).fetchone()
     if row is None:
         return None
+    keys = set(row.keys())
     return {
         "agentId": row["agent_id"],
         "role": row["role"],
@@ -1707,6 +1758,8 @@ def get_agent_consent(db_path: Path, agent_id: str) -> dict[str, Any] | None:
         "scope": row["scope"],
         "agreedAt": row["agreed_at"],
         "revoked": bool(row["revoked"]),
+        "challengePhrase": row["challenge_phrase"] if "challenge_phrase" in keys else "",
+        "challengeOk": bool(row["challenge_ok"]) if "challenge_ok" in keys else False,
     }
 
 
@@ -1913,6 +1966,9 @@ def upsert_voice_render(
     pitch_hz: float,
     rate: float,
     sha256: str = "",
+    purpose: str = "",
+    phase: str = "",
+    order_key: str = "",
 ) -> dict[str, Any]:
     init_db(db_path)
     stamp = utcnow()
@@ -1925,19 +1981,46 @@ def upsert_voice_render(
             conn.execute(
                 """
                 UPDATE pc_voice_renders
-                SET stored_name = ?, engine = ?, coverage = ?, pitch_hz = ?, rate = ?, sha256 = ?, created_at = ?
+                SET stored_name = ?, engine = ?, coverage = ?, pitch_hz = ?, rate = ?, sha256 = ?,
+                    created_at = ?, purpose = ?, phase = ?, order_key = ?
                 WHERE id = ?
                 """,
-                (stored_name, collapse(engine)[:40], float(coverage), float(pitch_hz), float(rate), collapse(sha256)[:64], stamp, item_id),
+                (
+                    stored_name,
+                    collapse(engine)[:40],
+                    float(coverage),
+                    float(pitch_hz),
+                    float(rate),
+                    collapse(sha256)[:64],
+                    stamp,
+                    collapse(purpose)[:40],
+                    collapse(phase)[:40],
+                    collapse(order_key)[:40],
+                    item_id,
+                ),
             )
         else:
             conn.execute(
                 """
                 INSERT INTO pc_voice_renders
-                  (id, text_norm, agent_id, stored_name, engine, coverage, pitch_hz, rate, sha256, created_at)
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                  (id, text_norm, agent_id, stored_name, engine, coverage, pitch_hz, rate, sha256, created_at, purpose, phase, order_key)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """,
-                (item_id, norm, agent, stored_name, collapse(engine)[:40], float(coverage), float(pitch_hz), float(rate), collapse(sha256)[:64], stamp),
+                (
+                    item_id,
+                    norm,
+                    agent,
+                    stored_name,
+                    collapse(engine)[:40],
+                    float(coverage),
+                    float(pitch_hz),
+                    float(rate),
+                    collapse(sha256)[:64],
+                    stamp,
+                    collapse(purpose)[:40],
+                    collapse(phase)[:40],
+                    collapse(order_key)[:40],
+                ),
             )
         conn.commit()
     return get_voice_render(db_path, item_id) or {}
@@ -1965,6 +2048,7 @@ def get_voice_render_by_text(db_path: Path, text_norm: str, agent_id: str = "") 
 
 
 def _render_row(row: sqlite3.Row) -> dict[str, Any]:
+    keys = set(row.keys())
     return {
         "id": row["id"],
         "textNorm": row["text_norm"],
@@ -1976,7 +2060,26 @@ def _render_row(row: sqlite3.Row) -> dict[str, Any]:
         "rate": float(row["rate"]),
         "sha256": row["sha256"],
         "createdAt": row["created_at"],
+        "purpose": row["purpose"] if "purpose" in keys else "",
+        "phase": row["phase"] if "phase" in keys else "",
+        "orderKey": row["order_key"] if "order_key" in keys else "",
     }
+
+
+def list_voice_renders(db_path: Path, *, order_key: str = "", limit: int = 200) -> list[dict[str, Any]]:
+    init_db(db_path)
+    with connect(db_path) as conn:
+        if collapse(order_key):
+            rows = conn.execute(
+                "SELECT * FROM pc_voice_renders WHERE order_key = ? ORDER BY created_at DESC LIMIT ?",
+                (collapse(order_key)[:40], limit),
+            ).fetchall()
+        else:
+            rows = conn.execute(
+                "SELECT * FROM pc_voice_renders ORDER BY created_at DESC LIMIT ?",
+                (limit,),
+            ).fetchall()
+    return [_render_row(row) for row in rows]
 
 
 def add_mos_score(db_path: Path, clip_id: str, score: int, note: str = "") -> dict[str, Any]:
@@ -1990,3 +2093,19 @@ def add_mos_score(db_path: Path, clip_id: str, score: int, note: str = "") -> di
         )
         conn.commit()
     return {"id": item_id, "clipId": clip_id, "score": score, "createdAt": stamp}
+
+
+def list_mos_scores(db_path: Path, *, clip_id: str = "", limit: int = 100) -> list[int]:
+    init_db(db_path)
+    with connect(db_path) as conn:
+        if collapse(clip_id):
+            rows = conn.execute(
+                "SELECT score FROM voice_mos WHERE clip_id = ? ORDER BY created_at DESC LIMIT ?",
+                (clip_id, limit),
+            ).fetchall()
+        else:
+            rows = conn.execute(
+                "SELECT score FROM voice_mos ORDER BY created_at DESC LIMIT ?",
+                (limit,),
+            ).fetchall()
+    return [int(row["score"]) for row in rows]

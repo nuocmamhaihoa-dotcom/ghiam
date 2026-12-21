@@ -110,6 +110,12 @@ MECHANISMS: list[dict[str, Any]] = [
         "pc": "recreate_line từng bài học ready",
         "vps": "Kho renders, phát lại không cần GPU",
     },
+    {
+        "id": "close-order-voice-pack",
+        "name": "Gắn file tái tạo giọng vào từng câu chốt đơn mới",
+        "pc": "Cắt clip NV, render sẵn",
+        "vps": "voicePack theo đơn (giá/sản phẩm mới), phát render khi gọi",
+    },
 ]
 
 
@@ -283,6 +289,7 @@ def recreate_and_store(
     phase: str = "",
     consent: dict[str, Any] | None = None,
     allow_clone: bool = False,
+    order_key: str = "",
 ) -> dict[str, Any]:
     key = render_key(text, agent_id)
     dest = renders_dir / f"{key}.wav"
@@ -311,6 +318,9 @@ def recreate_and_store(
         pitch_hz=float(built.get("medianPitchHz") or 0),
         rate=float(built.get("voiceRate") or 1),
         sha256=digest,
+        purpose="close_order" if phase in {"opening", "identity", "offer", "objection", "close", "voicemail", "callback"} else "",
+        phase=phase,
+        order_key=order_key,
     )
     built["render"] = record
     return built

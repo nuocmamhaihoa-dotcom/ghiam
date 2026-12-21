@@ -13,6 +13,7 @@ from control_plane.customers import collapse
 from control_plane.vi_normalize import normalize_for_match, normalize_for_speech
 from control_plane.voice_bank import build_agent_profiles, normalize_clip, select_clip
 from control_plane.voice_enroll import clone_agent_voice, consent_allows_clone
+from control_plane.voice_market import gate_reference
 from control_plane.voice_match import semantic_score
 from control_plane.voice_tts import pause_after_question, synthesize, tts_available
 
@@ -369,6 +370,18 @@ def _best_reference(clips: list[dict[str, Any]], voice_dir: Path, *, agent_id: s
         reverse=True,
     )
     for clip in ranked:
+        if str(clip.get("role") or "agent") == "customer":
+            continue
+        gate = gate_reference(
+            duration_sec=float(clip.get("duration") or 0),
+            snr_db=float(clip.get("snrDb") or 0),
+            overlap=bool(clip.get("overlap")),
+            role=str(clip.get("role") or "agent"),
+            quality=int(clip.get("quality") or 0),
+        )
+        reasons = set(gate.get("reasons") or [])
+        if reasons & {"customer_voice_forbidden", "overlap"}:
+            continue
         path = _clip_path(voice_dir, clip)
         if path is not None:
             return path

@@ -50,7 +50,8 @@ from control_plane.call_store import (
     delete_recording_clips,
     get_voice_clip,
     get_voice_render,
-    get_voice_render_by_text,
+    list_mos_scores,
+    list_voice_renders,
     list_lessons,
     list_pc_research,
     list_voice_clips,
@@ -73,6 +74,7 @@ from control_plane.call_store import (
     shop_profile,
     upsert_lead,
     upsert_voice_render,
+    update_session_state,
 )
 from control_plane.desk_engine import finish_session, retry_block_reason
 from control_plane.customers import clean_phone, collapse, public_customer
@@ -83,6 +85,19 @@ from control_plane.pc_research import ingest_payload, mechanism_catalog, recreat
 from control_plane.vi_normalize import normalize_for_match, normalize_for_speech
 from control_plane.voice_bank import select_clip
 from control_plane.voice_live import adaptive_silence_seconds, partial_intent, semantic_end_of_turn, should_barge_in
+from control_plane.voice_market import (
+    attach_line_voice,
+    barge_in_cancels,
+    build_close_order_pack,
+    consent_challenge_phrase,
+    export_telephony_8khz,
+    gate_reference,
+    lock_session_agent,
+    market_feature_status,
+    maybe_rollback_voice_bank,
+    step_to_phase,
+    verify_consent_challenge,
+)
 from control_plane.voice_match import slot_playback_plan
 from control_plane.voice_ops import feature_status, handoff_summary, health_report, next_best_line, voicemail_script
 from control_plane.voice_recreate import plan_recreation, render_key
@@ -122,6 +137,7 @@ class ShopBody(BaseModel):
 class SessionBody(BaseModel):
     customerId: str
     purpose: str = "confirm_order"
+    agentId: str = ""
 
 
 class ReplyBody(BaseModel):
@@ -150,6 +166,16 @@ class ConsentBody(BaseModel):
     agentId: str
     agreed: bool = True
     scope: str = "clip-and-clone"
+    challengeSpoken: str = ""
+
+
+class GateBody(BaseModel):
+    durationSec: float = 0
+    snrDb: float = 0
+    speakerCount: int = 1
+    overlap: bool = False
+    role: str = "agent"
+    quality: int = 0
 
 
 class CorrectionBody(BaseModel):
@@ -282,6 +308,25 @@ def calls_start(body: SessionBody, authorization: str | None = Header(default=No
     )
     if active_script and purpose == "close_order":
         state["scriptId"] = str(active_script.get("id") or "")
+    if purpose == "close_order" and state.get("outcome") not in {"blocked", "handoff"}:
+        agent_id = collapse(body.agentId or desk.get("agentId") or "")
+        consent = get_agent_consent(settings.call_db_path, agent_id) if agent_id else None
+        pack = build_close_order_pack(
+            shop=shop,
+            customer=customer,
+            clips=list_voice_clips(settings.call_db_path, limit=5000),
+            draft=state.get("draft") or {},
+            script_rows=script_rows,
+            agent_id=agent_id,
+            voice_region=str(desk.get("voiceRegion") or ""),
+            db_path=settings.call_db_path,
+            voice_dir=_voice_dir(),
+            renders_dir=_renders_dir(),
+            consent=consent,
+            render_now=True,
+        )
+        state = lock_session_agent(state, str(pack.get("agentId") or agent_id))
+        state["voicePack"] = pack
     if state.get("outcome") == "blocked":
         raise HTTPException(status_code=409, detail=opening)
     session = create_session(
@@ -537,46 +582,65 @@ def _with_voice(session: dict[str, Any] | None) -> dict[str, Any]:
     last = turns[-1] if turns else {}
     text = str(last.get("text") or "") if last.get("role") == "agent" else ""
     clips = list_voice_clips(settings.call_db_path, limit=5000)
-    matched = select_clip(clips, text) if text else None
+    state = dict(payload.get("state") or {})
+    desk = desk_settings(settings.call_db_path)
+    agent_id = collapse(state.get("agentId") or desk.get("agentId") or "")
+    purpose = str(payload.get("purpose") or "")
+    draft = dict(state.get("draft") or {})
+    pack = state.get("voicePack") if isinstance(state.get("voicePack"), dict) else None
+    tts = tts_available()
+    consent = get_agent_consent(settings.call_db_path, agent_id) if agent_id else None
+    phase = step_to_phase(str(state.get("step") or ""))
+    bound: dict[str, Any] = {}
+    if text:
+        bound = attach_line_voice(
+            text,
+            pack,
+            clips=clips,
+            agent_id=agent_id,
+            phase=phase if purpose == "close_order" else "",
+            order=draft,
+            db_path=settings.call_db_path,
+            voice_dir=_voice_dir(),
+            renders_dir=_renders_dir(),
+            consent=consent,
+            tts_ready=bool(tts.get("available")),
+        )
+    matched = select_clip(clips, text, agent_id=agent_id, phase=phase) if text else None
     if matched is None and text:
         matched = match_voice_clip(clips, text)
     rate = voice_rate(clips)
-    tts = tts_available()
-    plan = slot_playback_plan(text, matched, payload.get("customer") if isinstance(payload.get("customer"), dict) else {})
-    recreate = plan_recreation(text, clips) if text else {}
-    cached = get_voice_render_by_text(settings.call_db_path, str(recreate.get("textNorm") or ""), str(recreate.get("agentId") or "")) if text else None
-    source = "clip" if matched else ("tts-local" if tts.get("available") else "tts")
-    if cached:
-        source = "recreate"
-    elif text and float(recreate.get("coverage") or 0) >= 0.99 and int(recreate.get("gapCount") or 0) == 0:
-        built = recreate_and_store(
-            settings.call_db_path,
-            _voice_dir(),
-            _renders_dir(),
-            text=text,
-            clips=clips,
-            agent_id=str(recreate.get("agentId") or ""),
-        )
-        if built.get("ok"):
-            cached = built.get("render") or cached
-            source = "recreate"
+    plan = slot_playback_plan(text, matched, draft)
+    recreate = bound.get("recreate") or (plan_recreation(text, clips, agent_id=agent_id, phase=phase) if text else {})
+    render_id = str(bound.get("renderId") or "")
+    source = str(bound.get("source") or ("clip" if matched else ("tts-local" if tts.get("available") else "tts")))
     payload["voice"] = {
-        "clipId": (matched or {}).get("id") or "",
+        "clipId": str(bound.get("clipId") or (matched or {}).get("id") or ""),
         "rate": rate,
         "source": source,
         "clipCount": len(clips),
-        "ttsText": normalize_for_speech(plan.get("text") or text) if text else "",
+        "ttsText": normalize_for_speech(str(bound.get("text") or plan.get("text") or text)) if text else "",
         "ttsReady": bool(tts.get("available")),
-        "slots": plan.get("slots") or {},
+        "slots": bound.get("slots") or plan.get("slots") or {},
         "keepPriceFromOrder": True,
-        "renderId": str((cached or {}).get("id") or ""),
-        "recreate": {
-            "coverage": float(recreate.get("coverage") or 0),
-            "engineHint": str(recreate.get("engineHint") or ""),
-            "gapCount": int(recreate.get("gapCount") or 0),
-            "clipUnits": int(recreate.get("clipCount") or 0),
-            "medianPitchHz": float(recreate.get("medianPitchHz") or 0),
+        "renderId": render_id,
+        "agentId": agent_id or str(bound.get("agentId") or ""),
+        "locked": bool(state.get("voiceLocked") or bound.get("locked")),
+        "telephonyName": str(bound.get("telephonyName") or ""),
+        "pack": {
+            "orderKey": str((pack or {}).get("orderKey") or ""),
+            "lineCount": int((pack or {}).get("lineCount") or 0),
+            "rendered": int((pack or {}).get("rendered") or 0),
+            "purpose": str((pack or {}).get("purpose") or purpose),
         },
+        "recreate": {
+            "coverage": float((recreate or {}).get("coverage") or 0),
+            "engineHint": str((recreate or {}).get("engineHint") or ""),
+            "gapCount": int((recreate or {}).get("gapCount") or 0),
+            "clipUnits": int((recreate or {}).get("clipUnits") or (recreate or {}).get("clipCount") or 0),
+            "medianPitchHz": float((recreate or {}).get("medianPitchHz") or 0),
+        },
+        "bargeIn": barge_in_cancels(speaking=True, customer_speech=True),
     }
     try:
         add_playback_log(
@@ -765,7 +829,30 @@ def calls_voice_status(authorization: str | None = Header(default=None)) -> dict
 def calls_voice_features(authorization: str | None = Header(default=None)) -> dict[str, Any]:
     _auth(authorization)
     _ready()
-    return feature_status()
+    status = feature_status()
+    market = market_feature_status()
+    return {**status, "market": market}
+
+
+@router.get("/v1/calls/voice/market")
+def calls_voice_market(authorization: str | None = Header(default=None)) -> dict[str, Any]:
+    _auth(authorization)
+    _ready()
+    return market_feature_status()
+
+
+@router.post("/v1/calls/voice/gate")
+def calls_voice_gate(body: GateBody, authorization: str | None = Header(default=None)) -> dict[str, Any]:
+    _auth(authorization)
+    _ready()
+    return gate_reference(
+        duration_sec=body.durationSec,
+        snr_db=body.snrDb,
+        speaker_count=body.speakerCount,
+        overlap=body.overlap,
+        role=body.role,
+        quality=body.quality,
+    )
 
 
 @router.get("/v1/calls/voice/mechanisms")
@@ -883,6 +970,70 @@ def calls_render_audio(render_id: str, authorization: str | None = Header(defaul
     return FileResponse(path, media_type="audio/wav", filename=path.name)
 
 
+@router.get("/v1/calls/voice/renders/{render_id}/telephony")
+def calls_render_telephony(render_id: str, authorization: str | None = Header(default=None)) -> FileResponse:
+    _auth(authorization)
+    _ready()
+    render = get_voice_render(settings.call_db_path, render_id)
+    if render is None or not render.get("storedName"):
+        raise HTTPException(status_code=404, detail="Không thấy câu đã tái tạo.")
+    src = _renders_dir() / Path(str(render["storedName"])).name
+    if not src.is_file() or src.parent != _renders_dir():
+        raise HTTPException(status_code=404, detail="File tái tạo không còn trên VPS.")
+    dest = src.with_name(src.stem + "-8k.wav")
+    if not dest.is_file():
+        if not export_telephony_8khz(src, dest):
+            raise HTTPException(status_code=503, detail="Chưa xuất được bản 8 kHz. Cần ffmpeg trên máy.")
+    return FileResponse(dest, media_type="audio/wav", filename=dest.name)
+
+
+@router.get("/v1/calls/voice/renders")
+def calls_list_renders(
+    orderKey: str = "",
+    authorization: str | None = Header(default=None),
+) -> dict[str, Any]:
+    _auth(authorization)
+    _ready()
+    items = list_voice_renders(settings.call_db_path, order_key=orderKey)
+    return {"count": len(items), "items": items}
+
+
+@router.post("/v1/calls/sessions/{session_id}/voice-pack")
+def calls_session_voice_pack(session_id: str, authorization: str | None = Header(default=None)) -> dict[str, Any]:
+    _auth(authorization)
+    _ready()
+    session = get_session(settings.call_db_path, session_id)
+    if session is None:
+        raise HTTPException(status_code=404, detail="Không thấy phiên gọi.")
+    if session.get("purpose") != "close_order":
+        raise HTTPException(status_code=409, detail="Chỉ gắn giọng tái tạo cho cuộc chốt đơn mới.")
+    customer = customer_by_id(str(session.get("customerId") or ""))
+    if customer is None:
+        raise HTTPException(status_code=404, detail="Không thấy khách của phiên gọi.")
+    state = dict(session.get("state") or {})
+    desk = desk_settings(settings.call_db_path)
+    agent_id = collapse(state.get("agentId") or desk.get("agentId") or "")
+    consent = get_agent_consent(settings.call_db_path, agent_id) if agent_id else None
+    pack = build_close_order_pack(
+        shop=shop_profile(settings.call_db_path),
+        customer=customer,
+        clips=list_voice_clips(settings.call_db_path, limit=5000),
+        draft=state.get("draft") or {},
+        script_rows=(get_active_script(settings.call_db_path) or {}).get("rows"),
+        agent_id=agent_id,
+        voice_region=str(desk.get("voiceRegion") or ""),
+        db_path=settings.call_db_path,
+        voice_dir=_voice_dir(),
+        renders_dir=_renders_dir(),
+        consent=consent,
+        render_now=True,
+    )
+    state = lock_session_agent(state, str(pack.get("agentId") or agent_id))
+    state["voicePack"] = pack
+    saved = update_session_state(settings.call_db_path, session_id, state)
+    return _with_voice(saved)
+
+
 @router.get("/v1/calls/voice/health")
 def calls_voice_health(authorization: str | None = Header(default=None)) -> dict[str, Any]:
     _auth(authorization)
@@ -895,9 +1046,21 @@ def calls_voice_health(authorization: str | None = Header(default=None)) -> dict
 def calls_voice_consent(body: ConsentBody, authorization: str | None = Header(default=None)) -> dict[str, Any]:
     _auth(authorization)
     _ready()
-    saved = save_agent_consent(settings.call_db_path, body.agentId, agreed=body.agreed, scope=body.scope)
-    add_voice_audit(settings.call_db_path, "consent", f"{body.agentId}:{body.agreed}")
-    return saved
+    phrase = consent_challenge_phrase()
+    spoken = collapse(body.challengeSpoken)
+    challenge_ok = verify_consent_challenge(spoken) if spoken else False
+    if body.agreed and spoken and not challenge_ok:
+        raise HTTPException(status_code=400, detail="Câu xác nhận consent chưa đủ. NV phải đọc câu cửa hàng đưa.")
+    saved = save_agent_consent(
+        settings.call_db_path,
+        body.agentId,
+        agreed=body.agreed,
+        scope=body.scope,
+        challenge_phrase=phrase if spoken else "",
+        challenge_ok=challenge_ok,
+    )
+    add_voice_audit(settings.call_db_path, "consent", f"{body.agentId}:{body.agreed}:challenge={challenge_ok}")
+    return {**saved, "challengePhrase": phrase, "challengeOk": challenge_ok}
 
 
 @router.post("/v1/calls/voice/corrections")
@@ -911,7 +1074,10 @@ def calls_voice_correction(body: CorrectionBody, authorization: str | None = Hea
 def calls_voice_mos(body: MosBody, authorization: str | None = Header(default=None)) -> dict[str, Any]:
     _auth(authorization)
     _ready()
-    return add_mos_score(settings.call_db_path, body.clipId, body.score, body.note)
+    saved = add_mos_score(settings.call_db_path, body.clipId, body.score, body.note)
+    scores = list_mos_scores(settings.call_db_path, clip_id=body.clipId)
+    rollback = maybe_rollback_voice_bank(settings.call_audio_dir / "voice-bank.json", scores)
+    return {**saved, "rollback": rollback}
 
 
 @router.get("/v1/calls/voice/next-line")
