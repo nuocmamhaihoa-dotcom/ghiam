@@ -92,9 +92,64 @@ def init_db(db_path: Path) -> None:
               source TEXT NOT NULL DEFAULT '',
               created_at TEXT NOT NULL
             );
+            CREATE TABLE IF NOT EXISTS desk_settings (
+              id INTEGER PRIMARY KEY CHECK (id = 1),
+              payload TEXT NOT NULL,
+              updated_at TEXT NOT NULL
+            );
+            CREATE TABLE IF NOT EXISTS desk_leads (
+              customer_id TEXT PRIMARY KEY,
+              phone TEXT NOT NULL DEFAULT '',
+              status TEXT NOT NULL DEFAULT 'new',
+              attempts INTEGER NOT NULL DEFAULT 0,
+              last_outcome TEXT NOT NULL DEFAULT '',
+              last_session_id TEXT NOT NULL DEFAULT '',
+              last_attempt_at TEXT NOT NULL DEFAULT '',
+              next_attempt_at TEXT NOT NULL DEFAULT '',
+              enrolled_at TEXT NOT NULL,
+              updated_at TEXT NOT NULL
+            );
+            CREATE TABLE IF NOT EXISTS desk_orders (
+              id TEXT PRIMARY KEY,
+              customer_id TEXT NOT NULL,
+              phone TEXT NOT NULL DEFAULT '',
+              name TEXT NOT NULL DEFAULT '',
+              product TEXT NOT NULL DEFAULT '',
+              price TEXT NOT NULL DEFAULT '',
+              status TEXT NOT NULL DEFAULT 'draft',
+              session_id TEXT NOT NULL DEFAULT '',
+              created_at TEXT NOT NULL,
+              updated_at TEXT NOT NULL
+            );
+            CREATE TABLE IF NOT EXISTS desk_followups (
+              id TEXT PRIMARY KEY,
+              customer_id TEXT NOT NULL DEFAULT '',
+              phone TEXT NOT NULL DEFAULT '',
+              channel TEXT NOT NULL,
+              body TEXT NOT NULL,
+              status TEXT NOT NULL DEFAULT 'draft',
+              session_id TEXT NOT NULL DEFAULT '',
+              created_at TEXT NOT NULL
+            );
+            CREATE TABLE IF NOT EXISTS desk_handoffs (
+              id TEXT PRIMARY KEY,
+              session_id TEXT NOT NULL,
+              customer_id TEXT NOT NULL DEFAULT '',
+              summary TEXT NOT NULL,
+              created_at TEXT NOT NULL
+            );
+            CREATE TABLE IF NOT EXISTS desk_scores (
+              id TEXT PRIMARY KEY,
+              session_id TEXT NOT NULL DEFAULT '',
+              recording_id TEXT NOT NULL DEFAULT '',
+              score INTEGER NOT NULL DEFAULT 0,
+              detail_json TEXT NOT NULL DEFAULT '{}',
+              created_at TEXT NOT NULL
+            );
             CREATE INDEX IF NOT EXISTS idx_call_turns_session ON call_turns(session_id);
             CREATE INDEX IF NOT EXISTS idx_call_attempts_phone ON call_attempts(phone, purpose, at);
             CREATE INDEX IF NOT EXISTS idx_call_sessions_customer ON call_sessions(customer_id, updated_at);
+            CREATE INDEX IF NOT EXISTS idx_desk_leads_status ON desk_leads(status, next_attempt_at);
             """
         )
         row = conn.execute("SELECT id FROM shop_profile WHERE id = 1").fetchone()
@@ -421,11 +476,12 @@ def add_playbook_line(db_path: Path, kind: str, text: str, source: str) -> None:
             conn.commit()
 
 
-def list_playbook(db_path: Path) -> list[dict[str, str]]:
+def list_playbook(db_path: Path, limit: int = 500) -> list[dict[str, str]]:
     init_db(db_path)
     with connect(db_path) as conn:
         rows = conn.execute(
-            "SELECT id, kind, text, source, created_at FROM playbook_lines ORDER BY id DESC"
+            "SELECT id, kind, text, source, created_at FROM playbook_lines ORDER BY id DESC LIMIT ?",
+            (max(1, int(limit)),),
         ).fetchall()
     return [
         {
@@ -459,6 +515,384 @@ def overview_counts(db_path: Path) -> dict[str, int]:
         "confirmed": int(confirmed),
         "openSessions": int(open_sessions),
         "dnc": int(dnc),
+    }
+
+
+DEFAULT_DESK_SETTINGS = {
+    "maxAttempts": 3,
+    "retryMinutes": 30,
+    "hourStart": 8,
+    "hourEnd": 21,
+    "autoEnroll": True,
+    "voiceRegion": "bac",
+    "speakAloud": True,
+    "bargeIn": True,
+    "followupChannel": "sms",
+}
+
+
+def desk_settings(db_path: Path) -> dict[str, Any]:
+    init_db(db_path)
+    with connect(db_path) as conn:
+        row = conn.execute("SELECT payload FROM desk_settings WHERE id = 1").fetchone()
+        if row is None:
+            payload = dict(DEFAULT_DESK_SETTINGS)
+            conn.execute(
+                "INSERT INTO desk_settings (id, payload, updated_at) VALUES (1, ?, ?)",
+                (json.dumps(payload, ensure_ascii=False), utcnow()),
+            )
+            conn.commit()
+            return payload
+    try:
+        stored = json.loads(row["payload"])
+    except json.JSONDecodeError:
+        stored = {}
+    merged = dict(DEFAULT_DESK_SETTINGS)
+    if isinstance(stored, dict):
+        merged.update(stored)
+    return merged
+
+
+def save_desk_settings(db_path: Path, patch: dict[str, Any]) -> dict[str, Any]:
+    current = desk_settings(db_path)
+    for key, value in patch.items():
+        if key not in DEFAULT_DESK_SETTINGS:
+            continue
+        current[key] = value
+    current["maxAttempts"] = max(1, min(8, int(current.get("maxAttempts") or 3)))
+    current["retryMinutes"] = max(5, min(24 * 60, int(current.get("retryMinutes") or 30)))
+    current["hourStart"] = max(0, min(23, int(current.get("hourStart") or 8)))
+    current["hourEnd"] = max(1, min(24, int(current.get("hourEnd") or 21)))
+    current["autoEnroll"] = bool(current.get("autoEnroll"))
+    current["speakAloud"] = bool(current.get("speakAloud"))
+    current["bargeIn"] = bool(current.get("bargeIn"))
+    region = collapse(str(current.get("voiceRegion") or "bac")).lower()
+    current["voiceRegion"] = region if region in {"bac", "trung", "nam"} else "bac"
+    channel = collapse(str(current.get("followupChannel") or "sms")).lower()
+    current["followupChannel"] = channel if channel in {"sms", "zalo"} else "sms"
+    stamp = utcnow()
+    with connect(db_path) as conn:
+        conn.execute(
+            """
+            INSERT INTO desk_settings (id, payload, updated_at) VALUES (1, ?, ?)
+            ON CONFLICT(id) DO UPDATE SET payload = excluded.payload, updated_at = excluded.updated_at
+            """,
+            (json.dumps(current, ensure_ascii=False), stamp),
+        )
+        conn.commit()
+    return current
+
+
+def upsert_lead(
+    db_path: Path,
+    customer_id: str,
+    phone: str,
+    *,
+    status: str | None = None,
+    attempts: int | None = None,
+    last_outcome: str | None = None,
+    last_session_id: str | None = None,
+    last_attempt_at: str | None = None,
+    next_attempt_at: str | None = None,
+) -> dict[str, Any]:
+    init_db(db_path)
+    stamp = utcnow()
+    with connect(db_path) as conn:
+        row = conn.execute("SELECT * FROM desk_leads WHERE customer_id = ?", (customer_id,)).fetchone()
+        if row is None:
+            conn.execute(
+                """
+                INSERT INTO desk_leads
+                  (customer_id, phone, status, attempts, last_outcome, last_session_id,
+                   last_attempt_at, next_attempt_at, enrolled_at, updated_at)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                (
+                    customer_id,
+                    clean_phone(phone),
+                    status or "new",
+                    int(attempts or 0),
+                    last_outcome or "",
+                    last_session_id or "",
+                    last_attempt_at or "",
+                    next_attempt_at or "",
+                    stamp,
+                    stamp,
+                ),
+            )
+        else:
+            conn.execute(
+                """
+                UPDATE desk_leads SET
+                  phone = ?,
+                  status = ?,
+                  attempts = ?,
+                  last_outcome = ?,
+                  last_session_id = ?,
+                  last_attempt_at = ?,
+                  next_attempt_at = ?,
+                  updated_at = ?
+                WHERE customer_id = ?
+                """,
+                (
+                    clean_phone(phone) or row["phone"],
+                    status if status is not None else row["status"],
+                    int(attempts if attempts is not None else row["attempts"]),
+                    last_outcome if last_outcome is not None else row["last_outcome"],
+                    last_session_id if last_session_id is not None else row["last_session_id"],
+                    last_attempt_at if last_attempt_at is not None else row["last_attempt_at"],
+                    next_attempt_at if next_attempt_at is not None else row["next_attempt_at"],
+                    stamp,
+                    customer_id,
+                ),
+            )
+        conn.commit()
+    return get_lead(db_path, customer_id) or {}
+
+
+def get_lead(db_path: Path, customer_id: str) -> dict[str, Any] | None:
+    init_db(db_path)
+    with connect(db_path) as conn:
+        row = conn.execute("SELECT * FROM desk_leads WHERE customer_id = ?", (customer_id,)).fetchone()
+    return _lead(row) if row else None
+
+
+def list_leads(db_path: Path) -> list[dict[str, Any]]:
+    init_db(db_path)
+    with connect(db_path) as conn:
+        rows = conn.execute("SELECT * FROM desk_leads ORDER BY updated_at DESC").fetchall()
+    return [_lead(row) for row in rows]
+
+
+def save_order(db_path: Path, payload: dict[str, Any]) -> dict[str, Any]:
+    init_db(db_path)
+    order_id = str(payload.get("id") or uuid.uuid4().hex)
+    stamp = utcnow()
+    with connect(db_path) as conn:
+        conn.execute(
+            """
+            INSERT INTO desk_orders
+              (id, customer_id, phone, name, product, price, status, session_id, created_at, updated_at)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            ON CONFLICT(id) DO UPDATE SET
+              status = excluded.status,
+              updated_at = excluded.updated_at
+            """,
+            (
+                order_id,
+                str(payload.get("customerId") or ""),
+                clean_phone(str(payload.get("phone") or "")),
+                collapse(str(payload.get("name") or ""))[:160],
+                collapse(str(payload.get("product") or ""))[:240],
+                collapse(str(payload.get("price") or ""))[:40],
+                str(payload.get("status") or "draft"),
+                str(payload.get("sessionId") or ""),
+                str(payload.get("createdAt") or stamp),
+                stamp,
+            ),
+        )
+        conn.commit()
+    return get_order(db_path, order_id) or {}
+
+
+def get_order(db_path: Path, order_id: str) -> dict[str, Any] | None:
+    init_db(db_path)
+    with connect(db_path) as conn:
+        row = conn.execute("SELECT * FROM desk_orders WHERE id = ?", (order_id,)).fetchone()
+    return _order(row) if row else None
+
+
+def list_orders(db_path: Path, limit: int = 100) -> list[dict[str, Any]]:
+    init_db(db_path)
+    with connect(db_path) as conn:
+        rows = conn.execute(
+            "SELECT * FROM desk_orders ORDER BY created_at DESC LIMIT ?",
+            (max(1, int(limit)),),
+        ).fetchall()
+    return [_order(row) for row in rows]
+
+
+def save_followup(db_path: Path, payload: dict[str, Any]) -> dict[str, Any]:
+    init_db(db_path)
+    follow_id = uuid.uuid4().hex
+    stamp = utcnow()
+    with connect(db_path) as conn:
+        conn.execute(
+            """
+            INSERT INTO desk_followups
+              (id, customer_id, phone, channel, body, status, session_id, created_at)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+            """,
+            (
+                follow_id,
+                str(payload.get("customerId") or ""),
+                clean_phone(str(payload.get("phone") or "")),
+                str(payload.get("channel") or "sms"),
+                collapse(str(payload.get("body") or ""))[:500],
+                str(payload.get("status") or "draft"),
+                str(payload.get("sessionId") or ""),
+                stamp,
+            ),
+        )
+        conn.commit()
+    return {
+        "id": follow_id,
+        "customerId": str(payload.get("customerId") or ""),
+        "phone": clean_phone(str(payload.get("phone") or "")),
+        "channel": str(payload.get("channel") or "sms"),
+        "body": collapse(str(payload.get("body") or ""))[:500],
+        "status": str(payload.get("status") or "draft"),
+        "sessionId": str(payload.get("sessionId") or ""),
+        "createdAt": stamp,
+    }
+
+
+def list_followups(db_path: Path, limit: int = 50) -> list[dict[str, Any]]:
+    init_db(db_path)
+    with connect(db_path) as conn:
+        rows = conn.execute(
+            "SELECT * FROM desk_followups ORDER BY created_at DESC LIMIT ?",
+            (max(1, int(limit)),),
+        ).fetchall()
+    return [
+        {
+            "id": row["id"],
+            "customerId": row["customer_id"],
+            "phone": row["phone"],
+            "channel": row["channel"],
+            "body": row["body"],
+            "status": row["status"],
+            "sessionId": row["session_id"],
+            "createdAt": row["created_at"],
+        }
+        for row in rows
+    ]
+
+
+def save_handoff(db_path: Path, session_id: str, customer_id: str, summary: str) -> dict[str, Any]:
+    init_db(db_path)
+    handoff_id = uuid.uuid4().hex
+    stamp = utcnow()
+    with connect(db_path) as conn:
+        conn.execute(
+            """
+            INSERT INTO desk_handoffs (id, session_id, customer_id, summary, created_at)
+            VALUES (?, ?, ?, ?, ?)
+            """,
+            (handoff_id, session_id, customer_id, collapse(summary)[:1200], stamp),
+        )
+        conn.commit()
+    return {
+        "id": handoff_id,
+        "sessionId": session_id,
+        "customerId": customer_id,
+        "summary": collapse(summary)[:1200],
+        "createdAt": stamp,
+    }
+
+
+def list_handoffs(db_path: Path, limit: int = 30) -> list[dict[str, Any]]:
+    init_db(db_path)
+    with connect(db_path) as conn:
+        rows = conn.execute(
+            "SELECT * FROM desk_handoffs ORDER BY created_at DESC LIMIT ?",
+            (max(1, int(limit)),),
+        ).fetchall()
+    return [
+        {
+            "id": row["id"],
+            "sessionId": row["session_id"],
+            "customerId": row["customer_id"],
+            "summary": row["summary"],
+            "createdAt": row["created_at"],
+        }
+        for row in rows
+    ]
+
+
+def save_score(
+    db_path: Path,
+    *,
+    session_id: str,
+    recording_id: str,
+    score: int,
+    detail: dict[str, Any],
+) -> dict[str, Any]:
+    init_db(db_path)
+    score_id = uuid.uuid4().hex
+    stamp = utcnow()
+    with connect(db_path) as conn:
+        conn.execute(
+            """
+            INSERT INTO desk_scores (id, session_id, recording_id, score, detail_json, created_at)
+            VALUES (?, ?, ?, ?, ?, ?)
+            """,
+            (score_id, session_id, recording_id, int(score), json.dumps(detail, ensure_ascii=False), stamp),
+        )
+        conn.commit()
+    return {
+        "id": score_id,
+        "sessionId": session_id,
+        "recordingId": recording_id,
+        "score": int(score),
+        "detail": detail,
+        "createdAt": stamp,
+    }
+
+
+def list_scores(db_path: Path, limit: int = 30) -> list[dict[str, Any]]:
+    init_db(db_path)
+    with connect(db_path) as conn:
+        rows = conn.execute(
+            "SELECT * FROM desk_scores ORDER BY created_at DESC LIMIT ?",
+            (max(1, int(limit)),),
+        ).fetchall()
+    items: list[dict[str, Any]] = []
+    for row in rows:
+        try:
+            detail = json.loads(row["detail_json"] or "{}")
+        except json.JSONDecodeError:
+            detail = {}
+        items.append(
+            {
+                "id": row["id"],
+                "sessionId": row["session_id"],
+                "recordingId": row["recording_id"],
+                "score": int(row["score"]),
+                "detail": detail,
+                "createdAt": row["created_at"],
+            }
+        )
+    return items
+
+
+def _lead(row: sqlite3.Row) -> dict[str, Any]:
+    return {
+        "customerId": row["customer_id"],
+        "phone": row["phone"],
+        "status": row["status"],
+        "attempts": int(row["attempts"]),
+        "lastOutcome": row["last_outcome"],
+        "lastSessionId": row["last_session_id"],
+        "lastAttemptAt": row["last_attempt_at"],
+        "nextAttemptAt": row["next_attempt_at"],
+        "enrolledAt": row["enrolled_at"],
+        "updatedAt": row["updated_at"],
+    }
+
+
+def _order(row: sqlite3.Row) -> dict[str, Any]:
+    return {
+        "id": row["id"],
+        "customerId": row["customer_id"],
+        "phone": row["phone"],
+        "name": row["name"],
+        "product": row["product"],
+        "price": row["price"],
+        "status": row["status"],
+        "sessionId": row["session_id"],
+        "createdAt": row["created_at"],
+        "updatedAt": row["updated_at"],
     }
 
 

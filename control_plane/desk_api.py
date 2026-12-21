@@ -1,4 +1,4 @@
-"""API bàn gọi đơn giản: dán bảng khách, danh sách, tổng quan nghiên cứu AI."""
+"""API bàn gọi: chiến dịch, danh sách, báo cáo, mô phỏng, đơn nháp."""
 
 from __future__ import annotations
 
@@ -10,17 +10,39 @@ from fastapi import APIRouter, Header, HTTPException
 from pydantic import BaseModel, Field
 
 from control_plane import db
-from control_plane.call_close import missing_close_fields
+from control_plane.call_close import detect_line_event, missing_close_fields
 from control_plane.call_store import (
+    add_dnc,
+    desk_settings,
+    get_lead,
+    get_order,
     init_db as init_call_db,
     latest_outcomes,
+    list_dnc,
+    list_followups,
+    list_handoffs,
+    list_leads,
+    list_orders,
     list_playbook,
     list_recordings,
+    list_scores,
     on_dnc,
     overview_counts,
+    save_desk_settings,
+    save_order,
     shop_profile,
+    upsert_lead,
 )
 from control_plane.customers import clean_phone, collapse, ingest_customers, public_customer
+from control_plane.desk_engine import (
+    apply_lead_outcome,
+    campaign_report,
+    due_for_call,
+    enroll_lead,
+    retry_block_reason,
+    simulate_script,
+    status_label,
+)
 from control_plane.desk_parse import parse_desk_paste
 from control_plane.settings import settings
 
@@ -53,8 +75,21 @@ def utcnow() -> str:
     return datetime.now(timezone.utc).isoformat()
 
 
-def public_lead(row: dict[str, Any], last_outcome: str = "") -> dict[str, Any]:
+def _customer_map() -> dict[str, dict[str, Any]]:
+    found: dict[str, dict[str, Any]] = {}
+    for row in db.iter_customers(settings.db_path):
+        found[str(row.get("id") or "")] = row
+    return found
+
+
+def public_lead(row: dict[str, Any], last_outcome: str = "", lead: dict[str, Any] | None = None) -> dict[str, Any]:
     base = public_customer(row)
+    state = lead or {}
+    status = str(state.get("status") or ("queued" if not last_outcome else last_outcome) or "new")
+    if last_outcome and status in {"new", "queued", ""}:
+        status = last_outcome
+    settings_row = desk_settings(settings.call_db_path)
+    block = retry_block_reason(state, settings_row) if state else ""
     return {
         "id": base.get("id") or "",
         "phone": base.get("phone") or "",
@@ -62,7 +97,13 @@ def public_lead(row: dict[str, Any], last_outcome: str = "") -> dict[str, Any]:
         "product": base.get("orderContent") or "",
         "price": base.get("codAmount") or "",
         "missing": missing_close_fields(row),
-        "lastOutcome": last_outcome,
+        "lastOutcome": last_outcome or str(state.get("lastOutcome") or ""),
+        "status": status,
+        "statusLabel": status_label(status),
+        "attempts": int(state.get("attempts") or 0),
+        "nextAttemptAt": state.get("nextAttemptAt") or "",
+        "blockReason": block,
+        "canCall": not missing_close_fields(row) and not block and status not in {"stopped", "interested", "ordered", "declined"},
     }
 
 
@@ -70,12 +111,38 @@ class ImportBody(BaseModel):
     text: str = Field(default="", max_length=2_000_000)
 
 
-@router.get("/v1/desk/leads")
-def desk_leads(authorization: str | None = Header(default=None)) -> dict[str, Any]:
-    _auth(authorization)
-    _ready()
+class SettingsBody(BaseModel):
+    maxAttempts: int | None = None
+    retryMinutes: int | None = None
+    hourStart: int | None = None
+    hourEnd: int | None = None
+    autoEnroll: bool | None = None
+    voiceRegion: str | None = None
+    speakAloud: bool | None = None
+    bargeIn: bool | None = None
+    followupChannel: str | None = None
+
+
+class EventBody(BaseModel):
+    event: str
+    note: str = ""
+
+
+class PhoneBody(BaseModel):
+    phone: str
+    reason: str = ""
+
+
+class SimulateBody(BaseModel):
+    customerId: str = ""
+
+
+def _enriched_leads() -> list[dict[str, Any]]:
     outcomes = latest_outcomes(settings.call_db_path)
+    stored = {row["customerId"]: row for row in list_leads(settings.call_db_path)}
+    desk = desk_settings(settings.call_db_path)
     items: list[dict[str, Any]] = []
+    rows = []
     for row in db.iter_customers(settings.db_path):
         phone = clean_phone(row.get("phone"))
         if not phone:
@@ -84,11 +151,25 @@ def desk_leads(authorization: str | None = Header(default=None)) -> dict[str, An
             continue
         if not collapse(row.get("orderContent")) and not collapse(row.get("codAmount")):
             continue
-        outcome = outcomes.get(row["id"], "")
-        items.append(public_lead(row, outcome))
-        if len(items) >= LIST_LIMIT:
+        rows.append(row)
+        if len(rows) >= LIST_LIMIT:
             break
-    items.sort(key=lambda r: (bool(r["missing"]), r["phone"]))
+    if desk.get("autoEnroll"):
+        for row in rows:
+            enroll_lead(settings.call_db_path, row["id"], clean_phone(row.get("phone")))
+        stored = {item["customerId"]: item for item in list_leads(settings.call_db_path)}
+    for row in rows:
+        lead = stored.get(row["id"])
+        items.append(public_lead(row, outcomes.get(row["id"], ""), lead))
+    items.sort(key=lambda r: (not r["canCall"], r["phone"]))
+    return items
+
+
+@router.get("/v1/desk/leads")
+def desk_leads(authorization: str | None = Header(default=None)) -> dict[str, Any]:
+    _auth(authorization)
+    _ready()
+    items = _enriched_leads()
     return {"count": len(items), "items": items}
 
 
@@ -111,8 +192,18 @@ def desk_import(body: ImportBody, authorization: str | None = Header(default=Non
             }
 
     summary, preview = ingest_customers(settings.db_path, incoming(), now)
+    desk = desk_settings(settings.call_db_path)
+    enrolled = 0
+    if desk.get("autoEnroll"):
+        phones = {phone for phone, _name, _product, _price in parsed}
+        for row in db.iter_customers(settings.db_path):
+            phone = clean_phone(row.get("phone"))
+            if phone in phones:
+                enroll_lead(settings.call_db_path, row["id"], phone)
+                enrolled += 1
     return {
         "parsed": len(parsed),
+        "enrolled": enrolled,
         "summary": summary,
         "preview": [public_lead(row) for row in preview[:30]],
     }
@@ -122,13 +213,184 @@ def desk_import(body: ImportBody, authorization: str | None = Header(default=Non
 def desk_research(authorization: str | None = Header(default=None)) -> dict[str, Any]:
     _auth(authorization)
     _ready()
-    shop = shop_profile(settings.call_db_path)
-    counts = overview_counts(settings.call_db_path)
-    recordings = list_recordings(settings.call_db_path, limit=20)
-    playbook = list_playbook(settings.call_db_path, limit=40)
     return {
-        "shop": shop,
-        "counts": counts,
-        "recordings": recordings,
-        "playbook": playbook,
+        "shop": shop_profile(settings.call_db_path),
+        "counts": overview_counts(settings.call_db_path),
+        "recordings": list_recordings(settings.call_db_path, limit=20),
+        "playbook": list_playbook(settings.call_db_path, limit=40),
+        "scores": list_scores(settings.call_db_path, limit=12),
+        "handoffs": list_handoffs(settings.call_db_path, limit=8),
     }
+
+
+@router.get("/v1/desk/settings")
+def desk_get_settings(authorization: str | None = Header(default=None)) -> dict[str, Any]:
+    _auth(authorization)
+    _ready()
+    return desk_settings(settings.call_db_path)
+
+
+@router.put("/v1/desk/settings")
+def desk_put_settings(body: SettingsBody, authorization: str | None = Header(default=None)) -> dict[str, Any]:
+    _auth(authorization)
+    _ready()
+    patch = {key: value for key, value in body.model_dump().items() if value is not None}
+    return save_desk_settings(settings.call_db_path, patch)
+
+
+@router.get("/v1/desk/report")
+def desk_report(authorization: str | None = Header(default=None)) -> dict[str, Any]:
+    _auth(authorization)
+    _ready()
+    items = _enriched_leads()
+    return {"report": campaign_report(items), "settings": desk_settings(settings.call_db_path)}
+
+
+@router.post("/v1/desk/leads/{customer_id}/event")
+def desk_lead_event(
+    customer_id: str,
+    body: EventBody,
+    authorization: str | None = Header(default=None),
+) -> dict[str, Any]:
+    _auth(authorization)
+    _ready()
+    customers = _customer_map()
+    row = customers.get(customer_id)
+    if row is None:
+        raise HTTPException(status_code=404, detail="Không thấy khách.")
+    event = collapse(body.event)
+    detected = detect_line_event(body.note or event) or event
+    if detected not in {"no_answer", "voicemail", "busy", "callback"}:
+        raise HTTPException(status_code=400, detail="Sự kiện không hợp lệ.")
+    phone = clean_phone(row.get("phone"))
+    lead = apply_lead_outcome(
+        settings.call_db_path,
+        customer_id=customer_id,
+        phone=phone,
+        outcome=detected,
+        increment_attempt=True,
+    )
+    return public_lead(row, detected, lead)
+
+
+@router.post("/v1/desk/campaign/next")
+def desk_next(authorization: str | None = Header(default=None)) -> dict[str, Any]:
+    _auth(authorization)
+    _ready()
+    desk = desk_settings(settings.call_db_path)
+    for item in _enriched_leads():
+        lead = get_lead(settings.call_db_path, item["id"]) or {
+            "status": item["status"],
+            "attempts": item["attempts"],
+            "nextAttemptAt": item["nextAttemptAt"],
+            "phone": item["phone"],
+            "product": item["product"],
+            "price": item["price"],
+        }
+        lead = dict(lead)
+        lead["product"] = item["product"]
+        lead["price"] = item["price"]
+        if item["canCall"] and due_for_call(lead, desk):
+            return {"customerId": item["id"], "lead": item}
+    raise HTTPException(status_code=404, detail="Không còn khách đến hạn gọi.")
+
+
+@router.get("/v1/desk/orders")
+def desk_orders(authorization: str | None = Header(default=None)) -> dict[str, Any]:
+    _auth(authorization)
+    _ready()
+    items = list_orders(settings.call_db_path)
+    return {"count": len(items), "items": items}
+
+
+@router.post("/v1/desk/orders/{order_id}/confirm")
+def desk_confirm_order(order_id: str, authorization: str | None = Header(default=None)) -> dict[str, Any]:
+    _auth(authorization)
+    _ready()
+    order = get_order(settings.call_db_path, order_id)
+    if order is None:
+        raise HTTPException(status_code=404, detail="Không thấy đơn nháp.")
+    order["status"] = "confirmed"
+    saved = save_order(
+        settings.call_db_path,
+        {
+            "id": order["id"],
+            "customerId": order["customerId"],
+            "phone": order["phone"],
+            "name": order["name"],
+            "product": order["product"],
+            "price": order["price"],
+            "status": "confirmed",
+            "sessionId": order["sessionId"],
+            "createdAt": order["createdAt"],
+        },
+    )
+    upsert_lead(
+        settings.call_db_path,
+        order["customerId"],
+        order["phone"],
+        status="ordered",
+        last_outcome="ordered",
+    )
+    return saved
+
+
+@router.get("/v1/desk/followups")
+def desk_followups(authorization: str | None = Header(default=None)) -> dict[str, Any]:
+    _auth(authorization)
+    _ready()
+    items = list_followups(settings.call_db_path)
+    return {"count": len(items), "items": items}
+
+
+@router.get("/v1/desk/handoffs")
+def desk_handoffs(authorization: str | None = Header(default=None)) -> dict[str, Any]:
+    _auth(authorization)
+    _ready()
+    items = list_handoffs(settings.call_db_path)
+    return {"count": len(items), "items": items}
+
+
+@router.get("/v1/desk/dnc")
+def desk_dnc(authorization: str | None = Header(default=None)) -> dict[str, Any]:
+    _auth(authorization)
+    _ready()
+    items = list_dnc(settings.call_db_path)
+    return {"count": len(items), "items": items}
+
+
+@router.post("/v1/desk/dnc")
+def desk_add_dnc(body: PhoneBody, authorization: str | None = Header(default=None)) -> dict[str, str]:
+    _auth(authorization)
+    _ready()
+    try:
+        saved = add_dnc(settings.call_db_path, body.phone, body.reason or "Người vận hành thêm")
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    for row in db.iter_customers(settings.db_path):
+        if clean_phone(row.get("phone")) == saved["phone"]:
+            upsert_lead(settings.call_db_path, row["id"], saved["phone"], status="stopped", last_outcome="stopped")
+    return saved
+
+
+@router.post("/v1/desk/simulate")
+def desk_simulate(body: SimulateBody, authorization: str | None = Header(default=None)) -> dict[str, Any]:
+    _auth(authorization)
+    _ready()
+    customer: dict[str, Any] | None = None
+    if body.customerId:
+        customer = _customer_map().get(body.customerId)
+    if customer is None:
+        leads = _enriched_leads()
+        if not leads:
+            raise HTTPException(status_code=400, detail="Cần ít nhất một khách để mô phỏng kịch bản.")
+        customer = _customer_map().get(leads[0]["id"])
+    if customer is None:
+        raise HTTPException(status_code=404, detail="Không thấy khách để mô phỏng.")
+    desk = desk_settings(settings.call_db_path)
+    return simulate_script(
+        shop=shop_profile(settings.call_db_path),
+        customer=customer,
+        playbook=list_playbook(settings.call_db_path, limit=20),
+        voice_region=str(desk.get("voiceRegion") or ""),
+    )

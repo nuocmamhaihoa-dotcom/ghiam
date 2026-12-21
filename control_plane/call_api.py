@@ -31,6 +31,8 @@ from control_plane.call_store import (
     append_reply,
     count_sales_calls_since,
     create_session,
+    desk_settings,
+    get_lead,
     get_session,
     has_consent,
     init_db,
@@ -46,7 +48,9 @@ from control_plane.call_store import (
     save_shop,
     save_transcript,
     shop_profile,
+    upsert_lead,
 )
+from control_plane.desk_engine import finish_session, retry_block_reason
 from control_plane.customers import clean_phone, collapse, public_customer
 from control_plane.settings import settings
 
@@ -157,6 +161,7 @@ def calls_start(body: SessionBody, authorization: str | None = Header(default=No
         raise HTTPException(status_code=404, detail="Không thấy khách trong kho.")
     phone = clean_phone(customer.get("phone"))
     now = utcnow()
+    desk = desk_settings(settings.call_db_path)
     reason = check_call_allowed(
         purpose=purpose,
         phone=phone,
@@ -166,14 +171,21 @@ def calls_start(body: SessionBody, authorization: str | None = Header(default=No
         sales_calls_last_day=count_sales_calls_since(
             settings.call_db_path, phone, sales_window_start(now)
         ),
+        hour_start=int(desk.get("hourStart") or 0),
+        hour_end=int(desk.get("hourEnd") or 24),
     )
+    if not reason and purpose == "close_order":
+        reason = retry_block_reason(get_lead(settings.call_db_path, customer["id"]), desk, now)
     record_attempt(settings.call_db_path, phone, purpose, not reason, reason)
     if reason:
         raise HTTPException(status_code=409, detail=reason)
+    shop = shop_profile(settings.call_db_path)
     state, opening = start_session(
-        shop=shop_profile(settings.call_db_path),
+        shop=shop,
         customer=customer,
         purpose=purpose,
+        playbook=list_playbook(settings.call_db_path, limit=40),
+        voice_region=str(desk.get("voiceRegion") or ""),
     )
     if state.get("outcome") == "blocked":
         raise HTTPException(status_code=409, detail=opening)
@@ -185,6 +197,24 @@ def calls_start(body: SessionBody, authorization: str | None = Header(default=No
         state,
         opening,
     )
+    if purpose == "close_order":
+        lead = get_lead(settings.call_db_path, customer["id"])
+        upsert_lead(
+            settings.call_db_path,
+            customer["id"],
+            phone,
+            status="calling",
+            attempts=int((lead or {}).get("attempts") or 0) + 1,
+            last_session_id=session["id"],
+            last_attempt_at=session.get("createdAt") or "",
+        )
+        if session.get("status") == "done":
+            finish_session(
+                settings.call_db_path,
+                session=session,
+                customer=customer,
+                shop_name=shop.get("name") or "",
+            )
     if state.get("outcome") == "stopped":
         add_dnc(settings.call_db_path, phone, "Khách yêu cầu dừng gọi")
     return session
@@ -219,6 +249,17 @@ def calls_reply(
         raise HTTPException(status_code=404, detail="Không thấy phiên gọi.")
     if state.get("outcome") == "stopped" and session.get("phone"):
         add_dnc(settings.call_db_path, session["phone"], "Khách yêu cầu dừng gọi")
+    if saved.get("purpose") == "close_order" and saved.get("status") == "done":
+        customer = customer_by_id(str(saved.get("customerId") or "")) or {
+            "id": saved.get("customerId") or "",
+            "phone": saved.get("phone") or "",
+        }
+        finish_session(
+            settings.call_db_path,
+            session=saved,
+            customer=customer,
+            shop_name=shop_profile(settings.call_db_path).get("name") or "",
+        )
     return saved
 
 

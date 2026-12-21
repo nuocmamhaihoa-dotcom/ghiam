@@ -11,7 +11,19 @@ from control_plane.vietnam_places import fold_vietnamese
 
 SAIGON = timezone(timedelta(hours=7))
 PURPOSES = ("confirm_order", "sales", "close_order")
-OUTCOMES = ("confirmed", "declined", "callback", "handoff", "stopped", "blocked", "interested")
+OUTCOMES = (
+    "confirmed",
+    "declined",
+    "callback",
+    "handoff",
+    "stopped",
+    "blocked",
+    "interested",
+    "no_answer",
+    "voicemail",
+    "busy",
+    "ordered",
+)
 AUDIO_SUFFIXES = {".wav", ".mp3", ".m4a", ".ogg", ".aac", ".flac", ".webm"}
 TEXT_SUFFIXES = {".txt", ".vtt", ".srt"}
 
@@ -48,6 +60,18 @@ _CALLBACK = ("goi lai", "lat nua", "ban", "dang ban", "chieu goi", "mai goi", "d
 _HUMAN = ("nhan vien", "gap nguoi", "nguoi that", "chuyen may", "cho gap", "noi chuyen voi nguoi")
 _CANCEL = ("huy don", "huy", "khong lay", "khong mua", "bo don")
 _FIX = ("sai", "sua", "doi", "khong dung", "nham", "khong phai")
+_VOICEMAIL = (
+    "hop thu thoai",
+    "hop thu",
+    "de lai loi nhan",
+    "xin de lai loi nhan",
+    "sau tieng bip",
+    "mailbox",
+    "voicemail",
+)
+_NO_ANSWER = ("khong nghe may", "khong bat may", "khong tra loi", "reo khong nghe")
+_BUSY = ("may ban", "bao ban", "so ban")
+_PRICE = ("dat qua", "dat the", "mac qua", "mac the", "gia cao", "giam gia", "bot gia")
 
 
 def utcnow() -> datetime:
@@ -99,6 +123,22 @@ def missing_close_fields(customer: dict[str, Any]) -> list[str]:
     return missing
 
 
+def _region_lead(region: str) -> str:
+    folded = fold(region)
+    if folded in {"nam", "mien nam"}:
+        return "Dạ, "
+    if folded in {"trung", "mien trung"}:
+        return "Dạ, "
+    return ""
+
+
+def _playbook_hint(playbook: list[dict[str, Any]]) -> str:
+    for row in playbook:
+        if str(row.get("kind") or "") == "close" and collapse(row.get("text")):
+            return collapse(row.get("text"))[:180]
+    return ""
+
+
 def _close_offer_line(state: dict[str, Any]) -> str:
     draft = state["draft"]
     product = draft["orderContent"]
@@ -106,6 +146,14 @@ def _close_offer_line(state: dict[str, Any]) -> str:
     return (
         f"Bên em có {product}, giá {price} đồng. "
         "Anh chị có muốn đặt hàng không ạ?"
+    )
+
+
+def _price_hold_line(state: dict[str, Any]) -> str:
+    draft = state["draft"]
+    return (
+        f"Giá em vừa nói là {draft['codAmount']} đồng cho {draft['orderContent']}. "
+        "Em không tự giảm giá. Anh chị vẫn muốn đặt không ạ?"
     )
 
 
@@ -122,10 +170,26 @@ def _has_phrase(folded: str, phrases: tuple[str, ...]) -> bool:
     return any(f" {phrase} " in padded or folded == phrase for phrase in phrases)
 
 
+def detect_line_event(text: str) -> str:
+    folded = fold(text)
+    if not folded:
+        return ""
+    if _has_phrase(folded, _VOICEMAIL) or any(marker in folded for marker in _VOICEMAIL):
+        return "voicemail"
+    if _has_phrase(folded, _BUSY) or folded in {"ban", "may ban"}:
+        return "busy"
+    if _has_phrase(folded, _NO_ANSWER) or any(marker in folded for marker in _NO_ANSWER):
+        return "no_answer"
+    return ""
+
+
 def classify_reply(text: str) -> str:
     folded = fold(text)
     if not folded:
         return "empty"
+    event = detect_line_event(text)
+    if event:
+        return event
     if _has_phrase(folded, _STOP) or folded in {"dung goi", "khong goi"}:
         return "stop"
     if _has_phrase(folded, _HUMAN):
@@ -152,6 +216,8 @@ def check_call_allowed(
     has_sales_consent: bool,
     sales_calls_last_day: int,
     agreed_outside_hours: bool = False,
+    hour_start: int = 0,
+    hour_end: int = 24,
 ) -> str:
     """Trả về lý do chặn. Chuỗi rỗng nghĩa là được gọi."""
     if purpose not in PURPOSES:
@@ -161,7 +227,17 @@ def check_call_allowed(
         return "Khách chưa có số điện thoại."
     if on_dnc:
         return "Số này đã yêu cầu không gọi."
-    if purpose in {"confirm_order", "close_order"}:
+    if purpose == "close_order":
+        local = now.astimezone(SAIGON)
+        start = max(0, min(23, int(hour_start)))
+        end = max(1, min(24, int(hour_end)))
+        if end <= start:
+            end = 24
+            start = 0
+        if not agreed_outside_hours and not (start <= local.hour < end):
+            return f"Chỉ gọi trong khung {start:02d}:00–{end:02d}:00 giờ Việt Nam."
+        return ""
+    if purpose == "confirm_order":
         return ""
     if not has_sales_consent:
         return "Cuộc gọi chào bán cần khách đồng ý trước."
@@ -188,6 +264,8 @@ def start_session(
     shop: dict[str, Any],
     customer: dict[str, Any],
     purpose: str,
+    playbook: list[dict[str, Any]] | None = None,
+    voice_region: str = "",
 ) -> tuple[dict[str, Any], str]:
     problem = _shop_ready(shop, purpose)
     state: dict[str, Any] = {
@@ -205,6 +283,9 @@ def start_session(
             "codAmount": collapse(customer.get("codAmount")),
         },
         "note": "",
+        "voiceRegion": collapse(voice_region),
+        "playbookHint": _playbook_hint(playbook or []),
+        "bargeIn": True,
     }
     if problem:
         state["outcome"] = "blocked"
@@ -229,16 +310,18 @@ def start_session(
             )
         name = state["draft"]["name"]
         who = f"Anh chị {name}" if name else "Anh chị"
+        region = _region_lead(state.get("voiceRegion") or "")
         if name:
             state["step"] = "close_identity"
             line = (
-                f"Xin chào, em gọi từ {state['shopName']}. "
-                f"Em muốn giới thiệu sản phẩm cho {who}. {who} đúng không ạ?"
+                f"{region}Xin chào {who}, em gọi từ {state['shopName']}. "
+                f"Em gọi về {state['draft']['orderContent']}, giá {state['draft']['codAmount']} đồng. "
+                f"{who} nghe giúp em một phút được không ạ?"
             )
         else:
             state["step"] = "close_offer"
             line = (
-                f"Xin chào, em gọi từ {state['shopName']}. "
+                f"{region}Xin chào, em gọi từ {state['shopName']}. "
                 + _close_offer_line(state)
             )
         return state, line
@@ -279,6 +362,16 @@ def reply(state: dict[str, Any], text: str) -> tuple[dict[str, Any], str]:
     intent = classify_reply(text)
     if intent == "empty":
         return current, "Anh chị nói giúp tôi được không ạ?"
+    if intent in {"no_answer", "voicemail", "busy"}:
+        current["step"] = "done"
+        current["outcome"] = intent
+        current["note"] = collapse(text)
+        labels = {
+            "no_answer": "Khách không nghe máy.",
+            "voicemail": "Cuộc gọi vào hộp thư thoại.",
+            "busy": "Máy bận.",
+        }
+        return current, labels[intent] + " Em sẽ gọi lại theo lịch."
     if intent == "stop":
         current["step"] = "done"
         current["outcome"] = "stopped"
@@ -318,6 +411,10 @@ def reply(state: dict[str, Any], text: str) -> tuple[dict[str, Any], str]:
         return current, "Anh chị xác nhận giúp em đúng người không ạ?"
 
     if step == "close_offer":
+        folded = fold(text)
+        if any(marker in folded for marker in _PRICE):
+            current["note"] = collapse(text)
+            return current, _price_hold_line(current)
         if intent == "yes":
             current["step"] = "done"
             current["outcome"] = "interested"
@@ -399,6 +496,25 @@ def parse_turns(transcript: str) -> list[dict[str, str]]:
             continue
         turns.append({"role": role or "unknown", "text": body})
     return turns
+
+
+def close_candidates(transcript: str) -> list[str]:
+    found: list[str] = []
+    seen: set[str] = set()
+    markers = ("chot", "lay", "dat", "giao", "dong y", "ok", "duoc")
+    for turn in parse_turns(transcript):
+        if turn["role"] not in {"customer", "unknown"}:
+            continue
+        folded = fold(turn["text"])
+        if not any(marker in folded for marker in markers):
+            continue
+        snippet = redact_phones(turn["text"])[:240]
+        key = fold(snippet)
+        if key in seen:
+            continue
+        seen.add(key)
+        found.append(snippet)
+    return found
 
 
 def objection_candidates(transcript: str) -> list[str]:

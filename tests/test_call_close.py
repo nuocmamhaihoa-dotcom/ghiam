@@ -33,6 +33,7 @@ from control_plane.call_close import (  # noqa: E402
     start_session,
 )
 from control_plane.call_store import init_db as init_call_db  # noqa: E402
+from control_plane.call_store import save_desk_settings  # noqa: E402
 from control_plane.settings import settings  # noqa: E402
 
 SAIGON = timezone(timedelta(hours=7))
@@ -189,6 +190,7 @@ class CallApiTests(unittest.TestCase):
             settings.call_db_path.unlink()
         db.init_db(settings.db_path)
         init_call_db(settings.call_db_path)
+        save_desk_settings(settings.call_db_path, {"hourStart": 0, "hourEnd": 24})
         db.replace_customers(
             settings.db_path,
             [

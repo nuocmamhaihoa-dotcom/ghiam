@@ -167,7 +167,7 @@ Hiện tại queue mặc định là **in-process** (1 process / máy). Multi-PC
 
 ## Bàn gọi chốt đơn
 
-Mở `/` trên máy chủ. Dán bảng **SĐT · tên · sản phẩm · giá**, bấm **Lưu danh sách**, rồi **Gọi AI** (thử bằng chữ). Khu **Nghiên cứu AI** nhận ghi âm và rút mẫu câu từ chối. `/khach` và `/goi` chuyển về trang này.
+Mở `/` trên máy chủ. Dán bảng **SĐT · tên · sản phẩm · giá**, bấm **Lưu danh sách**, rồi **Gọi AI** (thử bằng chữ). Trang có chiến dịch, gọi lại, khung giờ, DNC, báo cáo, chuyển người, đơn COD nháp, tin SMS/Zalo nháp, chấm điểm, mô phỏng kịch bản và tự đưa khách mới vào hàng đợi. `/khach` và `/goi` chuyển về trang này. Chưa nối tổng đài thật.
 
 Cuộc gọi thoại thật chưa nối tổng đài. Cuộc gọi chào bán chỉ mở khi đã lưu đồng ý của khách, và vẫn bị chặn ngoài khung giờ cùng danh sách không gọi.
 

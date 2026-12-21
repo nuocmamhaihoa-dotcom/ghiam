@@ -23,8 +23,10 @@
       color: var(--text);
       line-height: 1.45;
     }
-    main { max-width: 1100px; margin: 0 auto; padding: 1rem 1rem 3rem; }
+    main { max-width: 1180px; margin: 0 auto; padding: 1rem 1rem 3rem; }
     h1 { font-size: 1.35rem; margin: 0 0 0.25rem; font-weight: 650; }
+    h2 { font-size: 1.05rem; margin: 0 0 0.75rem; }
+    h3 { font-size: 0.95rem; margin: 0.8rem 0 0.4rem; }
     .sub { color: var(--muted); font-size: 0.92rem; margin-bottom: 1.25rem; }
     section {
       background: var(--card);
@@ -33,44 +35,31 @@
       padding: 1rem 1.1rem;
       margin-bottom: 1rem;
     }
-    h2 { font-size: 1.05rem; margin: 0 0 0.75rem; }
     label { display: block; font-size: 0.85rem; color: var(--muted); margin-bottom: 0.35rem; }
-    input[type="text"], textarea {
+    input[type="text"], input[type="number"], select, textarea {
       width: 100%;
       font: inherit;
       padding: 0.55rem 0.65rem;
       border: 1px solid var(--line);
       border-radius: 8px;
     }
-    textarea { min-height: 120px; font-family: ui-monospace, monospace; font-size: 0.88rem; }
+    textarea { min-height: 110px; font-family: ui-monospace, monospace; font-size: 0.88rem; }
     .row { display: flex; flex-wrap: wrap; gap: 0.6rem; align-items: end; margin-top: 0.65rem; }
-  button {
+    .grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 0.6rem; }
+    @media (max-width: 800px) { .grid { grid-template-columns: 1fr 1fr; } }
+    button {
       font: inherit;
-      padding: 0.5rem 1rem;
+      padding: 0.5rem 0.9rem;
       border-radius: 8px;
       border: 1px solid var(--line);
       background: #fff;
       cursor: pointer;
     }
-    button.primary {
-      background: var(--accent);
-      color: #fff;
-      border-color: var(--accent);
-    }
+    button.primary { background: var(--accent); color: #fff; border-color: var(--accent); }
     button:disabled { opacity: 0.5; cursor: not-allowed; }
-    table {
-      width: 100%;
-      border-collapse: collapse;
-      font-size: 0.9rem;
-    }
-    th, td {
-      border-bottom: 1px solid var(--line);
-      padding: 0.45rem 0.35rem;
-      text-align: left;
-      vertical-align: top;
-    }
-    th { color: var(--muted); font-weight: 600; font-size: 0.8rem; }
-    tr:hover td { background: #f9fafb; }
+    table { width: 100%; border-collapse: collapse; font-size: 0.88rem; }
+    th, td { border-bottom: 1px solid var(--line); padding: 0.45rem 0.35rem; text-align: left; vertical-align: top; }
+    th { color: var(--muted); font-weight: 600; font-size: 0.78rem; }
     .pill {
       display: inline-block;
       font-size: 0.75rem;
@@ -81,14 +70,15 @@
     }
     .pill.ok { background: #dff5ea; color: var(--ok); }
     .pill.warn { background: #fff4e5; color: var(--warn); }
-    #callPanel {
-      display: grid;
-      grid-template-columns: 1fr 1fr;
-      gap: 1rem;
+    .stats { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 0.6rem; }
+    .stat { background: #f8fafc; border: 1px solid var(--line); border-radius: 8px; padding: 0.6rem 0.7rem; }
+    .stat b { display: block; font-size: 1.15rem; }
+    #callPanel, #split { display: grid; grid-template-columns: 1fr 1fr; gap: 1rem; }
+    @media (max-width: 800px) {
+      #callPanel, #split, .stats { grid-template-columns: 1fr; }
     }
-    @media (max-width: 800px) { #callPanel { grid-template-columns: 1fr; } }
-    #transcript {
-      min-height: 200px;
+    #transcript, #simOut, #handoffBox {
+      min-height: 160px;
       max-height: 320px;
       overflow: auto;
       background: #fafbfc;
@@ -96,39 +86,92 @@
       border-radius: 8px;
       padding: 0.65rem;
       font-size: 0.88rem;
+      white-space: pre-wrap;
     }
     .turn { margin-bottom: 0.55rem; }
     .turn b { color: var(--accent); }
-    .turn.kh b { color: #6b4; }
-    #researchList { max-height: 220px; overflow: auto; font-size: 0.85rem; }
-    #researchList li { margin-bottom: 0.35rem; }
+    .turn.kh b { color: #3d7a32; }
+    ul { padding-left: 1.1rem; }
+    li { margin-bottom: 0.3rem; }
     .status { font-size: 0.85rem; color: var(--muted); margin-top: 0.5rem; }
     .hidden { display: none; }
+    .muted { color: var(--muted); font-size: 0.82rem; }
   </style>
 </head>
 <body>
   <main>
     <h1>Bàn gọi chốt đơn</h1>
-    <p class="sub">Dán bảng: số điện thoại, tên khách, tên sản phẩm, giá bán — rồi gọi thử bằng AI (ghi chú lời thoại).</p>
+    <p class="sub">Dán bảng SĐT · tên · sản phẩm · giá. AI gọi thử bằng chữ, theo dõi chiến dịch, học từ ghi âm.</p>
 
     <section>
-      <h2>Cửa hàng</h2>
-      <label for="shopName">Tên cửa hàng (xưng khi gọi)</label>
+      <h2>Báo cáo chiến dịch</h2>
+      <div class="stats" id="reportStats"></div>
+      <p class="status" id="windowNote"></p>
+    </section>
+
+    <section>
+      <h2>Cửa hàng và cài đặt gọi</h2>
+      <div class="grid">
+        <div>
+          <label for="shopName">Tên cửa hàng</label>
+          <input type="text" id="shopName" placeholder="Nước mắm Hải Hòa" />
+        </div>
+        <div>
+          <label for="hourStart">Giờ bắt đầu</label>
+          <input type="number" id="hourStart" min="0" max="23" />
+        </div>
+        <div>
+          <label for="hourEnd">Giờ kết thúc</label>
+          <input type="number" id="hourEnd" min="1" max="24" />
+        </div>
+        <div>
+          <label for="maxAttempts">Số lần gọi tối đa</label>
+          <input type="number" id="maxAttempts" min="1" max="8" />
+        </div>
+        <div>
+          <label for="retryMinutes">Phút chờ gọi lại</label>
+          <input type="number" id="retryMinutes" min="5" max="1440" />
+        </div>
+        <div>
+          <label for="voiceRegion">Giọng vùng miền</label>
+          <select id="voiceRegion">
+            <option value="bac">Bắc</option>
+            <option value="trung">Trung</option>
+            <option value="nam">Nam</option>
+          </select>
+        </div>
+        <div>
+          <label for="followupChannel">Tin sau cuộc gọi</label>
+          <select id="followupChannel">
+            <option value="sms">SMS nháp</option>
+            <option value="zalo">Zalo nháp</option>
+          </select>
+        </div>
+        <div>
+          <label for="autoEnroll">Tự đưa khách mới vào hàng đợi</label>
+          <select id="autoEnroll">
+            <option value="1">Bật</option>
+            <option value="0">Tắt</option>
+          </select>
+        </div>
+      </div>
       <div class="row">
-        <input type="text" id="shopName" placeholder="Ví dụ: Nước mắm Hải Hòa" style="flex:1;min-width:200px" />
-        <button type="button" id="saveShop">Lưu tên</button>
+        <label><input type="checkbox" id="speakAloud" /> Đọc lời AI bằng giọng Việt trên máy</label>
+        <label><input type="checkbox" id="bargeIn" /> Cho khách cắt lời khi AI đang nói</label>
+        <button type="button" class="primary" id="saveSettings">Lưu cài đặt</button>
       </div>
       <p class="status" id="shopStatus"></p>
     </section>
 
     <section>
-      <h2>Nhập khách (mỗi dòng một khách)</h2>
-      <label for="paste">Cách nhau bằng Tab hoặc dấu phẩy: SĐT · Tên · Sản phẩm · Giá</label>
-      <textarea id="paste" placeholder="0912345678	Nguyễn Văn A	Nước mắm 500ml	85000
-0987654321	Trần Thị B	Mắm ruốc 200g	45000"></textarea>
+      <h2>Nhập khách</h2>
+      <label for="paste">Mỗi dòng: SĐT · Tên · Sản phẩm · Giá</label>
+      <textarea id="paste" placeholder="0912345678	Nguyễn Văn A	Nước mắm 500ml	85000"></textarea>
       <div class="row">
         <button type="button" class="primary" id="importBtn">Lưu danh sách</button>
-        <button type="button" id="reloadBtn">Tải lại bảng</button>
+        <button type="button" id="reloadBtn">Tải lại</button>
+        <button type="button" id="nextBtn">Gọi khách tiếp theo</button>
+        <button type="button" id="simBtn">Mô phỏng kịch bản</button>
       </div>
       <p class="status" id="importStatus"></p>
     </section>
@@ -139,12 +182,8 @@
         <table>
           <thead>
             <tr>
-              <th>SĐT</th>
-              <th>Tên</th>
-              <th>Sản phẩm</th>
-              <th>Giá</th>
-              <th>Trạng thái</th>
-              <th></th>
+              <th>SĐT</th><th>Tên</th><th>Sản phẩm</th><th>Giá</th>
+              <th>Trạng thái</th><th>Lần gọi</th><th></th>
             </tr>
           </thead>
           <tbody id="leadRows"></tbody>
@@ -157,20 +196,45 @@
       <div id="callPanel">
         <div>
           <div id="transcript"></div>
-          <label for="replyText" class="hidden">Lời khách (thử nghiệm)</label>
           <div class="row">
-            <input type="text" id="replyText" placeholder="Gõ lời khách trả lời..." style="flex:1" />
+            <input type="text" id="replyText" placeholder="Gõ lời khách, hoặc: không nghe máy / hộp thư thoại / máy bận" style="flex:1" />
             <button type="button" class="primary" id="sendReply">Gửi</button>
-            <button type="button" id="endCall">Kết thúc</button>
+            <button type="button" id="endCall">Đóng</button>
           </div>
+          <div class="row">
+            <button type="button" data-event="no_answer" class="eventBtn">Không nghe máy</button>
+            <button type="button" data-event="voicemail" class="eventBtn">Hộp thư thoại</button>
+            <button type="button" data-event="busy" class="eventBtn">Máy bận</button>
+          </div>
+          <div id="handoffBox" class="hidden"></div>
         </div>
         <div>
-          <p class="sub" style="margin-top:0">Nghiên cứu AI: ghi âm và mẫu câu từ chối</p>
+          <h3>Nghiên cứu AI</h3>
           <p><span class="pill" id="statRecordings">0 ghi âm</span>
-             <span class="pill" id="statPlaybook">0 mẫu</span></p>
+             <span class="pill" id="statPlaybook">0 mẫu</span>
+             <span class="pill" id="statScore">chưa chấm</span></p>
           <ul id="researchList"></ul>
-          <label for="recFile">Tải ghi âm chốt đơn (.mp3, .wav, .txt)</label>
+          <label for="recFile">Tải ghi âm hoặc lời thoại</label>
           <input type="file" id="recFile" accept=".mp3,.wav,.m4a,.ogg,.txt,.vtt" />
+          <h3>Chuyển người / đơn nháp / tin nháp</h3>
+          <ul id="sideList"></ul>
+        </div>
+      </div>
+    </section>
+
+    <section>
+      <div id="split">
+        <div>
+          <h2>Không gọi nữa</h2>
+          <div class="row">
+            <input type="text" id="dncPhone" placeholder="Số điện thoại" style="flex:1" />
+            <button type="button" id="dncBtn">Thêm DNC</button>
+          </div>
+          <ul id="dncList"></ul>
+        </div>
+        <div>
+          <h2>Mô phỏng trước khi đổi kịch bản</h2>
+          <div id="simOut">Bấm “Mô phỏng kịch bản” để chạy 7 tình huống mẫu, không gọi khách thật.</div>
         </div>
       </div>
     </section>
@@ -183,73 +247,119 @@
     });
     let sessionId = "";
     let activeCustomerId = "";
-
-    const outcomeLabel = {
-      interested: "Muốn đặt",
-      confirmed: "Xác nhận",
-      declined: "Từ chối",
-      callback: "Gọi lại",
-      handoff: "Chuyển người",
-      stopped: "DNC",
-      blocked: "Chặn",
-    };
+    let settings = {};
 
     async function api(path, opts = {}) {
       const res = await fetch(path, { ...opts, headers: { ...headers(), ...(opts.headers || {}) } });
-      if (!res.ok) {
-        const t = await res.text();
-        throw new Error(t || res.statusText);
-      }
+      if (!res.ok) throw new Error(await res.text() || res.statusText);
       return res.json();
     }
-
     function esc(s) {
       return String(s || "").replace(/&/g,"&amp;").replace(/</g,"&lt;");
     }
-
-    async function loadShop() {
-      try {
-        const data = await api("/v1/desk/research");
-        document.getElementById("shopName").value = (data.shop && data.shop.name) || "";
-      } catch (e) { /* ignore */ }
+    function speak(text) {
+      if (!settings.speakAloud || !window.speechSynthesis) return;
+      if (settings.bargeIn) window.speechSynthesis.cancel();
+      const utter = new SpeechSynthesisUtterance(text);
+      utter.lang = "vi-VN";
+      window.speechSynthesis.speak(utter);
     }
 
-    async function saveShop() {
-      const name = document.getElementById("shopName").value.trim();
+    async function loadSettings() {
+      settings = await api("/v1/desk/settings");
+      const research = await api("/v1/desk/research");
+      document.getElementById("shopName").value = (research.shop && research.shop.name) || "";
+      document.getElementById("hourStart").value = settings.hourStart;
+      document.getElementById("hourEnd").value = settings.hourEnd;
+      document.getElementById("maxAttempts").value = settings.maxAttempts;
+      document.getElementById("retryMinutes").value = settings.retryMinutes;
+      document.getElementById("voiceRegion").value = settings.voiceRegion || "bac";
+      document.getElementById("followupChannel").value = settings.followupChannel || "sms";
+      document.getElementById("autoEnroll").value = settings.autoEnroll ? "1" : "0";
+      document.getElementById("speakAloud").checked = !!settings.speakAloud;
+      document.getElementById("bargeIn").checked = !!settings.bargeIn;
+      document.getElementById("windowNote").textContent =
+        "Khung gọi " + String(settings.hourStart).padStart(2,"0") + ":00–" +
+        String(settings.hourEnd).padStart(2,"0") + ":00 giờ Việt Nam. Chưa nối tổng đài: gọi thử bằng chữ.";
+    }
+
+    async function saveSettings() {
       const st = document.getElementById("shopStatus");
       try {
-        await api("/v1/calls/shop", { method: "PUT", body: JSON.stringify({ name, address: "" }) });
-        st.textContent = "Đã lưu tên cửa hàng.";
+        await api("/v1/calls/shop", {
+          method: "PUT",
+          body: JSON.stringify({ name: document.getElementById("shopName").value.trim(), address: "" }),
+        });
+        settings = await api("/v1/desk/settings", {
+          method: "PUT",
+          body: JSON.stringify({
+            hourStart: Number(document.getElementById("hourStart").value),
+            hourEnd: Number(document.getElementById("hourEnd").value),
+            maxAttempts: Number(document.getElementById("maxAttempts").value),
+            retryMinutes: Number(document.getElementById("retryMinutes").value),
+            voiceRegion: document.getElementById("voiceRegion").value,
+            followupChannel: document.getElementById("followupChannel").value,
+            autoEnroll: document.getElementById("autoEnroll").value === "1",
+            speakAloud: document.getElementById("speakAloud").checked,
+            bargeIn: document.getElementById("bargeIn").checked,
+          }),
+        });
+        st.textContent = "Đã lưu cửa hàng và cài đặt gọi.";
+        await loadReport();
       } catch (e) {
         st.textContent = "Lỗi: " + e.message;
       }
     }
 
+    async function loadReport() {
+      const data = await api("/v1/desk/report");
+      const r = data.report || {};
+      const cells = [
+        ["Khách", r.total],
+        ["Đã gọi", r.called],
+        ["Nghe máy", r.connected],
+        ["Muốn đặt", r.interested],
+        ["Cần gọi lại", r.retry],
+        ["Từ chối", r.declined],
+        ["Chuyển người", r.handoff],
+        ["Tỷ lệ muốn đặt", (r.conversionRate || 0) + "%"],
+      ];
+      document.getElementById("reportStats").innerHTML = cells.map(([k,v]) =>
+        `<div class="stat"><span class="muted">${esc(k)}</span><b>${esc(v)}</b></div>`
+      ).join("");
+    }
+
     function renderLeads(items) {
       const body = document.getElementById("leadRows");
       if (!items.length) {
-        body.innerHTML = "<tr><td colspan=\"6\">Chưa có khách. Dán bảng và bấm Lưu.</td></tr>";
+        body.innerHTML = "<tr><td colspan=\"7\">Chưa có khách. Dán bảng và bấm Lưu.</td></tr>";
         return;
       }
       body.innerHTML = items.map((row) => {
         const miss = (row.missing || []).length;
         const pill = miss
           ? `<span class="pill warn">Thiếu ${esc(row.missing.join(", "))}</span>`
-          : row.lastOutcome
-            ? `<span class="pill ok">${esc(outcomeLabel[row.lastOutcome] || row.lastOutcome)}</span>`
-            : `<span class="pill">Chưa gọi</span>`;
-        const disabled = miss ? "disabled" : "";
+          : `<span class="pill ${row.canCall ? "" : "ok"}">${esc(row.statusLabel || "Chưa gọi")}</span>`;
+        const disabled = row.canCall ? "" : "disabled";
+        const why = row.blockReason ? `<div class="muted">${esc(row.blockReason)}</div>` : "";
         return `<tr>
           <td>${esc(row.phone)}</td>
           <td>${esc(row.name)}</td>
           <td>${esc(row.product)}</td>
           <td>${esc(row.price)}</td>
-          <td>${pill}</td>
-          <td><button type="button" data-id="${esc(row.id)}" data-label="${esc(row.name || row.phone)}" class="callBtn" ${disabled}>Gọi AI</button></td>
+          <td>${pill}${why}</td>
+          <td>${esc(row.attempts || 0)}</td>
+          <td>
+            <button type="button" class="callBtn" data-id="${esc(row.id)}" data-label="${esc(row.name || row.phone)}" ${disabled}>Gọi AI</button>
+            <button type="button" class="eventLead" data-id="${esc(row.id)}" data-event="no_answer">Không nghe</button>
+          </td>
         </tr>`;
       }).join("");
       body.querySelectorAll(".callBtn").forEach((btn) => {
         btn.addEventListener("click", () => startCall(btn.dataset.id, btn.dataset.label));
+      });
+      body.querySelectorAll(".eventLead").forEach((btn) => {
+        btn.addEventListener("click", () => markEvent(btn.dataset.id, btn.dataset.event));
       });
     }
 
@@ -259,13 +369,15 @@
     }
 
     async function importPaste() {
-      const text = document.getElementById("paste").value;
       const st = document.getElementById("importStatus");
       st.textContent = "Đang lưu...";
       try {
-        const data = await api("/v1/desk/import", { method: "POST", body: JSON.stringify({ text }) });
-        st.textContent = `Đã nạp ${data.parsed} dòng — tạo mới ${data.summary.created}, cập nhật ${data.summary.updated}.`;
-        await loadLeads();
+        const data = await api("/v1/desk/import", {
+          method: "POST",
+          body: JSON.stringify({ text: document.getElementById("paste").value }),
+        });
+        st.textContent = `Đã nạp ${data.parsed} dòng, đưa vào hàng đợi ${data.enrolled || 0} khách.`;
+        await refreshAll();
       } catch (e) {
         st.textContent = "Lỗi: " + e.message;
       }
@@ -278,30 +390,14 @@
       div.innerHTML = "<b>" + (who === "kh" ? "Khách" : "AI") + ":</b> " + esc(text);
       box.appendChild(div);
       box.scrollTop = box.scrollHeight;
-    }
-
-    async function loadResearch() {
-      try {
-        const data = await api("/v1/desk/research");
-        document.getElementById("statRecordings").textContent =
-          (data.counts?.recordings || 0) + " ghi âm";
-        document.getElementById("statPlaybook").textContent =
-          ((data.playbook && data.playbook.length) || 0) + " mẫu câu";
-        const ul = document.getElementById("researchList");
-        const lines = (data.playbook || []).slice(0, 15).map((p) =>
-          `<li><span class="pill">${esc(p.kind)}</span> ${esc(p.text)}</li>`
-        );
-        ul.innerHTML = lines.length ? lines.join("") : "<li>Chưa có mẫu — tải ghi âm có lời thoại.</li>";
-      } catch (e) { /* ignore */ }
+      if (who !== "kh") speak(text);
     }
 
     function renderSession(session) {
       sessionId = session.id;
       const box = document.getElementById("transcript");
       box.innerHTML = "";
-      (session.turns || []).forEach((turn) => {
-        addTurn(turn.role === "customer" ? "kh" : "ai", turn.text);
-      });
+      (session.turns || []).forEach((turn) => addTurn(turn.role === "customer" ? "kh" : "ai", turn.text));
       const open = session.status === "open";
       document.getElementById("sendReply").disabled = !open;
       document.getElementById("replyText").disabled = !open;
@@ -313,15 +409,14 @@
       document.getElementById("callSection").classList.remove("hidden");
       document.getElementById("callTarget").textContent = label;
       document.getElementById("transcript").innerHTML = "";
-      document.getElementById("sendReply").disabled = false;
-      document.getElementById("replyText").disabled = false;
-      await loadResearch();
+      document.getElementById("handoffBox").classList.add("hidden");
       try {
         const session = await api("/v1/calls/sessions", {
           method: "POST",
           body: JSON.stringify({ customerId, purpose: "close_order" }),
         });
         renderSession(session);
+        await loadResearch();
       } catch (e) {
         addTurn("ai", "Lỗi: " + e.message);
       }
@@ -330,6 +425,7 @@
     async function sendReply() {
       const text = document.getElementById("replyText").value.trim();
       if (!text || !sessionId) return;
+      if (settings.bargeIn && window.speechSynthesis) window.speechSynthesis.cancel();
       document.getElementById("replyText").value = "";
       try {
         const session = await api("/v1/calls/sessions/" + sessionId + "/reply", {
@@ -338,44 +434,150 @@
         });
         renderSession(session);
         if (session.status !== "open") {
-          await loadLeads();
+          await refreshAll();
+          await showAfterCall();
         }
       } catch (e) {
         addTurn("ai", "Lỗi: " + e.message);
       }
     }
 
-    async function uploadRecording(file) {
-      if (!file) return;
-      const form = new FormData();
-      form.append("file", file);
-      const h = TOKEN ? { Authorization: "Bearer " + TOKEN } : {};
-      const res = await fetch("/v1/calls/recordings", { method: "POST", headers: h, body: form });
-      if (!res.ok) throw new Error(await res.text());
-      await loadResearch();
+    async function markEvent(customerId, event) {
+      try {
+        await api("/v1/desk/leads/" + customerId + "/event", {
+          method: "POST",
+          body: JSON.stringify({ event }),
+        });
+        await refreshAll();
+      } catch (e) {
+        alert(e.message);
+      }
     }
 
-    document.getElementById("saveShop").addEventListener("click", saveShop);
+    async function loadResearch() {
+      const data = await api("/v1/desk/research");
+      document.getElementById("statRecordings").textContent = (data.counts?.recordings || 0) + " ghi âm";
+      document.getElementById("statPlaybook").textContent = ((data.playbook && data.playbook.length) || 0) + " mẫu câu";
+      const last = (data.scores || [])[0];
+      document.getElementById("statScore").textContent = last ? ("điểm " + last.score) : "chưa chấm";
+      const ul = document.getElementById("researchList");
+      const lines = (data.playbook || []).slice(0, 12).map((p) =>
+        `<li><span class="pill">${esc(p.kind)}</span> ${esc(p.text)}</li>`
+      );
+      ul.innerHTML = lines.length ? lines.join("") : "<li>Chưa có mẫu. Tải ghi âm có lời thoại hoặc gọi thử.</li>";
+    }
+
+    async function showAfterCall() {
+      const [handoffs, orders, followups] = await Promise.all([
+        api("/v1/desk/handoffs"),
+        api("/v1/desk/orders"),
+        api("/v1/desk/followups"),
+      ]);
+      const box = document.getElementById("handoffBox");
+      const lastH = (handoffs.items || [])[0];
+      if (lastH) {
+        box.classList.remove("hidden");
+        box.textContent = lastH.summary;
+      }
+      const side = [];
+      (orders.items || []).slice(0, 4).forEach((o) => {
+        side.push(`<li>Đơn ${esc(o.status)}: ${esc(o.name)} · ${esc(o.product)} · ${esc(o.price)}
+          ${o.status === "draft" ? `<button type="button" class="confirmOrder" data-id="${esc(o.id)}">Xác nhận đơn</button>` : ""}</li>`);
+      });
+      (followups.items || []).slice(0, 3).forEach((f) => {
+        side.push(`<li>${esc(f.channel)} nháp: ${esc(f.body)}</li>`);
+      });
+      document.getElementById("sideList").innerHTML = side.join("") || "<li>Chưa có đơn hay tin nháp.</li>";
+      document.querySelectorAll(".confirmOrder").forEach((btn) => {
+        btn.addEventListener("click", async () => {
+          await api("/v1/desk/orders/" + btn.dataset.id + "/confirm", { method: "POST", body: "{}" });
+          await refreshAll();
+          await showAfterCall();
+        });
+      });
+    }
+
+    async function loadDnc() {
+      const data = await api("/v1/desk/dnc");
+      document.getElementById("dncList").innerHTML = (data.items || []).slice(0, 12).map((r) =>
+        `<li>${esc(r.phone)} — ${esc(r.reason)}</li>`
+      ).join("") || "<li>Chưa có số DNC.</li>";
+    }
+
+    async function runSim() {
+      const box = document.getElementById("simOut");
+      box.textContent = "Đang mô phỏng...";
+      try {
+        const data = await api("/v1/desk/simulate", {
+          method: "POST",
+          body: JSON.stringify({ customerId: activeCustomerId || "" }),
+        });
+        box.textContent = `Đạt ${data.passed}/${data.total}\n\n` + (data.items || []).map((item) =>
+          item.title + " → " + item.outcome + "\n" + (item.turns || []).map((t) => (t.role === "agent" ? "AI: " : "Khách: ") + t.text).join("\n")
+        ).join("\n\n");
+      } catch (e) {
+        box.textContent = "Lỗi: " + e.message;
+      }
+    }
+
+    async function refreshAll() {
+      await Promise.all([loadLeads(), loadReport(), loadResearch(), loadDnc(), showAfterCall()]);
+    }
+
+    document.getElementById("saveSettings").addEventListener("click", saveSettings);
     document.getElementById("importBtn").addEventListener("click", importPaste);
-    document.getElementById("reloadBtn").addEventListener("click", loadLeads);
+    document.getElementById("reloadBtn").addEventListener("click", refreshAll);
     document.getElementById("sendReply").addEventListener("click", sendReply);
+    document.getElementById("simBtn").addEventListener("click", runSim);
     document.getElementById("replyText").addEventListener("keydown", (e) => {
       if (e.key === "Enter") sendReply();
     });
     document.getElementById("endCall").addEventListener("click", () => {
       sessionId = "";
+      if (window.speechSynthesis) window.speechSynthesis.cancel();
       document.getElementById("callSection").classList.add("hidden");
-      loadLeads();
+      refreshAll();
     });
-    document.getElementById("recFile").addEventListener("change", (e) => {
+    document.getElementById("nextBtn").addEventListener("click", async () => {
+      try {
+        const data = await api("/v1/desk/campaign/next", { method: "POST", body: "{}" });
+        await startCall(data.customerId, data.lead.name || data.lead.phone);
+      } catch (e) {
+        document.getElementById("importStatus").textContent = e.message;
+      }
+    });
+    document.querySelectorAll(".eventBtn").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        if (activeCustomerId) markEvent(activeCustomerId, btn.dataset.event);
+      });
+    });
+    document.getElementById("dncBtn").addEventListener("click", async () => {
+      try {
+        await api("/v1/desk/dnc", {
+          method: "POST",
+          body: JSON.stringify({ phone: document.getElementById("dncPhone").value, reason: "Người vận hành thêm" }),
+        });
+        document.getElementById("dncPhone").value = "";
+        await refreshAll();
+      } catch (e) {
+        alert(e.message);
+      }
+    });
+    document.getElementById("recFile").addEventListener("change", async (e) => {
       const f = e.target.files && e.target.files[0];
-      if (f) uploadRecording(f).catch((err) => alert(err.message));
+      if (!f) return;
+      const form = new FormData();
+      form.append("file", f);
+      const h = TOKEN ? { Authorization: "Bearer " + TOKEN } : {};
+      const res = await fetch("/v1/calls/recordings", { method: "POST", headers: h, body: form });
+      if (!res.ok) alert(await res.text());
       e.target.value = "";
+      await loadResearch();
     });
 
-    loadShop();
-    loadLeads().catch(() => {});
-    loadResearch();
+    loadSettings().then(refreshAll).catch((e) => {
+      document.getElementById("shopStatus").textContent = "Lỗi tải trang: " + e.message;
+    });
   </script>
 </body>
 </html>
