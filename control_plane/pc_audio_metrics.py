@@ -471,10 +471,11 @@ def transcribe_local(path: Path, *, model_name: str = "small", use_gpu: bool = T
             model = WhisperModel(model_name, device=device, compute_type=compute)
         except Exception:
             model = WhisperModel(model_name, device="cpu", compute_type="int8")
-        segments, info = model.transcribe(str(path), language="vi", vad_filter=True)
+        segments, info = model.transcribe(str(path), language="vi", vad_filter=True, word_timestamps=True)
         lines: list[str] = []
         timed: list[str] = ["WEBVTT", ""]
         conf: list[float] = []
+        words: list[dict[str, Any]] = []
         for segment in segments:
             text = (segment.text or "").strip()
             if not text:
@@ -487,6 +488,19 @@ def transcribe_local(path: Path, *, model_name: str = "small", use_gpu: bool = T
             timed.append("")
             if getattr(segment, "avg_logprob", None) is not None:
                 conf.append(float(segment.avg_logprob))
+            for word in getattr(segment, "words", None) or []:
+                token = str(getattr(word, "word", "") or "").strip()
+                if not token:
+                    continue
+                prob = float(getattr(word, "probability", 0) or 0)
+                words.append(
+                    {
+                        "word": token,
+                        "start": float(getattr(word, "start", 0) or 0),
+                        "end": float(getattr(word, "end", 0) or 0),
+                        "confidence": round(prob, 3),
+                    }
+                )
         if not lines:
             return None
         confidence = 0.0
@@ -498,6 +512,7 @@ def transcribe_local(path: Path, *, model_name: str = "small", use_gpu: bool = T
             "text": "\n".join(lines),
             "vtt": "\n".join(timed),
             "confidence": round(confidence, 3),
+            "words": words,
         }
     try:
         import whisper  # type: ignore

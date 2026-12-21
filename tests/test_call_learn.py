@@ -250,6 +250,11 @@ class CallLearnApiTests(unittest.TestCase):
             headers=self.headers,
         )
         self.assertEqual(played.status_code, 200)
+        status = self.client.get("/v1/calls/voice/status", headers=self.headers)
+        self.assertEqual(status.status_code, 200, status.text)
+        self.assertIn("tts", status.json())
+        tts = self.client.post("/v1/calls/tts", headers=self.headers, json={"text": "Giá 99000 đồng"})
+        self.assertIn(tts.status_code, {200, 503})
 
 
 if __name__ == "__main__":

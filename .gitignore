@@ -13,6 +13,8 @@ data/ity_recordings*.jsonl
 pc-call-lab.json
 data/recordings-in/
 data/pc-voice-lab/
+models/tts/
+models/stt/
 data/posts.txt
 data/metrics/
 logs/

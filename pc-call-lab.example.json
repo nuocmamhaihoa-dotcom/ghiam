@@ -13,6 +13,9 @@
   "minClipQuality": 55,
   "stt": "auto",
   "sttModel": "small",
+  "diarize": true,
+  "cleanAudio": true,
+  "lexicon": {},
   "ityImport": false,
   "ityDirection": "outgoing",
   "purpose": "close_order"

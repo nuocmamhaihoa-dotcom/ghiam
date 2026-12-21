@@ -68,6 +68,10 @@ from control_plane.customers import clean_phone, collapse, public_customer
 from control_plane.call_learn import build_recording_analysis, match_voice_clip, voice_rate
 from control_plane.script_builder import script_to_playbook_rows
 from control_plane.settings import settings
+from control_plane.vi_normalize import normalize_for_speech
+from control_plane.voice_bank import select_clip
+from control_plane.voice_stt import stt_available, transcribe_bytes
+from control_plane.voice_tts import synthesize_cached, tts_available
 
 router = APIRouter()
 QUEUE_LIMIT = 300
@@ -118,6 +122,11 @@ class PhoneBody(BaseModel):
 class TranscriptBody(BaseModel):
     transcript: str = ""
     outcome: str = ""
+
+
+class TtsBody(BaseModel):
+    text: str = Field(default="", max_length=1000)
+    rate: float = 1.0
 
 
 def customer_by_id(customer_id: str) -> dict[str, str] | None:
@@ -447,12 +456,18 @@ def _with_voice(session: dict[str, Any] | None) -> dict[str, Any]:
     last = turns[-1] if turns else {}
     text = str(last.get("text") or "") if last.get("role") == "agent" else ""
     clips = list_voice_clips(settings.call_db_path, limit=5000)
-    matched = match_voice_clip(clips, text) if text else None
+    matched = select_clip(clips, text) if text else None
+    if matched is None and text:
+        matched = match_voice_clip(clips, text)
+    rate = voice_rate(clips)
+    tts = tts_available()
     payload["voice"] = {
         "clipId": (matched or {}).get("id") or "",
-        "rate": voice_rate(clips),
-        "source": "clip" if matched else "tts",
+        "rate": rate,
+        "source": "clip" if matched else ("tts-local" if tts.get("available") else "tts"),
         "clipCount": len(clips),
+        "ttsText": normalize_for_speech(text) if text else "",
+        "ttsReady": bool(tts.get("available")),
     }
     state = dict(payload.get("state") or {})
     state.pop("lessons", None)
@@ -604,6 +619,57 @@ async def calls_upload_voice_clip(
         },
     )
     return clip
+
+
+@router.get("/v1/calls/voice/status")
+def calls_voice_status(authorization: str | None = Header(default=None)) -> dict[str, Any]:
+    _auth(authorization)
+    _ready()
+    clips = list_voice_clips(settings.call_db_path, limit=5000)
+    return {
+        "stt": stt_available(),
+        "tts": tts_available(),
+        "clipCount": len(clips),
+        "rate": voice_rate(clips),
+    }
+
+
+@router.post("/v1/calls/tts")
+def calls_tts(body: TtsBody, authorization: str | None = Header(default=None)) -> FileResponse:
+    _auth(authorization)
+    _ready()
+    text = collapse(body.text)
+    if not text:
+        raise HTTPException(status_code=400, detail="Thiếu câu cần đọc.")
+    cache = settings.call_audio_dir / "tts"
+    built = synthesize_cached(text, cache, rate=float(body.rate or 1.0))
+    path = Path(str(built.get("path") or ""))
+    if not built.get("ok") or not path.is_file():
+        raise HTTPException(status_code=503, detail="Chưa có TTS local. Cài sherpa-onnx hoặc piper trên PC.")
+    return FileResponse(path, media_type="audio/wav", filename=path.name)
+
+
+@router.post("/v1/calls/listen")
+async def calls_listen(
+    file: UploadFile = File(...),
+    authorization: str | None = Header(default=None),
+) -> dict[str, Any]:
+    _auth(authorization)
+    _ready()
+    payload = await file.read()
+    suffix = Path(file.filename or "nghe.wav").suffix.lower() or ".wav"
+    result = transcribe_bytes(payload, suffix=suffix, use_gpu=True)
+    if not result:
+        raise HTTPException(status_code=503, detail="Chưa có STT local. Cài faster-whisper trên PC.")
+    text = collapse(str(result.get("text") or ""))
+    confidence = float(result.get("confidence") or 0)
+    return {
+        "text": text,
+        "confidence": confidence,
+        "needsConfirm": confidence < 0.55 or bool(result.get("needsReview")),
+        "engine": result.get("engine") or "",
+        "words": result.get("words") or [],
+    }
 
 
 @router.get("/v1/calls/voice/clips/{clip_id}/audio")

@@ -1,0 +1,6 @@
+# Gói tùy chọn cho PC phân tích và đọc giọng local.
+# Cài: .venv\Scripts\pip install -r requirements-voice.txt
+faster-whisper>=1.1.0
+sherpa-onnx>=1.10.0
+# pyannote.audio cần chấp nhận điều khoản model rồi tải trọng số về máy.
+# pyannote.audio>=3.3.0

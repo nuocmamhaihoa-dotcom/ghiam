@@ -196,7 +196,7 @@ Nếu `syncToHub` bật, PC đẩy file + transcript lên hub, để hub rút b�
 
 ## 3. Thông số và tính năng phát triển thêm
 
-STT local đã có móc `stt: auto`: nếu PC cài `faster-whisper` thì file không có transcript vẫn được chép lời. Các hướng còn lại làm tiếp sau khi kho PC chạy ổn.
+PC đã có pipeline: làm sạch audio, STT local kèm mốc từ, tách vai stereo/pyannote, chuẩn hóa clip, kho theo nhân viên, TTS local khi đã nạp Piper, khớp câu gần nghĩa. Cài gói tùy chọn bằng `requirements-voice.txt`.
 
 ### 3.1 Nghe sâu hơn
 

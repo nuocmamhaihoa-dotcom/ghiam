@@ -25,4 +25,9 @@ if (-not $ffmpeg) {
     Write-Error "Chưa thấy ffmpeg trong PATH. Cài ffmpeg rồi chạy lại."
 }
 
+if ($env:GHIAM_INSTALL_VOICE -eq "1" -and (Test-Path ".\requirements-voice.txt")) {
+    Write-Host "Đang cài gói giọng local requirements-voice.txt"
+    & $venvPy -m pip install -r requirements-voice.txt
+}
+
 & $venvPy scripts\pc_call_analyze.py --config $config @args

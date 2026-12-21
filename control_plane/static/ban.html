@@ -444,6 +444,7 @@
       silenceTimer: null,
       prompted: false,
       speaking: false,
+      audio: null,
     };
     const scriptUi = { rows: [], scriptId: "", recordings: [] };
     const SCRIPT_PHASES = ["opening", "identity", "offer", "objection", "close", "callback", "voicemail", "handoff"];
@@ -484,20 +485,41 @@
         }
         stopListen();
         if (settings.bargeIn && window.speechSynthesis) window.speechSynthesis.cancel();
+        if (settings.bargeIn && voice.audio) {
+          try { voice.audio.pause(); } catch (_e) {}
+          voice.audio = null;
+        }
         const clipId = voiceMeta && voiceMeta.clipId;
+        const playBlob = async (res) => {
+          const blob = await res.blob();
+          const url = URL.createObjectURL(blob);
+          const audio = new Audio(url);
+          voice.audio = audio;
+          voice.speaking = true;
+          audio.onended = () => { voice.speaking = false; voice.audio = null; URL.revokeObjectURL(url); resolve(); };
+          audio.onerror = () => { voice.speaking = false; voice.audio = null; URL.revokeObjectURL(url); resolve(); };
+          await audio.play();
+        };
         if (clipId) {
           try {
             const res = await fetch("/v1/calls/voice/clips/" + clipId + "/audio", {
               headers: TOKEN ? { Authorization: "Bearer " + TOKEN } : {},
             });
             if (res.ok) {
-              const blob = await res.blob();
-              const url = URL.createObjectURL(blob);
-              const audio = new Audio(url);
-              voice.speaking = true;
-              audio.onended = () => { voice.speaking = false; URL.revokeObjectURL(url); resolve(); };
-              audio.onerror = () => { voice.speaking = false; URL.revokeObjectURL(url); resolve(); };
-              await audio.play();
+              await playBlob(res);
+              return;
+            }
+          } catch (_e) {}
+        }
+        if (voiceMeta && voiceMeta.ttsReady) {
+          try {
+            const res = await fetch("/v1/calls/tts", {
+              method: "POST",
+              headers: { "Content-Type": "application/json", ...(TOKEN ? { Authorization: "Bearer " + TOKEN } : {}) },
+              body: JSON.stringify({ text: (voiceMeta && voiceMeta.ttsText) || text, rate: Number((voiceMeta && voiceMeta.rate) || 1) }),
+            });
+            if (res.ok) {
+              await playBlob(res);
               return;
             }
           } catch (_e) {}
@@ -506,7 +528,7 @@
           resolve();
           return;
         }
-        const utter = new SpeechSynthesisUtterance(text);
+        const utter = new SpeechSynthesisUtterance((voiceMeta && voiceMeta.ttsText) || text);
         utter.lang = "vi-VN";
         utter.rate = Math.max(0.8, Math.min(1.25, Number((voiceMeta && voiceMeta.rate) || 1)));
         voice.speaking = true;
@@ -526,7 +548,51 @@
       }
       voice.listening = false;
     }
+    async function listenLocalOnce() {
+      if (!navigator.mediaDevices || !window.MediaRecorder) return false;
+      try {
+        const status = await api("/v1/calls/voice/status");
+        if (!status.stt || !status.stt.available) return false;
+        const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+        const rec = new MediaRecorder(stream);
+        const chunks = [];
+        rec.ondataavailable = (ev) => { if (ev.data && ev.data.size) chunks.push(ev.data); };
+        const stopped = new Promise((resolve) => { rec.onstop = resolve; });
+        rec.start();
+        voice.listening = true;
+        setVoiceStatus("AI đang nghe lời khách bằng STT local…");
+        await new Promise((resolve) => setTimeout(resolve, Math.max(2500, Number(settings.silenceSeconds || 8) * 400)));
+        rec.stop();
+        await stopped;
+        stream.getTracks().forEach((track) => track.stop());
+        voice.listening = false;
+        const blob = new Blob(chunks, { type: rec.mimeType || "audio/webm" });
+        const body = new FormData();
+        body.append("file", blob, "khach.webm");
+        const res = await fetch("/v1/calls/listen", {
+          method: "POST",
+          headers: TOKEN ? { Authorization: "Bearer " + TOKEN } : {},
+          body,
+        });
+        if (!res.ok) return false;
+        const data = await res.json();
+        const text = (data.text || "").trim();
+        if (!text) return true;
+        voice.prompted = false;
+        setVoiceStatus((data.needsConfirm ? "Cần xác nhận: " : "Khách: ") + text);
+        document.getElementById("replyText").value = text;
+        if (!data.needsConfirm) await sendReply();
+        return true;
+      } catch (_e) {
+        voice.listening = false;
+        return false;
+      }
+    }
     function startListen() {
+      if (!shouldListen() || !sessionId) return;
+      listenLocalOnce().then((used) => { if (!used) startBrowserListen(); });
+    }
+    function startBrowserListen() {
       if (!shouldListen() || !sessionId) return;
       const Ctor = window.SpeechRecognition || window.webkitSpeechRecognition;
       if (!Ctor) {

@@ -225,28 +225,33 @@ def pick_lesson_reply(
 
 
 def match_voice_clip(clips: list[dict[str, Any]], text: str) -> dict[str, Any] | None:
+    from control_plane.vi_normalize import normalize_for_match
+
     wanted = fold(text)
+    wanted_norm = normalize_for_match(text)
     if not wanted:
         return None
     best: dict[str, Any] | None = None
     best_score = 0.0
-    wanted_tokens = set(wanted.split())
-    for clip in clips:
+    wanted_tokens = set((wanted_norm or wanted).split())
+    ranked = sorted(clips, key=lambda item: int(item.get("quality") or 0), reverse=True)
+    for clip in ranked:
         if clip.get("role") != "agent":
             continue
         sample = fold(clip.get("text"))
+        sample_norm = normalize_for_match(str(clip.get("text") or ""))
         if not sample:
             continue
-        if sample == wanted:
+        if sample == wanted or (wanted_norm and sample_norm == wanted_norm):
             return clip
-        sample_tokens = set(sample.split())
+        sample_tokens = set((sample_norm or sample).split())
         if not wanted_tokens or not sample_tokens:
             continue
         overlap = len(wanted_tokens & sample_tokens) / max(len(wanted_tokens), len(sample_tokens))
         if overlap > best_score:
             best_score = overlap
             best = clip
-    if best is not None and best_score >= 0.72:
+    if best is not None and best_score >= 0.62:
         return best
     return None
 

@@ -47,6 +47,10 @@ from control_plane.pc_audio_metrics import (
 )
 from control_plane.pc_call_intel import score_call
 from control_plane.pc_report import write_html_report
+from control_plane.voice_bank import agent_id_from_meta, normalize_clip, write_voice_bank
+from control_plane.voice_clean import clean_audio
+from control_plane.voice_diarize import assign_roles_from_diarization, diarize_file
+from control_plane.voice_stt import transcribe_file
 from control_plane.call_store import (
     add_lesson,
     add_recording,
@@ -346,6 +350,7 @@ def sidecar_meta(audio_path: Path) -> dict[str, str]:
         "phone": str(data.get("phone") or data.get("destination") or ""),
         "outcome": str(data.get("outcome") or ""),
         "transcript": str(data.get("transcript") or ""),
+        "agentId": str(data.get("agentId") or data.get("account") or data.get("cnam") or ""),
     }
 
 
@@ -385,11 +390,16 @@ def analyze_one(
     outcome: str,
     voice_dir: Path,
     cfg: dict[str, Any],
+    agent_id: str = "",
 ) -> dict[str, Any]:
+    work_path = audio_path
+    cleaned = voice_dir.parent / f"clean-{audio_path.stem}-{uuid.uuid4().hex[:8]}.wav"
+    if cfg.get("cleanAudio", True) and clean_audio(audio_path, cleaned):
+        work_path = cleaned
     media = probe_media(audio_path)
     duration = float(media.get("durationSec") or 0)
     samples = decode_pcm(audio_path)
-    vad = energy_vad(samples)
+    vad = energy_vad(decode_pcm(work_path))
     ffmpeg_segments = speech_segments(audio_path)
     segments = merge_segments(ffmpeg_segments, vad) or ffmpeg_segments or vad
     pcm = pcm_metrics(samples)
@@ -402,15 +412,19 @@ def analyze_one(
     stt_info: dict[str, Any] | None = None
     stt_mode = str(cfg.get("stt") or "off")
     if not transcript.strip() and stt_mode in {"auto", "on"}:
-        stt_info = transcribe_local(
-            audio_path,
+        stt_info = transcribe_file(
+            work_path,
             model_name=str(cfg.get("sttModel") or "small"),
             use_gpu=bool(cfg.get("useGpu", True)),
+            lexicon=cfg.get("lexicon") if isinstance(cfg.get("lexicon"), dict) else None,
         )
         if stt_info:
             transcript = str(stt_info.get("vtt") or stt_info.get("text") or "")
     turns = analyze_turns(transcript)
     turns, aligned = align_turns(turns, segments)
+    diarization = diarize_file(work_path, prefer_pyannote=bool(cfg.get("diarize", True)))
+    if any(turn.get("roleGuessed") for turn in turns) or not transcript.strip():
+        turns = assign_roles_from_diarization(turns, diarization)
     quality = transcript_quality(turns, has_audio=True, aligned=aligned, outcome=outcome)
     status = lesson_status(quality, turns)
     if not transcript.strip():
@@ -459,6 +473,10 @@ def analyze_one(
                 rejected += 1
                 dest.unlink(missing_ok=True)
                 continue
+            polished = dest.with_name(dest.stem + "-norm.wav")
+            if normalize_clip(dest, polished):
+                dest.unlink(missing_ok=True)
+                polished.replace(dest)
             clips.append(
                 {
                     "recordingId": recording_id,
@@ -475,6 +493,8 @@ def analyze_one(
                     "quality": metrics["quality"],
                     "jitter": metrics["jitter"],
                     "shimmer": metrics["shimmer"],
+                    "agentId": agent_id or "nv-chung",
+                    "phase": str(turn.get("phase") or ""),
                 }
             )
     pitches = [float(clip["pitchHz"]) for clip in clips if clip.get("pitchHz")]
@@ -529,8 +549,17 @@ def analyze_one(
         "hasTranscript": bool(collapse(transcript)),
         "transcript": transcript,
         "stt": stt_info or {"engine": "", "confidence": 0.0},
+        "diarization": {
+            "engine": diarization.get("engine"),
+            "overlapSec": diarization.get("overlapSec"),
+            "bargeInCount": diarization.get("bargeInCount"),
+            "agentChannel": diarization.get("agentChannel"),
+        },
+        "agentId": agent_id or "nv-chung",
     }
     report["intel"] = score_call(report)
+    if cleaned.is_file():
+        cleaned.unlink(missing_ok=True)
     return report
 
 
@@ -673,6 +702,7 @@ def write_indexes(output_dir: Path, db_path: Path, reports: list[dict[str, Any]]
     (output_dir / "summary.json").write_text(json.dumps(summary, ensure_ascii=False, indent=2), encoding="utf-8")
     (output_dir / "pc-profile.json").write_text(json.dumps(pc, ensure_ascii=False, indent=2), encoding="utf-8")
     write_html_report(output_dir, summary, saved)
+    write_voice_bank(output_dir / "voice-bank.json", ranked or clips)
     return summary
 
 
@@ -708,7 +738,7 @@ def run_lab(cfg: dict[str, Any], *, recordings_dir: Path, output_dir: Path) -> d
     seen = load_state(state_path)
     files = collect_audio_files(recordings_dir)
     limit = int(cfg.get("analyzeLimit") or 0)
-    jobs: list[tuple[Path, str, str, str]] = []
+    jobs: list[tuple[Path, str, str, str, str]] = []
     skipped = 0
     for path in files:
         digest = file_sha256(path)
@@ -717,14 +747,14 @@ def run_lab(cfg: dict[str, Any], *, recordings_dir: Path, output_dir: Path) -> d
             continue
         meta = sidecar_meta(path)
         transcript = sidecar_transcript(path) or meta.get("transcript") or ""
-        jobs.append((path, transcript, meta.get("outcome") or "", meta.get("phone") or ""))
+        jobs.append((path, transcript, meta.get("outcome") or "", meta.get("phone") or "", meta.get("agentId") or agent_id_from_meta(meta, path.name)))
         if limit and len(jobs) >= limit:
             break
 
     reports: list[dict[str, Any]] = []
 
-    def work(item: tuple[Path, str, str, str]) -> dict[str, Any]:
-        path, transcript, outcome, phone = item
+    def work(item: tuple[Path, str, str, str, str]) -> dict[str, Any]:
+        path, transcript, outcome, phone, agent_id = item
         built = analyze_one(
             path,
             recording_id="pending",
@@ -732,6 +762,7 @@ def run_lab(cfg: dict[str, Any], *, recordings_dir: Path, output_dir: Path) -> d
             outcome=outcome,
             voice_dir=voice_dir,
             cfg=cfg,
+            agent_id=agent_id,
         )
         built["_phone"] = phone
         built["_transcript"] = transcript
