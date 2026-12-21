@@ -58,8 +58,19 @@ def diarize_pyannote(path: Path) -> dict[str, Any] | None:
         from pyannote.audio import Pipeline  # type: ignore
     except Exception:
         return None
+    pipeline = None
+    for model_id in (
+        "pyannote/speaker-diarization-community-1",
+        "pyannote/speaker-diarization-3.1",
+    ):
+        try:
+            pipeline = Pipeline.from_pretrained(model_id)
+            break
+        except Exception:
+            pipeline = None
+    if pipeline is None:
+        return None
     try:
-        pipeline = Pipeline.from_pretrained("pyannote/speaker-diarization-community-1")
         annotation = pipeline(str(path))
     except Exception:
         return None
@@ -117,15 +128,57 @@ def diarize_mono_vad(path: Path) -> dict[str, Any]:
     }
 
 
+def diarize_sortformer(path: Path) -> dict[str, Any] | None:
+    try:
+        from nemo.collections.asr.models import SortformerEncLabelModel  # type: ignore
+    except Exception:
+        return None
+    try:
+        model = SortformerEncLabelModel.from_pretrained("nvidia/diar_streaming_sortformer_4spk-v2.1")
+        predicted = model.diarize(audio=[str(path)], batch_size=1)
+    except Exception:
+        return None
+    segments: list[dict[str, Any]] = []
+    rows = predicted[0] if predicted else []
+    for item in rows:
+        if isinstance(item, (list, tuple)) and len(item) >= 3:
+            start, end, speaker = float(item[0]), float(item[1]), str(item[2])
+        elif isinstance(item, dict):
+            start, end, speaker = float(item.get("start") or 0), float(item.get("end") or 0), str(item.get("speaker") or "spk0")
+        else:
+            continue
+        segments.append({"start": start, "end": end, "speaker": speaker, "role": ""})
+    if not segments:
+        return None
+    first = segments[0]["speaker"]
+    for item in segments:
+        item["role"] = "agent" if item["speaker"] == first else "customer"
+    return {
+        "engine": "sortformer",
+        "agentChannel": first,
+        "segments": segments,
+        "overlapSec": 0.0,
+        "bargeInCount": 0,
+    }
+
+
 def diarize_file(path: Path, *, prefer_pyannote: bool = True) -> dict[str, Any]:
     if prefer_pyannote:
         found = diarize_pyannote(path)
         if found:
+            found["needsReview"] = False
             return found
+        streamed = diarize_sortformer(path)
+        if streamed:
+            streamed["needsReview"] = False
+            return streamed
     stereo = diarize_stereo(path)
     if stereo:
+        stereo["needsReview"] = False
         return stereo
-    return diarize_mono_vad(path)
+    guessed = diarize_mono_vad(path)
+    guessed["needsReview"] = True
+    return guessed
 
 
 def assign_roles_from_diarization(turns: list[dict[str, Any]], diarization: dict[str, Any]) -> list[dict[str, Any]]:

@@ -167,3 +167,101 @@ def score_call(report: dict[str, Any]) -> dict[str, Any]:
         "customerIntents": intents,
         "agentAskedShop": "hai hoa" in folded_agent or "cua hang" in folded_agent,
     }
+
+
+_COMPETITORS = ("chin su", "nam ngu", "hung thanh", "phan thiet", "kno", "maggi")
+
+
+def competitor_mentions(turns: list[dict[str, Any]]) -> list[str]:
+    blob = " ".join(fold(turn.get("text")) for turn in turns)
+    return [name for name in _COMPETITORS if name in blob]
+
+
+def missed_close(turns: list[dict[str, Any]], outcome: str) -> bool:
+    if outcome in {"ordered", "interested", "confirmed"}:
+        return False
+    signals = buying_signals(turns)
+    return bool(signals) and outcome in {"declined", "callback", ""}
+
+
+def scorecard_evidence(turns: list[dict[str, Any]], checks: dict[str, Any]) -> list[dict[str, Any]]:
+    rows: list[dict[str, Any]] = []
+    for key, ok in checks.items():
+        stamp = None
+        snippet = ""
+        if turns:
+            stamp = turns[0].get("start")
+            snippet = collapse(turns[0].get("text"))[:160]
+        for turn in turns:
+            folded = fold(turn.get("text"))
+            if key == "khongTuGiamGia" and ("giam gia" in folded or "bot gia" in folded):
+                stamp = turn.get("start")
+                snippet = collapse(turn.get("text"))[:160]
+                break
+            if key == "coCauHoi" and turn.get("role") == "agent" and ("?" in str(turn.get("text") or "") or folded.endswith(" khong")):
+                stamp = turn.get("start")
+                snippet = collapse(turn.get("text"))[:160]
+                break
+        rows.append({"check": key, "ok": bool(ok), "start": stamp, "evidence": snippet})
+    return rows
+
+
+def persona_pace(address: str = "", talk_ratio: float = 0.0) -> dict[str, Any]:
+    folded = fold(address)
+    region = "nam"
+    if any(marker in folded for marker in ("ha noi", "hai phong", "nam dinh", "bac")):
+        region = "bac"
+    elif any(marker in folded for marker in ("hue", "da nang", "nghe an", "thanh hoa")):
+        region = "trung"
+    rate = 0.95 if talk_ratio > 0.7 else 1.0
+    return {"region": region, "suggestedRate": rate, "source": "order-address-synthetic"}
+
+
+def enrich_intel(report: dict[str, Any], *, amd: dict[str, Any] | None = None) -> dict[str, Any]:
+    base = score_call(report)
+    turns = list(report.get("turns") or [])
+    convo = report.get("conversation") or {}
+    base["amdSignal"] = amd or {}
+    if amd and amd.get("amdStatus") == "MACHINE":
+        base["amdLabel"] = str(amd.get("amdCause") or base.get("amdLabel"))
+    base["competitors"] = competitor_mentions(turns)
+    base["missedClose"] = missed_close(turns, str(report.get("outcome") or ""))
+    base["evidence"] = scorecard_evidence(turns, base.get("checks") or {})
+    base["persona"] = persona_pace(str(report.get("address") or ""), float(convo.get("talkRatioAgent") or 0))
+    base["autoQa"] = True
+    return base
+
+
+def ab_script_stats(rows: list[dict[str, Any]]) -> dict[str, Any]:
+    groups: dict[str, dict[str, int]] = {}
+    for row in rows:
+        sid = str(row.get("scriptId") or "none")
+        bucket = groups.setdefault(sid, {"calls": 0, "won": 0})
+        bucket["calls"] += 1
+        if str(row.get("outcome") or "") in {"ordered", "interested", "confirmed"}:
+            bucket["won"] += 1
+    out = {}
+    for sid, bucket in groups.items():
+        calls = max(bucket["calls"], 1)
+        out[sid] = {**bucket, "winRate": round(bucket["won"] / calls, 3)}
+    return out
+
+
+def topic_trends(reports: list[dict[str, Any]]) -> dict[str, int]:
+    counts: dict[str, int] = {}
+    for report in reports:
+        for topic in (report.get("intel") or {}).get("objectionTopics") or []:
+            counts[str(topic)] = counts.get(str(topic), 0) + 1
+    return counts
+
+
+def agent_leaderboard(reports: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    groups: dict[str, list[int]] = {}
+    for report in reports:
+        agent = str(report.get("agentId") or "nv-chung")
+        groups.setdefault(agent, []).append(int((report.get("intel") or {}).get("score") or 0))
+    ranked = []
+    for agent, scores in groups.items():
+        ranked.append({"agentId": agent, "avgScore": round(sum(scores) / len(scores), 1), "calls": len(scores)})
+    ranked.sort(key=lambda item: item["avgScore"], reverse=True)
+    return ranked

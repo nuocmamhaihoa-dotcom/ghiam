@@ -637,6 +637,22 @@ Thứ tự gợi ý, mỗi bước học cấu trúc ở trên, dữ liệu vẫ
 
 Mua API cloud (FPT, Viettel, Vbee, VAIS) chỉ khi WER/MOS local không đủ **và** chấp nhận tiếng nói ra ngoài máy. Mục tiêu ban đầu của bàn gọi vẫn là độc lập trên PC+VPS.
 
+## Đã làm trong phần mềm (lưu vĩnh viễn, chạy độc lập)
+
+100 tính năng trong danh sách phẳng đã được gắn vào mã local. Máy không cần API cloud lúc gọi. Model nặng (faster-whisper, Piper, pyannote, VieNeu, NeMo) nạp khi đã cài; không có model thì lớp đó dùng luật local và fallback.
+
+| Lưu | Chỗ |
+| --- | --- |
+| Catalog 100 tính năng | `GET /v1/calls/voice/features`, `data/pc-voice-lab/features-100.json` |
+| Kết quả AMD / ITN / intel | `upgrade` trên báo cáo lab, `upgrade-index.json` |
+| Consent giọng NV, audit, MOS, sửa STT, nhật ký phát | `calls.db` |
+| Kho giọng có phiên bản + rollback | `voice-bank.json` và `voice-bank-prev.json` |
+| Backup lab | `data/pc-voice-lab/backups/` |
+| Watcher file mới | `THEO-DOI-GHI-AM.bat`, `scripts/watch_recordings.py` |
+| Cặp fine-tune | `scripts/export_stt_finetune.py` → `finetune/metadata.csv` |
+
+Clone VieNeu chỉ chạy khi NV đã đồng ý (`POST /v1/calls/voice/consent`) và đã cài gói. Giọng khách bị loại khỏi kho. Giá vẫn lấy từ đơn.
+
 ---
 
 ## Nguồn

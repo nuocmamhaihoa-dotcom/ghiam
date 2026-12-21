@@ -11,6 +11,7 @@ from typing import Any
 from control_plane.call_learn import match_voice_clip, voice_rate
 from control_plane.customers import collapse
 from control_plane.vi_normalize import normalize_for_match
+from control_plane.voice_match import select_clip_semantic
 
 
 def agent_id_from_meta(meta: dict[str, Any], filename: str = "") -> str:
@@ -104,7 +105,7 @@ def select_clip(
             best = clip
     if best is not None and best_score >= 0.62:
         return best
-    return None
+    return select_clip_semantic(ranked, text, agent_id=agent_id, phase=phase)
 
 
 def write_voice_bank(path: Path, clips: list[dict[str, Any]]) -> dict[str, Any]:
@@ -113,6 +114,22 @@ def write_voice_bank(path: Path, clips: list[dict[str, Any]]) -> dict[str, Any]:
         "clipCount": len(clips),
         "agents": build_agent_profiles(clips),
         "clips": clips,
+        "customerClips": 0,
+        "version": 1,
     }
+    path.parent.mkdir(parents=True, exist_ok=True)
+    if path.is_file():
+        stamp = path.with_name(path.stem + "-prev.json")
+        shutil.copyfile(path, stamp)
+        payload["version"] = 2
+        payload["previous"] = str(stamp.name)
     path.write_text(json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8")
     return payload
+
+
+def rollback_voice_bank(path: Path) -> bool:
+    prev = path.with_name(path.stem + "-prev.json")
+    if not prev.is_file():
+        return False
+    shutil.copyfile(prev, path)
+    return True

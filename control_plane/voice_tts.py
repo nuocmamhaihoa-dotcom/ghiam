@@ -20,6 +20,31 @@ LEXICON = MODEL_DIR / "lexicon-vi.txt"
 FST = MODEL_DIR / "vietnamese_tn.fst"
 
 
+def region_model(region: str = "") -> Path:
+    wanted = (region or "").strip().lower()
+    aliases = {"bac": "vi_VN-bac.onnx", "trung": "vi_VN-trung.onnx", "nam": "vi_VN-nam.onnx"}
+    if wanted in aliases:
+        candidate = MODEL_DIR / aliases[wanted]
+        if candidate.is_file():
+            return candidate
+    return PIPER_ONNX
+
+
+def style_rate(style: str, base: float = 1.0) -> float:
+    if style == "xac_nhan":
+        return max(0.8, min(1.05, base * 0.92))
+    if style == "telesales":
+        return max(0.85, min(1.2, base * 1.04))
+    return base
+
+
+def pause_after_question(text: str) -> float:
+    folded = (text or "").strip()
+    if folded.endswith("?") or folded.endswith("không ạ?") or folded.endswith("không?"):
+        return 0.45
+    return 0.18
+
+
 def tts_available() -> dict[str, Any]:
     engines = []
     try:
@@ -36,6 +61,11 @@ def tts_available() -> dict[str, Any]:
         "engines": engines,
         "modelDir": str(MODEL_DIR),
         "modelReady": PIPER_ONNX.is_file(),
+        "regionModels": {
+            "bac": (MODEL_DIR / "vi_VN-bac.onnx").is_file(),
+            "trung": (MODEL_DIR / "vi_VN-trung.onnx").is_file(),
+            "nam": (MODEL_DIR / "vi_VN-nam.onnx").is_file(),
+        },
     }
 
 

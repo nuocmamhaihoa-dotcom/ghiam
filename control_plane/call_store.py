@@ -229,8 +229,54 @@ def init_db(db_path: Path) -> None:
             CREATE INDEX IF NOT EXISTS idx_call_attempts_phone ON call_attempts(phone, purpose, at);
             CREATE INDEX IF NOT EXISTS idx_call_sessions_customer ON call_sessions(customer_id, updated_at);
             CREATE INDEX IF NOT EXISTS idx_desk_leads_status ON desk_leads(status, next_attempt_at);
+            CREATE TABLE IF NOT EXISTS voice_audit (
+              id TEXT PRIMARY KEY,
+              action TEXT NOT NULL,
+              actor TEXT NOT NULL DEFAULT '',
+              detail TEXT NOT NULL DEFAULT '',
+              created_at TEXT NOT NULL
+            );
+            CREATE TABLE IF NOT EXISTS voice_agent_consents (
+              agent_id TEXT PRIMARY KEY,
+              role TEXT NOT NULL DEFAULT 'agent',
+              agreed INTEGER NOT NULL DEFAULT 0,
+              scope TEXT NOT NULL DEFAULT 'clip-and-clone',
+              agreed_at TEXT NOT NULL DEFAULT '',
+              revoked INTEGER NOT NULL DEFAULT 0
+            );
+            CREATE TABLE IF NOT EXISTS voice_playback_log (
+              id TEXT PRIMARY KEY,
+              session_id TEXT NOT NULL DEFAULT '',
+              source TEXT NOT NULL DEFAULT '',
+              clip_id TEXT NOT NULL DEFAULT '',
+              text TEXT NOT NULL DEFAULT '',
+              created_at TEXT NOT NULL
+            );
+            CREATE TABLE IF NOT EXISTS voice_stt_corrections (
+              id TEXT PRIMARY KEY,
+              machine_text TEXT NOT NULL DEFAULT '',
+              human_text TEXT NOT NULL DEFAULT '',
+              recording_id TEXT NOT NULL DEFAULT '',
+              created_at TEXT NOT NULL
+            );
+            CREATE TABLE IF NOT EXISTS voice_mos (
+              id TEXT PRIMARY KEY,
+              clip_id TEXT NOT NULL DEFAULT '',
+              score INTEGER NOT NULL DEFAULT 0,
+              note TEXT NOT NULL DEFAULT '',
+              created_at TEXT NOT NULL
+            );
             """
         )
+        for stmt in (
+            "ALTER TABLE voice_clips ADD COLUMN agent_id TEXT NOT NULL DEFAULT ''",
+            "ALTER TABLE voice_clips ADD COLUMN quality INTEGER NOT NULL DEFAULT 0",
+            "ALTER TABLE voice_clips ADD COLUMN phase TEXT NOT NULL DEFAULT ''",
+        ):
+            try:
+                conn.execute(stmt)
+            except sqlite3.OperationalError:
+                pass
         row = conn.execute("SELECT id FROM shop_profile WHERE id = 1").fetchone()
         if row is None:
             conn.execute(
@@ -986,8 +1032,8 @@ def add_voice_clip(db_path: Path, clip: dict[str, Any]) -> dict[str, Any]:
         conn.execute(
             """
             INSERT INTO voice_clips
-              (id, recording_id, role, text, stored_name, start_sec, end_sec, duration, outcome, created_at)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+              (id, recording_id, role, text, stored_name, start_sec, end_sec, duration, outcome, created_at, agent_id, quality, phase)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             """,
             (
                 clip_id,
@@ -1000,6 +1046,9 @@ def add_voice_clip(db_path: Path, clip: dict[str, Any]) -> dict[str, Any]:
                 float(clip.get("duration") or 0),
                 str(clip.get("outcome") or ""),
                 stamp,
+                collapse(str(clip.get("agentId") or ""))[:80],
+                int(clip.get("quality") or 0),
+                collapse(str(clip.get("phase") or ""))[:40],
             ),
         )
         conn.commit()
@@ -1027,6 +1076,9 @@ def _clip(row: sqlite3.Row) -> dict[str, Any]:
         "duration": float(row["duration"]),
         "outcome": row["outcome"],
         "createdAt": row["created_at"],
+        "agentId": row["agent_id"] if "agent_id" in row.keys() else "",
+        "quality": int(row["quality"]) if "quality" in row.keys() else 0,
+        "phase": row["phase"] if "phase" in row.keys() else "",
     }
 
 
@@ -1573,3 +1625,84 @@ def _recording(row: sqlite3.Row) -> dict[str, Any]:
         "purpose": row["purpose"],
         "createdAt": row["created_at"],
     }
+
+
+def add_voice_audit(db_path: Path, action: str, detail: str = "", actor: str = "operator") -> dict[str, Any]:
+    init_db(db_path)
+    item_id = uuid.uuid4().hex
+    stamp = utcnow()
+    with connect(db_path) as conn:
+        conn.execute(
+            "INSERT INTO voice_audit (id, action, actor, detail, created_at) VALUES (?, ?, ?, ?, ?)",
+            (item_id, collapse(action)[:80], collapse(actor)[:80], collapse(detail)[:500], stamp),
+        )
+        conn.commit()
+    return {"id": item_id, "action": action, "detail": detail, "createdAt": stamp}
+
+
+def save_agent_consent(db_path: Path, agent_id: str, *, agreed: bool, scope: str = "clip-and-clone") -> dict[str, Any]:
+    init_db(db_path)
+    stamp = utcnow()
+    with connect(db_path) as conn:
+        conn.execute(
+            """
+            INSERT INTO voice_agent_consents (agent_id, role, agreed, scope, agreed_at, revoked)
+            VALUES (?, 'agent', ?, ?, ?, 0)
+            ON CONFLICT(agent_id) DO UPDATE SET agreed = excluded.agreed, scope = excluded.scope, agreed_at = excluded.agreed_at, revoked = 0
+            """,
+            (collapse(agent_id)[:80], 1 if agreed else 0, collapse(scope)[:80], stamp),
+        )
+        conn.commit()
+    return get_agent_consent(db_path, agent_id) or {}
+
+
+def get_agent_consent(db_path: Path, agent_id: str) -> dict[str, Any] | None:
+    init_db(db_path)
+    with connect(db_path) as conn:
+        row = conn.execute("SELECT * FROM voice_agent_consents WHERE agent_id = ?", (collapse(agent_id),)).fetchone()
+    if row is None:
+        return None
+    return {
+        "agentId": row["agent_id"],
+        "role": row["role"],
+        "agreed": bool(row["agreed"]),
+        "scope": row["scope"],
+        "agreedAt": row["agreed_at"],
+        "revoked": bool(row["revoked"]),
+    }
+
+
+def add_playback_log(db_path: Path, *, session_id: str, source: str, clip_id: str, text: str) -> None:
+    init_db(db_path)
+    with connect(db_path) as conn:
+        conn.execute(
+            "INSERT INTO voice_playback_log (id, session_id, source, clip_id, text, created_at) VALUES (?, ?, ?, ?, ?, ?)",
+            (uuid.uuid4().hex, session_id, source, clip_id, collapse(text)[:400], utcnow()),
+        )
+        conn.commit()
+
+
+def add_stt_correction(db_path: Path, machine: str, human: str, recording_id: str = "") -> dict[str, Any]:
+    init_db(db_path)
+    item_id = uuid.uuid4().hex
+    stamp = utcnow()
+    with connect(db_path) as conn:
+        conn.execute(
+            "INSERT INTO voice_stt_corrections (id, machine_text, human_text, recording_id, created_at) VALUES (?, ?, ?, ?, ?)",
+            (item_id, collapse(machine)[:500], collapse(human)[:500], recording_id, stamp),
+        )
+        conn.commit()
+    return {"id": item_id, "machine": machine, "human": human, "createdAt": stamp}
+
+
+def add_mos_score(db_path: Path, clip_id: str, score: int, note: str = "") -> dict[str, Any]:
+    init_db(db_path)
+    item_id = uuid.uuid4().hex
+    stamp = utcnow()
+    with connect(db_path) as conn:
+        conn.execute(
+            "INSERT INTO voice_mos (id, clip_id, score, note, created_at) VALUES (?, ?, ?, ?, ?)",
+            (item_id, clip_id, max(1, min(5, int(score))), collapse(note)[:240], stamp),
+        )
+        conn.commit()
+    return {"id": item_id, "clipId": clip_id, "score": score, "createdAt": stamp}

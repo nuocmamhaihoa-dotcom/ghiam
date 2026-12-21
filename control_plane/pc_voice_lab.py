@@ -51,6 +51,7 @@ from control_plane.voice_bank import agent_id_from_meta, normalize_clip, write_v
 from control_plane.voice_clean import clean_audio
 from control_plane.voice_diarize import assign_roles_from_diarization, diarize_file
 from control_plane.voice_stt import transcribe_file
+from control_plane.voice_upgrade import enrich_report, persist_upgrade_index
 from control_plane.call_store import (
     add_lesson,
     add_recording,
@@ -558,6 +559,7 @@ def analyze_one(
         "agentId": agent_id or "nv-chung",
     }
     report["intel"] = score_call(report)
+    report = enrich_report(report, audio_path=audio_path, cfg=cfg, voice_dir=voice_dir)
     if cleaned.is_file():
         cleaned.unlink(missing_ok=True)
     return report
@@ -799,6 +801,8 @@ def run_lab(cfg: dict[str, Any], *, recordings_dir: Path, output_dir: Path) -> d
         save_state(state_path, seen)
 
     summary = write_indexes(output_dir, db_path, reports, pc)
+    persist_upgrade_index(output_dir, reports)
+    summary["features"] = 100
     summary["skipped"] = skipped
     summary["workers"] = workers
     summary["outputDir"] = str(output_dir)

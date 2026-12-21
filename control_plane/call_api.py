@@ -37,6 +37,11 @@ from control_plane.call_store import (
     get_lead,
     add_lesson,
     add_voice_clip,
+    add_voice_audit,
+    add_playback_log,
+    add_stt_correction,
+    add_mos_score,
+    save_agent_consent,
     approve_recording_lessons,
     get_recording,
     get_session,
@@ -70,6 +75,9 @@ from control_plane.script_builder import script_to_playbook_rows
 from control_plane.settings import settings
 from control_plane.vi_normalize import normalize_for_speech
 from control_plane.voice_bank import select_clip
+from control_plane.voice_live import adaptive_silence_seconds, partial_intent, semantic_end_of_turn, should_barge_in
+from control_plane.voice_match import slot_playback_plan
+from control_plane.voice_ops import feature_status, handoff_summary, health_report, next_best_line, voicemail_script
 from control_plane.voice_stt import stt_available, transcribe_bytes
 from control_plane.voice_tts import synthesize_cached, tts_available
 
@@ -127,6 +135,31 @@ class TranscriptBody(BaseModel):
 class TtsBody(BaseModel):
     text: str = Field(default="", max_length=1000)
     rate: float = 1.0
+
+
+class ConsentBody(BaseModel):
+    agentId: str
+    agreed: bool = True
+    scope: str = "clip-and-clone"
+
+
+class CorrectionBody(BaseModel):
+    machine: str = ""
+    human: str = ""
+    recordingId: str = ""
+
+
+class MosBody(BaseModel):
+    clipId: str = ""
+    score: int = 3
+    note: str = ""
+
+
+class LiveMetaBody(BaseModel):
+    text: str = ""
+    silenceMs: int = 0
+    speaking: bool = False
+    agentPrompt: str = ""
 
 
 def customer_by_id(customer_id: str) -> dict[str, str] | None:
@@ -461,14 +494,27 @@ def _with_voice(session: dict[str, Any] | None) -> dict[str, Any]:
         matched = match_voice_clip(clips, text)
     rate = voice_rate(clips)
     tts = tts_available()
+    plan = slot_playback_plan(text, matched, payload.get("customer") if isinstance(payload.get("customer"), dict) else {})
     payload["voice"] = {
         "clipId": (matched or {}).get("id") or "",
         "rate": rate,
         "source": "clip" if matched else ("tts-local" if tts.get("available") else "tts"),
         "clipCount": len(clips),
-        "ttsText": normalize_for_speech(text) if text else "",
+        "ttsText": normalize_for_speech(plan.get("text") or text) if text else "",
         "ttsReady": bool(tts.get("available")),
+        "slots": plan.get("slots") or {},
+        "keepPriceFromOrder": True,
     }
+    try:
+        add_playback_log(
+            settings.call_db_path,
+            session_id=str(payload.get("id") or ""),
+            source=str(payload["voice"]["source"]),
+            clip_id=str(payload["voice"]["clipId"]),
+            text=text,
+        )
+    except Exception:
+        pass
     state = dict(payload.get("state") or {})
     state.pop("lessons", None)
     payload["state"] = state
@@ -631,6 +677,76 @@ def calls_voice_status(authorization: str | None = Header(default=None)) -> dict
         "tts": tts_available(),
         "clipCount": len(clips),
         "rate": voice_rate(clips),
+        "health": health_report(disk_path=settings.call_audio_dir, clip_count=len(clips)),
+        "features": feature_status()["count"],
+    }
+
+
+@router.get("/v1/calls/voice/features")
+def calls_voice_features(authorization: str | None = Header(default=None)) -> dict[str, Any]:
+    _auth(authorization)
+    _ready()
+    return feature_status()
+
+
+@router.get("/v1/calls/voice/health")
+def calls_voice_health(authorization: str | None = Header(default=None)) -> dict[str, Any]:
+    _auth(authorization)
+    _ready()
+    clips = list_voice_clips(settings.call_db_path, limit=5000)
+    return health_report(disk_path=settings.call_audio_dir, clip_count=len(clips))
+
+
+@router.post("/v1/calls/voice/consent")
+def calls_voice_consent(body: ConsentBody, authorization: str | None = Header(default=None)) -> dict[str, Any]:
+    _auth(authorization)
+    _ready()
+    saved = save_agent_consent(settings.call_db_path, body.agentId, agreed=body.agreed, scope=body.scope)
+    add_voice_audit(settings.call_db_path, "consent", f"{body.agentId}:{body.agreed}")
+    return saved
+
+
+@router.post("/v1/calls/voice/corrections")
+def calls_voice_correction(body: CorrectionBody, authorization: str | None = Header(default=None)) -> dict[str, Any]:
+    _auth(authorization)
+    _ready()
+    return add_stt_correction(settings.call_db_path, body.machine, body.human, body.recordingId)
+
+
+@router.post("/v1/calls/voice/mos")
+def calls_voice_mos(body: MosBody, authorization: str | None = Header(default=None)) -> dict[str, Any]:
+    _auth(authorization)
+    _ready()
+    return add_mos_score(settings.call_db_path, body.clipId, body.score, body.note)
+
+
+@router.get("/v1/calls/voice/next-line")
+def calls_next_line(
+    intent: str = "other",
+    authorization: str | None = Header(default=None),
+) -> dict[str, Any]:
+    _auth(authorization)
+    _ready()
+    playbook = list_playbook(settings.call_db_path)
+    line = next_best_line(intent=intent, playbook=playbook)
+    return {"line": line, "intent": intent}
+
+
+@router.post("/v1/calls/voice/live-meta")
+def calls_live_meta(body: LiveMetaBody, authorization: str | None = Header(default=None)) -> dict[str, Any]:
+    _auth(authorization)
+    _ready()
+    eot = semantic_end_of_turn(body.text, silence_ms=body.silenceMs, asked_slot=body.agentPrompt)
+    barge = should_barge_in(body.text, speaking=body.speaking)
+    intent = partial_intent(body.text)
+    return {
+        "endOfTurn": eot,
+        "bargeIn": barge,
+        "intent": intent,
+        "silenceSeconds": adaptive_silence_seconds(body.agentPrompt),
+        "nextLine": next_best_line(intent=str(intent.get("intent") or "other"), playbook=list_playbook(settings.call_db_path)),
+        "handoff": handoff_summary([], ""),
+        "voicemail": voicemail_script(shop_profile(settings.call_db_path).get("name") or "", "", ""),
     }
 
 
@@ -669,6 +785,9 @@ async def calls_listen(
         "needsConfirm": confidence < 0.55 or bool(result.get("needsReview")),
         "engine": result.get("engine") or "",
         "words": result.get("words") or [],
+        "itn": result.get("itn") or {},
+        "intent": partial_intent(text),
+        "endOfTurn": semantic_end_of_turn(text, silence_ms=800),
     }
 
 

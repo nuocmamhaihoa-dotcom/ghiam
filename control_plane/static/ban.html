@@ -174,6 +174,7 @@
         <p class="hudTitle" id="autoDialTitle">Đang gọi</p>
         <p class="muted" id="autoDialDetail">Đang chờ…</p>
         <p id="voiceStatus" class="muted"></p>
+        <p id="nextBestLine" class="muted"></p>
         <h3>Kết thúc nhanh</h3>
         <div class="row">
           <button type="button" class="autoOutcome" data-event="no_answer">Không nghe máy</button>
@@ -578,8 +579,22 @@
         const data = await res.json();
         const text = (data.text || "").trim();
         if (!text) return true;
+        let meta = {};
+        try {
+          meta = await api("/v1/calls/voice/live-meta", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ text, silenceMs: 900, speaking: !!voice.speaking, agentPrompt: "" }),
+          });
+        } catch (_e) {}
+        if (meta.bargeIn && meta.bargeIn.bargeIn === false && meta.endOfTurn && meta.endOfTurn.backchannel) {
+          setVoiceStatus("Khách chỉ ừ/dạ — AI tiếp tục nghe.");
+          return true;
+        }
         voice.prompted = false;
         setVoiceStatus((data.needsConfirm ? "Cần xác nhận: " : "Khách: ") + text);
+        const nextEl = document.getElementById("nextBestLine");
+        if (nextEl) nextEl.textContent = meta.nextLine ? ("Gợi ý: " + meta.nextLine) : "";
         document.getElementById("replyText").value = text;
         if (!data.needsConfirm) await sendReply();
         return true;
