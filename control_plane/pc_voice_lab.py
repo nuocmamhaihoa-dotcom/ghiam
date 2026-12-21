@@ -12,6 +12,7 @@ from concurrent.futures import ThreadPoolExecutor, as_completed
 from pathlib import Path
 from typing import Any
 
+import httpx
 import numpy as np
 
 from control_plane.call_close import AUDIO_SUFFIXES, TEXT_SUFFIXES, fold, redact_phones
@@ -59,11 +60,18 @@ from control_plane.call_store import (
     init_db,
     label_recording,
     list_lessons,
+    list_recordings,
     list_voice_clips,
     replace_analysis,
     save_transcript,
 )
 from control_plane.customers import clean_phone, collapse
+from control_plane.pc_research import (
+    ingest_payload,
+    mechanism_catalog,
+    persist_enrollments_from_reports,
+    pre_render_from_lab,
+)
 
 ROOT = Path(__file__).resolve().parents[1]
 DEFAULT_CONFIG = ROOT / "pc-call-lab.json"
@@ -603,6 +611,7 @@ def persist_report(
         transcript=transcript,
         phone=phone,
         purpose=purpose,
+        sha256=str((report.get("file") or {}).get("sha256") or ""),
     )
     recording_id = str(recording.get("id") or "")
     transcript = str(report.get("transcript") or transcript or "")
@@ -802,31 +811,88 @@ def run_lab(cfg: dict[str, Any], *, recordings_dir: Path, output_dir: Path) -> d
 
     summary = write_indexes(output_dir, db_path, reports, pc)
     persist_upgrade_index(output_dir, reports)
+    ingest_payload(db_path, {"kind": "mechanisms", "key": "catalog", "payload": mechanism_catalog()}, source="pc")
+    saved_all = load_saved_reports(output_dir) or reports
+    persist_enrollments_from_reports(output_dir, saved_all)
+    rendered = pre_render_from_lab(output_dir, db_path)
     summary["features"] = 100
     summary["skipped"] = skipped
     summary["workers"] = workers
     summary["outputDir"] = str(output_dir)
+    summary["renderedLines"] = int(rendered.get("rendered") or 0)
     return summary
 
 
 def sync_reports_to_hub(output_dir: Path, hub_url: str, token: str) -> dict[str, Any]:
-    import httpx
-
     hub = hub_url.rstrip("/")
     headers = {"Authorization": f"Bearer {token}"} if token else {}
     uploaded = 0
     failed = 0
+    research = 0
+    renders = 0
     audio_dir = output_dir / "call-audio"
     db_path = output_dir / "calls.db"
-    from control_plane.call_store import list_recordings
+    indexes = {
+        "summary.json": "summary",
+        "voice-bank.json": "voice-bank",
+        "voice-index.json": "voice-index",
+        "upgrade-index.json": "upgrade-index",
+        "features-100.json": "features",
+        "pc-profile.json": "pc-profile",
+        "enrollments.json": "enrollments",
+        "lessons-index.json": "lessons-index",
+        "renders-index.json": "renders-index",
+    }
+
+    def _post_research(client: httpx.Client, kind: str, key: str, payload: Any, recording_id: str = "", sha256: str = "") -> bool:
+        try:
+            resp = client.post(
+                f"{hub}/v1/calls/pc-research",
+                headers=headers,
+                json={
+                    "kind": kind,
+                    "key": key,
+                    "recordingId": recording_id,
+                    "sha256": sha256,
+                    "source": "pc",
+                    "payload": payload,
+                },
+            )
+            resp.raise_for_status()
+            return True
+        except Exception:
+            return False
 
     with httpx.Client(timeout=120.0, follow_redirects=True) as client:
+        if _post_research(client, "mechanisms", "catalog", mechanism_catalog()):
+            research += 1
+        for name, kind in indexes.items():
+            path = output_dir / name
+            if not path.is_file():
+                continue
+            try:
+                payload = json.loads(path.read_text(encoding="utf-8"))
+            except json.JSONDecodeError:
+                continue
+            if _post_research(client, kind, name, payload):
+                research += 1
         for recording in list_recordings(db_path, limit=5000):
             stored = str(recording.get("storedName") or "")
             path = audio_dir / stored
             if not path.is_file():
                 failed += 1
                 continue
+            local_id = str(recording.get("id") or "")
+            report_path = output_dir / "reports" / f"{local_id}.json"
+            report: dict[str, Any] = {}
+            if report_path.is_file():
+                try:
+                    loaded = json.loads(report_path.read_text(encoding="utf-8"))
+                    if isinstance(loaded, dict):
+                        report = loaded
+                except json.JSONDecodeError:
+                    report = {}
+            digest = str(recording.get("sha256") or (report.get("file") or {}).get("sha256") or "")
             try:
                 with path.open("rb") as handle:
                     resp = client.post(
@@ -837,6 +903,9 @@ def sync_reports_to_hub(output_dir: Path, hub_url: str, token: str) -> dict[str,
                             "transcript": str(recording.get("transcript") or ""),
                             "phone": str(recording.get("phone") or ""),
                             "purpose": str(recording.get("purpose") or "close_order"),
+                            "source": "pc",
+                            "skipAnalyze": "1",
+                            "sha256": digest,
                         },
                     )
                 resp.raise_for_status()
@@ -847,19 +916,15 @@ def sync_reports_to_hub(output_dir: Path, hub_url: str, token: str) -> dict[str,
                     client.post(
                         f"{hub}/v1/calls/recordings/{rid}/transcript",
                         headers=headers,
-                        json={"transcript": str(recording.get("transcript") or ""), "outcome": outcome},
+                        json={
+                            "transcript": str(recording.get("transcript") or ""),
+                            "outcome": outcome,
+                            "skipAnalyze": True,
+                        },
                     )
                 if rid:
-                    client.post(f"{hub}/v1/calls/recordings/{rid}/analyze", headers=headers)
                     client.post(f"{hub}/v1/calls/recordings/{rid}/voice-clips/reset", headers=headers)
-                    local_id = str(recording.get("id") or "")
-                    report_path = output_dir / "reports" / f"{local_id}.json"
-                    clips = []
-                    if report_path.is_file():
-                        try:
-                            clips = list((json.loads(report_path.read_text(encoding="utf-8")) or {}).get("clips") or [])
-                        except json.JSONDecodeError:
-                            clips = []
+                    clips = list(report.get("clips") or [])
                     voice_dir = audio_dir / "voice"
                     for clip in clips:
                         clip_path = voice_dir / str(clip.get("storedName") or "")
@@ -876,9 +941,60 @@ def sync_reports_to_hub(output_dir: Path, hub_url: str, token: str) -> dict[str,
                                     "end": str(clip.get("end") or 0),
                                     "duration": str(clip.get("duration") or 0),
                                     "outcome": str(clip.get("outcome") or outcome),
+                                    "agentId": str(clip.get("agentId") or ""),
+                                    "quality": str(clip.get("quality") or 0),
+                                    "phase": str(clip.get("phase") or ""),
                                 },
                             )
+                    if report:
+                        if _post_research(client, "report", digest or local_id, report, recording_id=rid, sha256=digest):
+                            research += 1
                 uploaded += 1
             except Exception:
                 failed += 1
-    return {"uploaded": uploaded, "failed": failed, "hubUrl": hub}
+        renders_dir = output_dir / "renders"
+        index_path = output_dir / "renders-index.json"
+        render_items: list[dict[str, Any]] = []
+        if index_path.is_file():
+            try:
+                loaded = json.loads(index_path.read_text(encoding="utf-8"))
+                if isinstance(loaded, list):
+                    render_items = loaded
+            except json.JSONDecodeError:
+                render_items = []
+        for item in render_items:
+            clip_path = renders_dir / str(item.get("storedName") or "")
+            if not clip_path.is_file():
+                continue
+            try:
+                with clip_path.open("rb") as handle:
+                    resp = client.post(
+                        f"{hub}/v1/calls/voice/renders",
+                        headers=headers,
+                        files={"file": (clip_path.name, handle, "audio/wav")},
+                        data={
+                            "text": str(item.get("text") or item.get("textNorm") or ""),
+                            "agentId": str(item.get("agentId") or ""),
+                            "engine": str(item.get("engine") or "pc"),
+                            "coverage": str(item.get("coverage") or 0),
+                            "pitchHz": "0",
+                            "rate": "1",
+                        },
+                    )
+                resp.raise_for_status()
+                renders += 1
+            except Exception:
+                failed += 1
+    ingest_payload(
+        db_path,
+        {"kind": "mechanisms", "key": "catalog", "payload": mechanism_catalog()},
+        source="pc",
+    )
+    return {
+        "uploaded": uploaded,
+        "failed": failed,
+        "research": research,
+        "renders": renders,
+        "hubUrl": hub,
+        "reanalyzedOnHub": False,
+    }

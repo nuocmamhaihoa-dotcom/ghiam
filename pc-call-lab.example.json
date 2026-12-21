@@ -3,7 +3,7 @@
   "outputDir": "data/pc-voice-lab",
   "hubUrl": "",
   "hubToken": "",
-  "syncToHub": false,
+  "syncToHub": true,
   "workers": 0,
   "useGpu": true,
   "analyzeLimit": 0,

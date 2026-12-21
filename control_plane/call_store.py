@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
 import sqlite3
 import uuid
@@ -54,7 +55,8 @@ def init_db(db_path: Path) -> None:
               outcome TEXT NOT NULL DEFAULT '',
               phone TEXT NOT NULL DEFAULT '',
               purpose TEXT NOT NULL DEFAULT '',
-              created_at TEXT NOT NULL
+              created_at TEXT NOT NULL,
+              sha256 TEXT NOT NULL DEFAULT ''
             );
             CREATE TABLE IF NOT EXISTS call_sessions (
               id TEXT PRIMARY KEY,
@@ -266,12 +268,39 @@ def init_db(db_path: Path) -> None:
               note TEXT NOT NULL DEFAULT '',
               created_at TEXT NOT NULL
             );
+            CREATE TABLE IF NOT EXISTS pc_research (
+              id TEXT PRIMARY KEY,
+              kind TEXT NOT NULL,
+              source TEXT NOT NULL DEFAULT 'pc',
+              recording_id TEXT NOT NULL DEFAULT '',
+              key TEXT NOT NULL DEFAULT '',
+              sha256 TEXT NOT NULL DEFAULT '',
+              payload TEXT NOT NULL,
+              created_at TEXT NOT NULL,
+              updated_at TEXT NOT NULL
+            );
+            CREATE UNIQUE INDEX IF NOT EXISTS idx_pc_research_kind_key ON pc_research(kind, key);
+            CREATE INDEX IF NOT EXISTS idx_pc_research_recording ON pc_research(recording_id, kind);
+            CREATE TABLE IF NOT EXISTS pc_voice_renders (
+              id TEXT PRIMARY KEY,
+              text_norm TEXT NOT NULL DEFAULT '',
+              agent_id TEXT NOT NULL DEFAULT '',
+              stored_name TEXT NOT NULL,
+              engine TEXT NOT NULL DEFAULT '',
+              coverage REAL NOT NULL DEFAULT 0,
+              pitch_hz REAL NOT NULL DEFAULT 0,
+              rate REAL NOT NULL DEFAULT 1,
+              sha256 TEXT NOT NULL DEFAULT '',
+              created_at TEXT NOT NULL
+            );
+            CREATE INDEX IF NOT EXISTS idx_pc_renders_text ON pc_voice_renders(text_norm, agent_id);
             """
         )
         for stmt in (
             "ALTER TABLE voice_clips ADD COLUMN agent_id TEXT NOT NULL DEFAULT ''",
             "ALTER TABLE voice_clips ADD COLUMN quality INTEGER NOT NULL DEFAULT 0",
             "ALTER TABLE voice_clips ADD COLUMN phase TEXT NOT NULL DEFAULT ''",
+            "ALTER TABLE call_recordings ADD COLUMN sha256 TEXT NOT NULL DEFAULT ''",
         ):
             try:
                 conn.execute(stmt)
@@ -519,16 +548,22 @@ def add_recording(
     transcript: str,
     phone: str,
     purpose: str,
+    sha256: str = "",
 ) -> dict[str, Any]:
     init_db(db_path)
+    digest = collapse(sha256)[:64]
+    if digest:
+        existing = get_recording_by_sha(db_path, digest)
+        if existing:
+            return existing
     recording_id = uuid.uuid4().hex
     stamp = utcnow()
     with connect(db_path) as conn:
         conn.execute(
             """
             INSERT INTO call_recordings
-              (id, original_name, stored_name, byte_size, transcript, outcome, phone, purpose, created_at)
-            VALUES (?, ?, ?, ?, ?, '', ?, ?, ?)
+              (id, original_name, stored_name, byte_size, transcript, outcome, phone, purpose, created_at, sha256)
+            VALUES (?, ?, ?, ?, ?, '', ?, ?, ?, ?)
             """,
             (
                 recording_id,
@@ -539,6 +574,7 @@ def add_recording(
                 clean_phone(phone),
                 purpose if purpose in {"confirm_order", "sales", "close_order"} else "",
                 stamp,
+                digest,
             ),
         )
         conn.commit()
@@ -1612,6 +1648,7 @@ def _order(row: sqlite3.Row) -> dict[str, Any]:
 
 def _recording(row: sqlite3.Row) -> dict[str, Any]:
     transcript = row["transcript"] or ""
+    keys = row.keys()
     return {
         "id": row["id"],
         "originalName": row["original_name"],
@@ -1624,6 +1661,7 @@ def _recording(row: sqlite3.Row) -> dict[str, Any]:
         "phone": row["phone"],
         "purpose": row["purpose"],
         "createdAt": row["created_at"],
+        "sha256": row["sha256"] if "sha256" in keys else "",
     }
 
 
@@ -1693,6 +1731,252 @@ def add_stt_correction(db_path: Path, machine: str, human: str, recording_id: st
         )
         conn.commit()
     return {"id": item_id, "machine": machine, "human": human, "createdAt": stamp}
+
+
+def get_recording_by_sha(db_path: Path, sha256: str) -> dict[str, Any] | None:
+    digest = collapse(sha256)[:64]
+    if not digest:
+        return None
+    init_db(db_path)
+    with connect(db_path) as conn:
+        try:
+            row = conn.execute("SELECT * FROM call_recordings WHERE sha256 = ? LIMIT 1", (digest,)).fetchone()
+        except sqlite3.OperationalError:
+            return None
+    if row is None:
+        return None
+    return _recording(row)
+
+
+def set_recording_sha(db_path: Path, recording_id: str, sha256: str) -> None:
+    digest = collapse(sha256)[:64]
+    if not digest:
+        return
+    init_db(db_path)
+    with connect(db_path) as conn:
+        try:
+            conn.execute("UPDATE call_recordings SET sha256 = ? WHERE id = ?", (digest, recording_id))
+            conn.commit()
+        except sqlite3.OperationalError:
+            pass
+
+
+def save_pc_analysis(
+    db_path: Path,
+    recording_id: str,
+    *,
+    quality: int,
+    status: str,
+    outcome: str,
+    aligned: bool,
+    notes: list[str],
+    turns: list[dict[str, Any]],
+) -> dict[str, Any]:
+    init_db(db_path)
+    stamp = utcnow()
+    with connect(db_path) as conn:
+        conn.execute(
+            """
+            INSERT INTO call_analyses
+              (recording_id, quality, status, outcome, aligned, notes, turns_json, created_at)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+            ON CONFLICT(recording_id) DO UPDATE SET
+              quality = excluded.quality,
+              status = excluded.status,
+              outcome = excluded.outcome,
+              aligned = excluded.aligned,
+              notes = excluded.notes,
+              turns_json = excluded.turns_json,
+              created_at = excluded.created_at
+            """,
+            (
+                recording_id,
+                int(quality),
+                status,
+                outcome or "",
+                1 if aligned else 0,
+                json.dumps(notes, ensure_ascii=False),
+                json.dumps(turns, ensure_ascii=False),
+                stamp,
+            ),
+        )
+        conn.commit()
+    return get_analysis(db_path, recording_id) or {}
+
+
+def count_lessons_for_recording(db_path: Path, recording_id: str) -> int:
+    init_db(db_path)
+    with connect(db_path) as conn:
+        row = conn.execute(
+            "SELECT COUNT(*) AS n FROM call_lessons WHERE recording_id = ?",
+            (recording_id,),
+        ).fetchone()
+    return int(row["n"] if row else 0)
+
+
+def upsert_pc_research(
+    db_path: Path,
+    *,
+    kind: str,
+    key: str,
+    payload: Any,
+    recording_id: str = "",
+    sha256: str = "",
+    source: str = "pc",
+) -> dict[str, Any]:
+    init_db(db_path)
+    kind_key = collapse(kind)[:40] or "report"
+    item_key = collapse(key)[:180] or kind_key
+    stamp = utcnow()
+    blob = json.dumps(payload, ensure_ascii=False)
+    item_id = hashlib.sha256(f"{kind_key}|{item_key}".encode("utf-8")).hexdigest()[:32]
+    with connect(db_path) as conn:
+        conn.execute(
+            """
+            INSERT INTO pc_research
+              (id, kind, source, recording_id, key, sha256, payload, created_at, updated_at)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+            ON CONFLICT(id) DO UPDATE SET
+              payload = excluded.payload,
+              sha256 = excluded.sha256,
+              recording_id = excluded.recording_id,
+              source = excluded.source,
+              updated_at = excluded.updated_at
+            """,
+            (
+                item_id,
+                kind_key,
+                collapse(source)[:40] or "pc",
+                recording_id,
+                item_key,
+                collapse(sha256)[:64],
+                blob,
+                stamp,
+                stamp,
+            ),
+        )
+        conn.commit()
+    return get_pc_research(db_path, item_id) or {"id": item_id, "kind": kind_key, "key": item_key}
+
+
+def get_pc_research(db_path: Path, item_id: str) -> dict[str, Any] | None:
+    init_db(db_path)
+    with connect(db_path) as conn:
+        row = conn.execute("SELECT * FROM pc_research WHERE id = ?", (item_id,)).fetchone()
+    if row is None:
+        return None
+    return _research(row)
+
+
+def list_pc_research(db_path: Path, *, kind: str = "", limit: int = 200) -> list[dict[str, Any]]:
+    init_db(db_path)
+    with connect(db_path) as conn:
+        if kind:
+            rows = conn.execute(
+                "SELECT * FROM pc_research WHERE kind = ? ORDER BY updated_at DESC LIMIT ?",
+                (collapse(kind)[:40], max(1, int(limit))),
+            ).fetchall()
+        else:
+            rows = conn.execute(
+                "SELECT * FROM pc_research ORDER BY updated_at DESC LIMIT ?",
+                (max(1, int(limit)),),
+            ).fetchall()
+    return [_research(row) for row in rows]
+
+
+def _research(row: sqlite3.Row) -> dict[str, Any]:
+    try:
+        payload = json.loads(row["payload"] or "{}")
+    except json.JSONDecodeError:
+        payload = {}
+    return {
+        "id": row["id"],
+        "kind": row["kind"],
+        "source": row["source"],
+        "recordingId": row["recording_id"],
+        "key": row["key"],
+        "sha256": row["sha256"],
+        "payload": payload,
+        "createdAt": row["created_at"],
+        "updatedAt": row["updated_at"],
+    }
+
+
+def upsert_voice_render(
+    db_path: Path,
+    *,
+    text_norm: str,
+    agent_id: str,
+    stored_name: str,
+    engine: str,
+    coverage: float,
+    pitch_hz: float,
+    rate: float,
+    sha256: str = "",
+) -> dict[str, Any]:
+    init_db(db_path)
+    stamp = utcnow()
+    norm = collapse(text_norm)[:400]
+    agent = collapse(agent_id)[:80]
+    item_id = hashlib.sha256(f"{norm}|{agent}".encode("utf-8")).hexdigest()[:32]
+    with connect(db_path) as conn:
+        existing = conn.execute("SELECT id FROM pc_voice_renders WHERE id = ?", (item_id,)).fetchone()
+        if existing:
+            conn.execute(
+                """
+                UPDATE pc_voice_renders
+                SET stored_name = ?, engine = ?, coverage = ?, pitch_hz = ?, rate = ?, sha256 = ?, created_at = ?
+                WHERE id = ?
+                """,
+                (stored_name, collapse(engine)[:40], float(coverage), float(pitch_hz), float(rate), collapse(sha256)[:64], stamp, item_id),
+            )
+        else:
+            conn.execute(
+                """
+                INSERT INTO pc_voice_renders
+                  (id, text_norm, agent_id, stored_name, engine, coverage, pitch_hz, rate, sha256, created_at)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                (item_id, norm, agent, stored_name, collapse(engine)[:40], float(coverage), float(pitch_hz), float(rate), collapse(sha256)[:64], stamp),
+            )
+        conn.commit()
+    return get_voice_render(db_path, item_id) or {}
+
+
+def get_voice_render(db_path: Path, render_id: str) -> dict[str, Any] | None:
+    init_db(db_path)
+    with connect(db_path) as conn:
+        row = conn.execute("SELECT * FROM pc_voice_renders WHERE id = ?", (render_id,)).fetchone()
+    if row is None:
+        return None
+    return _render_row(row)
+
+
+def get_voice_render_by_text(db_path: Path, text_norm: str, agent_id: str = "") -> dict[str, Any] | None:
+    init_db(db_path)
+    with connect(db_path) as conn:
+        row = conn.execute(
+            "SELECT * FROM pc_voice_renders WHERE text_norm = ? AND agent_id = ? ORDER BY created_at DESC LIMIT 1",
+            (collapse(text_norm)[:400], collapse(agent_id)[:80]),
+        ).fetchone()
+    if row is None:
+        return None
+    return _render_row(row)
+
+
+def _render_row(row: sqlite3.Row) -> dict[str, Any]:
+    return {
+        "id": row["id"],
+        "textNorm": row["text_norm"],
+        "agentId": row["agent_id"],
+        "storedName": row["stored_name"],
+        "engine": row["engine"],
+        "coverage": float(row["coverage"]),
+        "pitchHz": float(row["pitch_hz"]),
+        "rate": float(row["rate"]),
+        "sha256": row["sha256"],
+        "createdAt": row["created_at"],
+    }
 
 
 def add_mos_score(db_path: Path, clip_id: str, score: int, note: str = "") -> dict[str, Any]:

@@ -42,12 +42,17 @@ from control_plane.call_store import (
     add_stt_correction,
     add_mos_score,
     save_agent_consent,
+    get_agent_consent,
     approve_recording_lessons,
     get_recording,
+    get_recording_by_sha,
     get_session,
     delete_recording_clips,
     get_voice_clip,
+    get_voice_render,
+    get_voice_render_by_text,
     list_lessons,
+    list_pc_research,
     list_voice_clips,
     replace_analysis,
     usable_lessons,
@@ -67,17 +72,20 @@ from control_plane.call_store import (
     save_transcript,
     shop_profile,
     upsert_lead,
+    upsert_voice_render,
 )
 from control_plane.desk_engine import finish_session, retry_block_reason
 from control_plane.customers import clean_phone, collapse, public_customer
 from control_plane.call_learn import build_recording_analysis, match_voice_clip, voice_rate
 from control_plane.script_builder import script_to_playbook_rows
 from control_plane.settings import settings
-from control_plane.vi_normalize import normalize_for_speech
+from control_plane.pc_research import ingest_payload, mechanism_catalog, recreate_and_store
+from control_plane.vi_normalize import normalize_for_match, normalize_for_speech
 from control_plane.voice_bank import select_clip
 from control_plane.voice_live import adaptive_silence_seconds, partial_intent, semantic_end_of_turn, should_barge_in
 from control_plane.voice_match import slot_playback_plan
 from control_plane.voice_ops import feature_status, handoff_summary, health_report, next_best_line, voicemail_script
+from control_plane.voice_recreate import plan_recreation, render_key
 from control_plane.voice_stt import stt_available, transcribe_bytes
 from control_plane.voice_tts import synthesize_cached, tts_available
 
@@ -130,6 +138,7 @@ class PhoneBody(BaseModel):
 class TranscriptBody(BaseModel):
     transcript: str = ""
     outcome: str = ""
+    skipAnalyze: bool = False
 
 
 class TtsBody(BaseModel):
@@ -160,6 +169,22 @@ class LiveMetaBody(BaseModel):
     silenceMs: int = 0
     speaking: bool = False
     agentPrompt: str = ""
+
+
+class RecreateBody(BaseModel):
+    text: str = Field(default="", max_length=1000)
+    agentId: str = ""
+    phase: str = ""
+    allowClone: bool = False
+
+
+class ResearchIngestBody(BaseModel):
+    kind: str = "report"
+    key: str = ""
+    recordingId: str = ""
+    sha256: str = ""
+    source: str = "pc"
+    payload: dict[str, Any] | list[Any] | None = None
 
 
 def customer_by_id(customer_id: str) -> dict[str, str] | None:
@@ -368,6 +393,9 @@ async def calls_upload_recording(
     transcript: str = Form(default=""),
     phone: str = Form(default=""),
     purpose: str = Form(default=""),
+    source: str = Form(default=""),
+    sha256: str = Form(default=""),
+    skipAnalyze: str = Form(default=""),
     authorization: str | None = Header(default=None),
 ) -> dict[str, Any]:
     _auth(authorization)
@@ -377,6 +405,12 @@ async def calls_upload_recording(
     if suffix not in AUDIO_SUFFIXES and suffix not in TEXT_SUFFIXES:
         raise HTTPException(status_code=400, detail="Chỉ nhận file ghi âm hoặc file văn bản cuộc gọi.")
     payload = await file.read()
+    pc_push = collapse(source).lower() == "pc" or _flag(skipAnalyze)
+    digest = collapse(sha256)
+    if digest:
+        existing = get_recording_by_sha(settings.call_db_path, digest)
+        if existing:
+            return existing
     stored_name = ""
     text = transcript or ""
     if suffix in TEXT_SUFFIXES:
@@ -393,9 +427,10 @@ async def calls_upload_recording(
         transcript=text,
         phone=phone,
         purpose=purpose,
+        sha256=digest,
     )
     _collect_objections(recording)
-    if collapse(str(recording.get("transcript") or "")):
+    if collapse(str(recording.get("transcript") or "")) and not pc_push:
         _analyze_recording(str(recording.get("id") or ""))
     return recording
 
@@ -416,7 +451,8 @@ def calls_save_transcript(
             raise HTTPException(status_code=400, detail="Kết quả cuộc gọi không hợp lệ.")
         recording = label_recording(settings.call_db_path, recording_id, body.outcome) or recording
     _collect_objections(recording)
-    _analyze_recording(recording_id)
+    if not body.skipAnalyze:
+        _analyze_recording(recording_id)
     return get_recording(settings.call_db_path, recording_id) or recording
 
 
@@ -483,6 +519,18 @@ def _voice_dir() -> Path:
     return folder
 
 
+def _renders_dir() -> Path:
+    folder = settings.call_audio_dir / "renders"
+    folder.mkdir(parents=True, exist_ok=True)
+    return folder
+
+
+def _flag(value: str | bool | None) -> bool:
+    if isinstance(value, bool):
+        return value
+    return collapse(str(value or "")).lower() in {"1", "true", "yes", "pc"}
+
+
 def _with_voice(session: dict[str, Any] | None) -> dict[str, Any]:
     payload = dict(session or {})
     turns = payload.get("turns") or []
@@ -495,15 +543,40 @@ def _with_voice(session: dict[str, Any] | None) -> dict[str, Any]:
     rate = voice_rate(clips)
     tts = tts_available()
     plan = slot_playback_plan(text, matched, payload.get("customer") if isinstance(payload.get("customer"), dict) else {})
+    recreate = plan_recreation(text, clips) if text else {}
+    cached = get_voice_render_by_text(settings.call_db_path, str(recreate.get("textNorm") or ""), str(recreate.get("agentId") or "")) if text else None
+    source = "clip" if matched else ("tts-local" if tts.get("available") else "tts")
+    if cached:
+        source = "recreate"
+    elif text and float(recreate.get("coverage") or 0) >= 0.99 and int(recreate.get("gapCount") or 0) == 0:
+        built = recreate_and_store(
+            settings.call_db_path,
+            _voice_dir(),
+            _renders_dir(),
+            text=text,
+            clips=clips,
+            agent_id=str(recreate.get("agentId") or ""),
+        )
+        if built.get("ok"):
+            cached = built.get("render") or cached
+            source = "recreate"
     payload["voice"] = {
         "clipId": (matched or {}).get("id") or "",
         "rate": rate,
-        "source": "clip" if matched else ("tts-local" if tts.get("available") else "tts"),
+        "source": source,
         "clipCount": len(clips),
         "ttsText": normalize_for_speech(plan.get("text") or text) if text else "",
         "ttsReady": bool(tts.get("available")),
         "slots": plan.get("slots") or {},
         "keepPriceFromOrder": True,
+        "renderId": str((cached or {}).get("id") or ""),
+        "recreate": {
+            "coverage": float(recreate.get("coverage") or 0),
+            "engineHint": str(recreate.get("engineHint") or ""),
+            "gapCount": int(recreate.get("gapCount") or 0),
+            "clipUnits": int(recreate.get("clipCount") or 0),
+            "medianPitchHz": float(recreate.get("medianPitchHz") or 0),
+        },
     }
     try:
         add_playback_log(
@@ -639,6 +712,9 @@ async def calls_upload_voice_clip(
     end: float = Form(default=0),
     duration: float = Form(default=0),
     outcome: str = Form(default=""),
+    agentId: str = Form(default=""),
+    quality: int = Form(default=0),
+    phase: str = Form(default=""),
     authorization: str | None = Header(default=None),
 ) -> dict[str, Any]:
     _auth(authorization)
@@ -662,6 +738,9 @@ async def calls_upload_voice_clip(
             "end": end,
             "duration": duration or max(0.0, end - start),
             "outcome": outcome,
+            "agentId": agentId,
+            "quality": quality,
+            "phase": phase,
         },
     )
     return clip
@@ -687,6 +766,121 @@ def calls_voice_features(authorization: str | None = Header(default=None)) -> di
     _auth(authorization)
     _ready()
     return feature_status()
+
+
+@router.get("/v1/calls/voice/mechanisms")
+def calls_voice_mechanisms(authorization: str | None = Header(default=None)) -> dict[str, Any]:
+    _auth(authorization)
+    _ready()
+    catalog = mechanism_catalog()
+    stored = list_pc_research(settings.call_db_path, kind="mechanisms", limit=5)
+    return {**catalog, "stored": bool(stored), "permanent": True, "pcRole": "read-and-analyze", "vpsRole": "permanent-store"}
+
+
+@router.post("/v1/calls/pc-research")
+def calls_pc_research_ingest(body: ResearchIngestBody, authorization: str | None = Header(default=None)) -> dict[str, Any]:
+    _auth(authorization)
+    _ready()
+    payload = body.payload
+    if payload is None:
+        raise HTTPException(status_code=400, detail="Thiếu payload nghiên cứu từ PC.")
+    return ingest_payload(
+        settings.call_db_path,
+        {
+            "kind": body.kind,
+            "key": body.key,
+            "recordingId": body.recordingId,
+            "sha256": body.sha256,
+            "payload": payload,
+        },
+        source=body.source or "pc",
+    )
+
+
+@router.get("/v1/calls/pc-research")
+def calls_pc_research_list(
+    kind: str = "",
+    authorization: str | None = Header(default=None),
+) -> dict[str, Any]:
+    _auth(authorization)
+    _ready()
+    items = list_pc_research(settings.call_db_path, kind=kind, limit=300)
+    return {"count": len(items), "items": items, "mechanisms": mechanism_catalog()["count"]}
+
+
+@router.post("/v1/calls/voice/recreate")
+def calls_voice_recreate(body: RecreateBody, authorization: str | None = Header(default=None)) -> dict[str, Any]:
+    _auth(authorization)
+    _ready()
+    text = collapse(body.text)
+    if not text:
+        raise HTTPException(status_code=400, detail="Thiếu câu cần tái tạo.")
+    clips = list_voice_clips(settings.call_db_path, limit=5000)
+    consent = get_agent_consent(settings.call_db_path, body.agentId) if body.agentId else None
+    built = recreate_and_store(
+        settings.call_db_path,
+        _voice_dir(),
+        _renders_dir(),
+        text=text,
+        clips=clips,
+        agent_id=body.agentId,
+        phase=body.phase,
+        consent=consent,
+        allow_clone=body.allowClone,
+    )
+    if not built.get("ok"):
+        raise HTTPException(status_code=503, detail="Chưa tái tạo được giọng. Cần clip NV trên VPS hoặc TTS trên PC.")
+    return built
+
+
+@router.post("/v1/calls/voice/renders")
+async def calls_upload_render(
+    file: UploadFile = File(...),
+    text: str = Form(default=""),
+    agentId: str = Form(default=""),
+    engine: str = Form(default=""),
+    coverage: float = Form(default=0),
+    pitchHz: float = Form(default=0),
+    rate: float = Form(default=1),
+    authorization: str | None = Header(default=None),
+) -> dict[str, Any]:
+    _auth(authorization)
+    _ready()
+    payload = await file.read()
+    if len(payload) < 100:
+        raise HTTPException(status_code=400, detail="File giọng tái tạo quá nhỏ.")
+    spoken = collapse(text)
+    if not spoken:
+        raise HTTPException(status_code=400, detail="Thiếu câu của file render.")
+    key = render_key(spoken, agentId)
+    dest = _renders_dir() / f"{key}.wav"
+    dest.write_bytes(payload)
+    record = upsert_voice_render(
+        settings.call_db_path,
+        text_norm=normalize_for_match(spoken),
+        agent_id=agentId,
+        stored_name=dest.name,
+        engine=engine or "pc",
+        coverage=coverage,
+        pitch_hz=pitchHz,
+        rate=rate,
+        sha256="",
+    )
+    add_voice_audit(settings.call_db_path, "render", dest.name)
+    return record
+
+
+@router.get("/v1/calls/voice/renders/{render_id}/audio")
+def calls_render_audio(render_id: str, authorization: str | None = Header(default=None)) -> FileResponse:
+    _auth(authorization)
+    _ready()
+    render = get_voice_render(settings.call_db_path, render_id)
+    if render is None or not render.get("storedName"):
+        raise HTTPException(status_code=404, detail="Không thấy câu đã tái tạo.")
+    path = _renders_dir() / Path(str(render["storedName"])).name
+    if not path.is_file() or path.parent != _renders_dir():
+        raise HTTPException(status_code=404, detail="File tái tạo không còn trên VPS.")
+    return FileResponse(path, media_type="audio/wav", filename=path.name)
 
 
 @router.get("/v1/calls/voice/health")

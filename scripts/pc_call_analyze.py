@@ -78,13 +78,12 @@ def main() -> int:
     summary = run_lab(cfg, recordings_dir=recordings_dir, output_dir=output_dir)
     print(json.dumps(summary, ensure_ascii=False, indent=2))
 
-    sync = bool(args.sync_hub or cfg.get("syncToHub"))
     hub = str(cfg.get("hubUrl") or os.environ.get("GHIAM_HUB_URL") or "")
     token = str(cfg.get("hubToken") or os.environ.get("GHIAM_TOKEN") or os.environ.get("CONTROL_TOKEN") or "")
-    if sync:
-        if not hub:
-            print("syncToHub bật nhưng thiếu hubUrl.", file=sys.stderr)
-            return 1
+    want_sync = bool(args.sync_hub or hub or cfg.get("syncToHub"))
+    if want_sync and not hub:
+        print("Chưa có hubUrl — PC chỉ phân tích, kết quả chưa lên VPS.", file=sys.stderr)
+    elif hub:
         pushed = sync_reports_to_hub(output_dir, hub, token)
         print(json.dumps(pushed, ensure_ascii=False, indent=2))
         if pushed.get("failed"):

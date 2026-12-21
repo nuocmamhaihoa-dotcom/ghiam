@@ -234,11 +234,13 @@ PC đã có pipeline: làm sạch audio, STT local kèm mốc từ, tách vai st
 
 | Hướng | Việc |
 | --- | --- |
-| Hàng đợi | VPS giao danh sách file; PC phân tích; trả JSON + clip |
-| Chỉ phân tích file mới | `sha256` trong state |
+| Vai trò | **PC chỉ đọc và phân tích** (STT, diarization, DSP, cắt clip, tái tạo giọng). **VPS lưu vĩnh viễn** JSON nghiên cứu + WAV + cơ chế. Hub không phân tích lại. |
+| Đẩy lên hub | `POST /v1/calls/recordings` với `source=pc` + `skipAnalyze=1` + `sha256`; rồi clip; rồi `POST /v1/calls/pc-research` |
+| Kho nghiên cứu | Bảng `pc_research`: report, voice-bank, upgrade-index, features, enrollments, mechanisms |
+| Tái tạo giọng | Ưu tiên clip NV thật (unit-select) → ghép chỗ trống TTS chỉnh cao độ → clone VieNeu chỉ khi NV đã đồng ý. File nằm `pc_voice_renders` |
+| Chỉ phân tích file mới | `sha256` trong state trên PC và trên VPS |
 | Ưu tiên GPU | STT/diarization trên card; cắt WAV vẫn CPU |
 | Duyệt trên `/ban` | PC chỉ đề xuất; người bấm duyệt mới vào playbook |
-| Gọi lại dùng kho PC | Hub local trỏ `CONTROL_CALL_DB` vào `data/pc-voice-lab/calls.db` |
 
 ## 4. Thứ tự tin kết quả
 
@@ -246,7 +248,7 @@ PC đã có pipeline: làm sạch audio, STT local kèm mốc từ, tách vai st
 2. Điểm chất lượng ≥ 60, vai không bị đoán, đã khớp đoạn nói.
 3. Clip NV đạt SNR và không clipping.
 4. Người vận hành duyệt bài học trên bàn gọi.
-5. Cuộc gọi sau: câu khớp thì phát WAV; không khớp thì TTS với `voiceRate` đã học.
+5. Cuộc gọi sau: câu khớp thì phát WAV NV; gần khớp thì ghép clip (unit-select); chỗ trống mới TTS chỉnh cao độ theo hồ sơ NV. File render lưu trên VPS.
 
 ## 5. Chạy trên PC
 
@@ -254,7 +256,7 @@ Yêu cầu: Windows 10/11, Python 3.11+, ffmpeg trong PATH, repo đã clone.
 
 1. Copy `pc-call-lab.example.json` thành `pc-call-lab.json`.
 2. Sửa `recordingsDir` trỏ thư mục chứa WAV/MP3 (Zoiper hoặc file đã tải từ ITY). Đặt file `.txt` / `.vtt` cùng tên nếu có.
-3. Nếu muốn đẩy lên VPS: điền `hubUrl`, `hubToken`, bật `syncToHub`.
+3. Điền `hubUrl` (và `hubToken` nếu VPS có mã). Có `hubUrl` thì PC tự đẩy toàn bộ báo cáo, clip, cơ chế, file giọng đã tái tạo lên VPS — không phân tích lại trên server.
 4. Double-click `CHAY-PHAN-TICH-GHI-AM.bat`.
 
 Hoặc PowerShell:
