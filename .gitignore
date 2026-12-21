@@ -6,6 +6,10 @@ __pycache__/
 .pytest_cache/
 data/*.db
 data/*.db-*
+data/ity_import_state.json
+data/ity_import_test_state.json
+data/ity_recordings*.jsonl
+*ity-accounts*.txt
 data/posts.txt
 data/metrics/
 logs/
