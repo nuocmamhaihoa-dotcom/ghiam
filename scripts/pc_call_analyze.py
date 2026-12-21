@@ -90,6 +90,9 @@ def main() -> int:
         if pushed.get("failed"):
             return 1
     print("Xong. Mở", output_dir / "summary.json")
+    html = output_dir / "bao-cao.html"
+    if html.is_file():
+        print("Báo cáo:", html)
     return 0
 
 

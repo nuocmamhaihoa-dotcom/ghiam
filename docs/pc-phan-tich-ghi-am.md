@@ -135,10 +135,17 @@ Khi khách nói giá cao / đắt / mắc, bài học gắn `kind = objection`. 
 | `duration` từng clip | Độ dài đoạn | `end - start`, xuất WAV 16 kHz mono | Phát đúng câu |
 | `speakingRateCharsPerSec` | Tốc độ nói | Trung vị `số ký tự / giây` trên clip ≥ 0,4s và ≥ 8 ký tự | Chỉnh tốc độ TTS khi không có clip |
 | `voiceRate` | Hệ số `speechSynthesis` | `medianCharsPerSec / 14`, kẹp 0.8–1.25 | Đọc dự phòng giống nhịp NV |
-| `pitchHz` | Cao độ trung vị | Tự tương quan trên khung 40 ms, 70–400 Hz | Hồ sơ giọng, chọn clip cùng tông |
-| `clipRms` / `clipSnrDb` | Độ rõ clip | Như mục 1.2 trên từng WAV | Chỉ phát clip sạch |
-| `matchScore` | Khớp câu định nói với clip | Jaccard token sau khi bỏ dấu; ngưỡng 0,72 | Trùng câu thì phát WAV thật |
-| `voiceProfile` | Hồ sơ giọng một NV / cả kho | Trung vị pitch, RMS, tốc độ nói, số clip | Cuộc gọi sau chọn đúng kho |
+| `pitchHz` | Cao độ trung vị | Tự tương quan + nội suy parabolic, sửa octave, 70–400 Hz | Hồ sơ giọng, chọn clip cùng tông |
+| `pitchStdHz` / `voicedRatio` | Độ ổn định và tỷ lệ khung có thanh | Độ lệch chuẩn pitch; số khung hữu thanh / tổng khung | Loại clip nhiễu, giữ giọng đều |
+| `jitter` / `shimmer` | Rung chu kỳ và rung biên độ | Sai khác chu kỳ pitch liên tiếp; sai khác RMS khung liên tiếp | Loại clip méo khi tái tạo giọng |
+| `spectralCentroidHz` / `spectralBandwidthHz` / `spectralRolloffHz` | Màu âm | FFT khung 512 mẫu trên đoạn hữu thanh | So khớp chất giọng giữa các clip |
+| `loudnessDb` / `zeroCrossingRate` | Độ lớn và độ nhiễu cao tần | RMS theo dB; tỷ lệ đổi dấu mẫu | Phát hiện file quá nhỏ hoặc rè |
+| `clipSnrDb` | SNR từng clip | Lấy mức cao hơn giữa SNR lân cận 180 ms và SNR so với nền nhiễu cả file | Chỉ giữ clip sạch; ngưỡng `minClipSnrDb` |
+| `clipQuality` | Điểm clip 0–100 | Thời lượng, SNR, clipping, pitch, RMS, độ dài chữ, voiced ratio | Ngưỡng `minClipQuality` trước khi vào kho |
+| `stereo.*` | Hồ sơ hai kênh | RMS trái/phải, tách kênh dB, chồng tiếng, giây nói từng kênh | Biết file tổng đài stereo; đo barge-in |
+| `vadCount` | Số đoạn nói theo năng lượng | VAD thích nghi theo nền nhiễu, gộp với silencedetect | Khớp lượt thoại chắc hơn |
+| `matchScore` | Khớp câu định nói với clip | Jaccard token sau khi bỏ dấu; ngưỡng 0,72; kho đọc tới 5000 clip | Trùng câu thì phát WAV thật |
+| `voiceProfile` | Hồ sơ giọng một NV / cả kho | Trung vị pitch, RMS, tốc độ nói, jitter, shimmer, số clip | Cuộc gọi sau chọn đúng kho |
 
 Giọng khách không được cắt vào kho phát lại.
 
@@ -146,7 +153,18 @@ Giọng khách không được cắt vào kho phát lại.
 
 Mã outcome đang dùng: `interested`, `ordered`, `confirmed`, `declined`, `callback`, `no_answer`, `voicemail`, `busy`, `stopped`, `handoff`.
 
-Từ lời thoại, `detect_line_event` nhận hộp thư, máy bận, không nghe. PC ghi thêm các thông số audio hỗ trợ: cuộc rất ngắn + `speechRatio` thấp + `leadingSilence` dài thường là không đàm thoại.
+Từ lời thoại, `detect_line_event` nhận hộp thư, máy bận, không nghe. PC ghi thêm `amdLabel`: cuộc rất ngắn + `speechRatio` thấp + `leadingSilence` dài thì gắn `no_answer`.
+
+### 1.9b Chấm cuộc gọi chuyên sâu (`intel`)
+
+| Thông số | Cách tính | Dùng khi gọi |
+| --- | --- | --- |
+| `intel.score` | 10 tiêu chí: hội thoại, mở đầu, tỷ lệ nói 0.32–0.72, có câu hỏi, trả lời câu hỏi, không giảm giá, xử lý phản đối, audio rõ, transcript đủ, có outcome | Xếp file nên học trước |
+| `objectionTopics` | Câu khách: giá, giao hàng, hạn dùng, đổi trả, tin cậy, đang dùng, hỏi người nhà | Nhánh objection theo chủ đề |
+| `buyingSignals` | Khách hỏi giá, xin giao, đồng ý chốt | Biết lúc chuyển sang close |
+| `sentiment` | `buc` / `voi` / `than_thien` / `trung_tinh` | Chọn câu ngắn hoặc chuyển người |
+| `unansweredQuestions` | Câu hỏi NV không có lượt khách tiếp | Sửa kịch bản |
+| `stt.engine` / `stt.confidence` | faster-whisper hoặc whisper nếu đã cài, `language=vi` | File chỉ có WAV vẫn ra chữ để duyệt |
 
 ### 1.10 Tài nguyên PC khi chạy
 
@@ -170,20 +188,21 @@ Thư mục mặc định `data/pc-voice-lab/`:
 | `reports/{id}.json` | Đủ thông số mục 1 của từng file | Người duyệt, báo cáo |
 | `voice-index.json` | Hồ sơ giọng + danh sách clip + tốc độ nói | Bàn gọi / TTS dự phòng |
 | `lessons-index.json` | Bài học đã sẵn sàng, không gồm câu giảm giá | `reply()` khi chốt đơn |
-| `summary.json` | Tổng số file, điểm trung bình, clip giữ / loại | Người vận hành |
+| `summary.json` | Tổng số file, điểm transcript, điểm cuộc gọi, clip giữ / loại | Người vận hành |
+| `bao-cao.html` | Bảng từng file: điểm, đường dây, phản đối, clip, pitch | Mở bằng trình duyệt trên PC |
 | `pc-profile.json` | CPU, RAM, GPU, số luồng đã dùng | Lần chạy sau |
 
-Nếu `syncToHub` bật trong file kết nối, PC đẩy file + transcript lên hub rồi gọi phân tích trên hub để `/ban` dùng ngay.
+Nếu `syncToHub` bật, PC đẩy file + transcript lên hub, để hub rút bài học, rồi **thay clip hub bằng clip PC đã lọc**. Bàn gọi `/ban` phát đúng WAV PC đã chọn.
 
 ## 3. Thông số và tính năng phát triển thêm
 
-Làm sau khi kho PC đã chạy ổn. Mỗi dòng là một hướng, chưa bật trong file chạy lần này trừ khi ghi chú.
+STT local đã có móc `stt: auto`: nếu PC cài `faster-whisper` thì file không có transcript vẫn được chép lời. Các hướng còn lại làm tiếp sau khi kho PC chạy ổn.
 
 ### 3.1 Nghe sâu hơn
 
 | Hướng | Thông số thêm | Cách làm | Lợi khi gọi |
 | --- | --- | --- | --- |
-| STT local | `sttText`, `sttConfidence`, mốc từng từ | PhoWhisper / faster-whisper trên GPU hoặc CPU int8 | File chỉ có WAV vẫn học được |
+| STT local | Đã có `stt.engine`, `confidence`, VTT | Cài `faster-whisper` trên PC; model `small` mặc định | File chỉ có WAV vẫn học được sau khi người duyệt |
 | Tách người nói | `speaker`, `overlapSec` | pyannote trên file hai phía | Vai NV/khách đúng hơn đoán xen kẽ |
 | Chen lời | `bargeInCount` | Đoạn hai người chồng tiếng | AI biết dừng khi khách nói |
 | Hộp thư từ tín hiệu | `amdLabel` | Mẫu chuông, beep, câu máy | Không học nhầm hộp thư thành khách |
@@ -248,4 +267,12 @@ Lần đầu script tạo `.venv` nếu chưa có, cài `requirements.txt`, ki�
 
 Không ghi mật khẩu ITY vào `pc-call-lab.json`. Nếu cần tải ghi âm ITY trên PC (mạng Việt Nam), đặt biến môi trường `ITY_USERNAME` / `ITY_PASSWORD` rồi bật `ityImport` trong file kết nối.
 
-Kết quả nằm trong `data/pc-voice-lab/`. Mở `summary.json` để xem số file, số clip giữ lại, và điểm trung bình.
+Kết quả nằm trong `data/pc-voice-lab/`. Mở `bao-cao.html` hoặc `summary.json` để xem số file, điểm cuộc gọi, số clip giữ lại.
+
+STT tùy chọn trên PC:
+
+```powershell
+.\.venv\Scripts\pip install faster-whisper
+```
+
+Giữ `"stt": "auto"` trong `pc-call-lab.json`. Lần đầu model được tải về máy; các lần sau chạy offline.

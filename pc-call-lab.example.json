@@ -10,6 +10,9 @@
   "minClipSnrDb": 6.0,
   "minClipSec": 0.45,
   "maxClipSec": 12.0,
+  "minClipQuality": 55,
+  "stt": "auto",
+  "sttModel": "small",
   "ityImport": false,
   "ityDirection": "outgoing",
   "purpose": "close_order"

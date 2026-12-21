@@ -1030,7 +1030,7 @@ def _clip(row: sqlite3.Row) -> dict[str, Any]:
     }
 
 
-def list_voice_clips(db_path: Path, limit: int = 300) -> list[dict[str, Any]]:
+def list_voice_clips(db_path: Path, limit: int = 5000) -> list[dict[str, Any]]:
     init_db(db_path)
     with connect(db_path) as conn:
         rows = conn.execute(
@@ -1038,6 +1038,15 @@ def list_voice_clips(db_path: Path, limit: int = 300) -> list[dict[str, Any]]:
             (max(1, int(limit)),),
         ).fetchall()
     return [_clip(row) for row in rows]
+
+
+def delete_recording_clips(db_path: Path, recording_id: str) -> list[str]:
+    names = voice_clip_files(db_path, recording_id)
+    init_db(db_path)
+    with connect(db_path) as conn:
+        conn.execute("DELETE FROM voice_clips WHERE recording_id = ?", (recording_id,))
+        conn.commit()
+    return names
 
 
 def voice_clip_files(db_path: Path, recording_id: str) -> list[str]:

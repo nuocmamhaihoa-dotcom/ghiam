@@ -111,6 +111,9 @@ class PcVoiceLabTests(unittest.TestCase):
             self.assertGreater(pcm_metrics(samples)["rms"], 0)
             pitch = estimate_pitch_hz(samples)
             self.assertGreater(pitch, 70)
+            self.assertIn("spectralCentroidHz", report["audio"])
+            self.assertIn("stereo", report)
+            self.assertGreaterEqual(report["intel"]["score"], 40)
 
     def test_run_lab_writes_library_for_later_calls(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
@@ -136,14 +139,21 @@ class PcVoiceLabTests(unittest.TestCase):
             self.assertTrue((output / "voice-index.json").is_file())
             self.assertTrue((output / "lessons-index.json").is_file())
             self.assertTrue((output / "summary.json").is_file())
+            self.assertTrue((output / "bao-cao.html").is_file())
             index = json.loads((output / "voice-index.json").read_text(encoding="utf-8"))
             self.assertGreaterEqual(index["clipCount"], 1)
+            report = json.loads(next((output / "reports").glob("*.json")).read_text(encoding="utf-8"))
+            self.assertIn("intel", report)
+            self.assertIn("objectionTopics", report["intel"])
+            self.assertIn("gia", report["intel"]["objectionTopics"])
+            self.assertGreater(report["clips"][0].get("snrDb") or 0, 0)
             again = run_lab(
                 {"workers": 1, "minClipSnrDb": 0, "purpose": "close_order"},
                 recordings_dir=incoming,
                 output_dir=output,
             )
-            self.assertEqual(again["recordings"], 0)
+            self.assertEqual(again["newRecordings"], 0)
+            self.assertEqual(again["recordings"], 1)
             self.assertEqual(again["skipped"], 1)
 
     def test_conversation_and_silence_helpers(self) -> None:

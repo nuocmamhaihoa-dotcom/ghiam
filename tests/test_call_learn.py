@@ -223,6 +223,34 @@ class CallLearnApiTests(unittest.TestCase):
         self.assertEqual(lessons.status_code, 200)
         self.assertGreaterEqual(lessons.json()["voice"]["clipCount"], 1)
 
+        reset = self.client.post(
+            f"/v1/calls/recordings/{recording_id}/voice-clips/reset",
+            headers=self.headers,
+        )
+        self.assertEqual(reset.status_code, 200, reset.text)
+        clip_wav = Path(_TMP) / "clip-nv.wav"
+        _tone_wav(clip_wav)
+        with clip_wav.open("rb") as handle:
+            uploaded_clip = self.client.post(
+                f"/v1/calls/recordings/{recording_id}/voice-clips",
+                headers=self.headers,
+                files={"file": ("clip-nv.wav", handle, "audio/wav")},
+                data={
+                    "text": "Giá em vừa nói là giá trên đơn.",
+                    "start": "3.0",
+                    "end": "4.2",
+                    "duration": "1.2",
+                    "outcome": "interested",
+                },
+            )
+        self.assertEqual(uploaded_clip.status_code, 200, uploaded_clip.text)
+        self.assertEqual(uploaded_clip.json()["role"], "agent")
+        played = self.client.get(
+            f"/v1/calls/voice/clips/{uploaded_clip.json()['id']}/audio",
+            headers=self.headers,
+        )
+        self.assertEqual(played.status_code, 200)
+
 
 if __name__ == "__main__":
     unittest.main()

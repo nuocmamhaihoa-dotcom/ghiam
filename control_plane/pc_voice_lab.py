@@ -28,6 +28,25 @@ from control_plane.call_learn import (
     transcript_quality,
     voice_rate,
 )
+from control_plane.pc_audio_metrics import (
+    clip_quality,
+    clip_snr_db,
+    decode_pcm as decode_pcm_channels,
+    energy_vad,
+    noise_floor_rms,
+    snr_vs_floor,
+    estimate_snr_db,
+    merge_segments,
+    mono_mix,
+    pcm_metrics,
+    pitch_stats,
+    shimmer,
+    spectral_stats,
+    stereo_profile,
+    transcribe_local,
+)
+from control_plane.pc_call_intel import score_call
+from control_plane.pc_report import write_html_report
 from control_plane.call_store import (
     add_lesson,
     add_recording,
@@ -225,103 +244,11 @@ def _db_value(line: str) -> float:
 
 
 def decode_pcm(path: Path, sample_rate: int = 16000) -> np.ndarray:
-    if shutil.which("ffmpeg") is None or not path.is_file():
-        return np.zeros(0, dtype=np.float32)
-    done = subprocess.run(
-        [
-            "ffmpeg",
-            "-v",
-            "error",
-            "-i",
-            str(path),
-            "-ac",
-            "1",
-            "-ar",
-            str(sample_rate),
-            "-f",
-            "s16le",
-            "-",
-        ],
-        capture_output=True,
-        timeout=60,
-        check=False,
-    )
-    if done.returncode != 0 or not done.stdout:
-        return np.zeros(0, dtype=np.float32)
-    samples = np.frombuffer(done.stdout, dtype=np.int16).astype(np.float32) / 32768.0
-    return samples
-
-
-def pcm_metrics(samples: np.ndarray) -> dict[str, float]:
-    if samples.size == 0:
-        return {
-            "rms": 0.0,
-            "peak": 0.0,
-            "crestFactor": 0.0,
-            "clippingRatio": 0.0,
-            "dcOffset": 0.0,
-        }
-    peak = float(np.max(np.abs(samples)))
-    rms = float(np.sqrt(np.mean(np.square(samples))))
-    clipping = float(np.mean(np.abs(samples) > 0.98))
-    return {
-        "rms": round(rms, 5),
-        "peak": round(peak, 5),
-        "crestFactor": round(peak / rms, 3) if rms > 1e-8 else 0.0,
-        "clippingRatio": round(clipping, 5),
-        "dcOffset": round(float(np.mean(samples)), 6),
-    }
-
-
-def estimate_snr_db(samples: np.ndarray, segments: list[tuple[float, float]], sample_rate: int = 16000) -> float:
-    if samples.size == 0 or not segments:
-        return 0.0
-    speech_bits: list[np.ndarray] = []
-    mask = np.zeros(samples.size, dtype=bool)
-    for start, end in segments:
-        a = max(0, int(start * sample_rate))
-        b = min(samples.size, int(end * sample_rate))
-        if b > a:
-            speech_bits.append(samples[a:b])
-            mask[a:b] = True
-    noise = samples[~mask]
-    if not speech_bits or noise.size < sample_rate // 10:
-        return 0.0
-    speech = np.concatenate(speech_bits)
-    speech_rms = float(np.sqrt(np.mean(np.square(speech)))) + 1e-9
-    noise_rms = float(np.sqrt(np.mean(np.square(noise)))) + 1e-9
-    return round(20.0 * float(np.log10(speech_rms / noise_rms)), 2)
+    return mono_mix(decode_pcm_channels(path, sample_rate=sample_rate, channels=1))
 
 
 def estimate_pitch_hz(samples: np.ndarray, sample_rate: int = 16000) -> float:
-    if samples.size < sample_rate // 5:
-        return 0.0
-    frame = int(0.04 * sample_rate)
-    hop = int(0.02 * sample_rate)
-    min_lag = int(sample_rate / 400)
-    max_lag = int(sample_rate / 70)
-    pitches: list[float] = []
-    for start in range(0, max(1, samples.size - frame), hop):
-        window = samples[start : start + frame]
-        if window.size < frame:
-            break
-        if float(np.sqrt(np.mean(np.square(window)))) < 0.02:
-            continue
-        window = window - float(np.mean(window))
-        corr = np.correlate(window, window, mode="full")[frame - 1 :]
-        if corr[0] <= 1e-9:
-            continue
-        region = corr[min_lag:max_lag]
-        if region.size == 0:
-            continue
-        lag = int(np.argmax(region)) + min_lag
-        if corr[lag] / corr[0] < 0.3:
-            continue
-        pitches.append(sample_rate / lag)
-    if not pitches:
-        return 0.0
-    pitches.sort()
-    return round(float(pitches[len(pitches) // 2]), 1)
+    return float(pitch_stats(samples, sample_rate).get("pitchHz") or 0)
 
 
 def silence_metrics(path: Path, duration: float, segments: list[tuple[float, float]]) -> dict[str, float]:
@@ -432,7 +359,7 @@ def discount_leak(turns: list[dict[str, Any]]) -> bool:
     return False
 
 
-def clip_keep(metrics: dict[str, Any], duration: float, cfg: dict[str, Any]) -> bool:
+def clip_keep(metrics: dict[str, Any], duration: float, cfg: dict[str, Any], text: str = "") -> bool:
     if duration < float(cfg.get("minClipSec") or 0.45):
         return False
     if duration > float(cfg.get("maxClipSec") or 12.0):
@@ -441,7 +368,11 @@ def clip_keep(metrics: dict[str, Any], duration: float, cfg: dict[str, Any]) -> 
         return False
     snr = float(metrics.get("snrDb") or 0)
     min_snr = float(cfg.get("minClipSnrDb") or 0)
-    if min_snr and snr and snr < min_snr:
+    if min_snr and snr < min_snr:
+        return False
+    quality = int(metrics.get("quality") or clip_quality(metrics, duration, text))
+    min_quality = int(cfg.get("minClipQuality") or 0)
+    if min_quality and quality < min_quality:
         return False
     return True
 
@@ -457,19 +388,34 @@ def analyze_one(
 ) -> dict[str, Any]:
     media = probe_media(audio_path)
     duration = float(media.get("durationSec") or 0)
-    segments = speech_segments(audio_path)
     samples = decode_pcm(audio_path)
+    vad = energy_vad(samples)
+    ffmpeg_segments = speech_segments(audio_path)
+    segments = merge_segments(ffmpeg_segments, vad) or ffmpeg_segments or vad
     pcm = pcm_metrics(samples)
     volume = volume_stats(audio_path)
     snr = estimate_snr_db(samples, segments)
     silence = silence_metrics(audio_path, duration, segments)
+    stereo = stereo_profile(audio_path)
+    spectrum = spectral_stats(samples)
+    pitch = pitch_stats(samples)
+    stt_info: dict[str, Any] | None = None
+    stt_mode = str(cfg.get("stt") or "off")
+    if not transcript.strip() and stt_mode in {"auto", "on"}:
+        stt_info = transcribe_local(
+            audio_path,
+            model_name=str(cfg.get("sttModel") or "small"),
+            use_gpu=bool(cfg.get("useGpu", True)),
+        )
+        if stt_info:
+            transcript = str(stt_info.get("vtt") or stt_info.get("text") or "")
     turns = analyze_turns(transcript)
     turns, aligned = align_turns(turns, segments)
     quality = transcript_quality(turns, has_audio=True, aligned=aligned, outcome=outcome)
     status = lesson_status(quality, turns)
     if not transcript.strip():
         quality["notes"] = list(quality.get("notes") or []) + [
-            "Cần lời thoại để học câu. Đặt file .txt/.vtt cùng tên hoặc dán transcript."
+            "Cần lời thoại để học câu. Đặt file .txt/.vtt cùng tên, dán transcript, hoặc cài faster-whisper."
         ]
         status = "needs_review"
     convo = conversation_metrics(turns)
@@ -479,6 +425,7 @@ def analyze_one(
         lesson["status"] = status if lesson.get("agentText") else status
     clips: list[dict[str, Any]] = []
     rejected = 0
+    noise_rms = noise_floor_rms(samples, segments)
     if aligned:
         for turn in turns:
             if turn.get("role") != "agent":
@@ -494,11 +441,21 @@ def analyze_one(
             clip_samples = decode_pcm(dest)
             clip_pcm = pcm_metrics(clip_samples)
             clip_dur = max(0.0, float(end) - float(start))
-            clip_segments = [(0.0, clip_dur)] if clip_dur else []
-            clip_snr = estimate_snr_db(clip_samples, clip_segments) if clip_samples.size else 0.0
-            pitch = estimate_pitch_hz(clip_samples)
-            metrics = {**clip_pcm, "snrDb": clip_snr, "pitchHz": pitch}
-            if not clip_keep(metrics, clip_dur, cfg):
+            clip_pitch = pitch_stats(clip_samples)
+            neighbor_snr = clip_snr_db(samples, float(start), float(end))
+            floor_snr = snr_vs_floor(clip_samples, noise_rms)
+            clip_snr = max(neighbor_snr, floor_snr)
+            text = redact_phones(collapse(turn.get("text")))
+            metrics = {
+                **clip_pcm,
+                "snrDb": clip_snr,
+                "pitchHz": clip_pitch.get("pitchHz") or 0,
+                "voicedRatio": clip_pitch.get("voicedRatio") or 0,
+                "jitter": clip_pitch.get("jitter") or 0,
+                "shimmer": shimmer(clip_samples),
+            }
+            metrics["quality"] = clip_quality(metrics, clip_dur, text)
+            if not clip_keep(metrics, clip_dur, cfg, text):
                 rejected += 1
                 dest.unlink(missing_ok=True)
                 continue
@@ -506,15 +463,18 @@ def analyze_one(
                 {
                     "recordingId": recording_id,
                     "role": "agent",
-                    "text": redact_phones(collapse(turn.get("text"))),
+                    "text": text,
                     "storedName": stored,
                     "start": float(start),
                     "end": float(end),
                     "duration": clip_dur,
                     "outcome": outcome,
-                    "pitchHz": pitch,
+                    "pitchHz": metrics["pitchHz"],
                     "rms": clip_pcm["rms"],
                     "snrDb": clip_snr,
+                    "quality": metrics["quality"],
+                    "jitter": metrics["jitter"],
+                    "shimmer": metrics["shimmer"],
                 }
             )
     pitches = [float(clip["pitchHz"]) for clip in clips if clip.get("pitchHz")]
@@ -540,15 +500,20 @@ def analyze_one(
     if rms_values:
         rms_values.sort()
         profile["medianRms"] = round(rms_values[len(rms_values) // 2], 5)
-    return {
+    profile["pitchStdHz"] = pitch.get("pitchStdHz") or 0
+    profile["voicedRatio"] = pitch.get("voicedRatio") or 0
+    profile["jitter"] = pitch.get("jitter") or 0
+    profile["shimmer"] = shimmer(samples)
+    report = {
         "file": {
             "originalName": audio_path.name,
             "byteSize": audio_path.stat().st_size,
             "sha256": file_sha256(audio_path),
             **media,
         },
-        "audio": {**volume, **pcm, "snrDb": snr},
+        "audio": {**volume, **pcm, "snrDb": snr, **spectrum, **pitch},
         "silence": silence,
+        "stereo": stereo,
         "conversation": convo,
         "quality": quality,
         "status": status,
@@ -559,9 +524,14 @@ def analyze_one(
         "clips": clips,
         "voiceProfile": profile,
         "segmentCount": len(segments),
+        "vadCount": len(vad),
         "outcome": outcome,
         "hasTranscript": bool(collapse(transcript)),
+        "transcript": transcript,
+        "stt": stt_info or {"engine": "", "confidence": 0.0},
     }
+    report["intel"] = score_call(report)
+    return report
 
 
 def collect_audio_files(folder: Path) -> list[Path]:
@@ -604,6 +574,7 @@ def persist_report(
         purpose=purpose,
     )
     recording_id = str(recording.get("id") or "")
+    transcript = str(report.get("transcript") or transcript or "")
     if transcript:
         save_transcript(db_path, recording_id, transcript)
     outcome = str(report.get("outcome") or "")
@@ -629,7 +600,7 @@ def persist_report(
         item = dict(clip)
         item["recordingId"] = recording_id
         saved = add_voice_clip(db_path, item)
-        for key in ("pitchHz", "rms", "snrDb"):
+        for key in ("pitchHz", "rms", "snrDb", "quality", "jitter", "shimmer"):
             if key in clip:
                 saved[key] = clip[key]
         saved_clips.append(saved)
@@ -645,29 +616,54 @@ def persist_report(
     return report
 
 
+def load_saved_reports(output_dir: Path) -> list[dict[str, Any]]:
+    folder = output_dir / "reports"
+    if not folder.is_dir():
+        return []
+    items: list[dict[str, Any]] = []
+    for path in sorted(folder.glob("*.json")):
+        try:
+            data = json.loads(path.read_text(encoding="utf-8"))
+        except json.JSONDecodeError:
+            continue
+        if isinstance(data, dict):
+            items.append(data)
+    return items
+
+
 def write_indexes(output_dir: Path, db_path: Path, reports: list[dict[str, Any]], pc: dict[str, Any]) -> dict[str, Any]:
-    clips = list_voice_clips(db_path, limit=5000)
+    saved = load_saved_reports(output_dir) or reports
+    clips = list_voice_clips(db_path, limit=20000)
     lessons = [
         item
-        for item in list_lessons(db_path, limit=5000)
+        for item in list_lessons(db_path, limit=20000)
         if item.get("agentText") and item.get("status") in {"ready", "approved", "needs_review"}
     ]
-    pitches = [float(item.get("pitchHz") or 0) for report in reports for item in (report.get("clips") or []) if item.get("pitchHz")]
-    scores = [int((report.get("quality") or {}).get("score") or 0) for report in reports]
+    pitches = [float(item.get("pitchHz") or 0) for report in saved for item in (report.get("clips") or []) if item.get("pitchHz")]
+    scores = [int((report.get("quality") or {}).get("score") or 0) for report in saved]
+    call_scores = [int((report.get("intel") or {}).get("score") or 0) for report in saved]
+    ranked = sorted(
+        [clip for report in saved for clip in (report.get("clips") or [])],
+        key=lambda item: int(item.get("quality") or 0),
+        reverse=True,
+    )
     voice_index = {
         "rate": voice_rate(clips),
         "clipCount": len(clips),
         "medianPitchHz": round(sorted(pitches)[len(pitches) // 2], 1) if pitches else 0.0,
         "clips": clips,
+        "bestClips": ranked[:40],
     }
     summary = {
-        "recordings": len(reports),
+        "recordings": len(saved),
+        "newRecordings": len(reports),
         "avgQuality": round(sum(scores) / len(scores), 1) if scores else 0.0,
-        "ready": sum(1 for report in reports if report.get("status") == "ready"),
-        "needsReview": sum(1 for report in reports if report.get("status") != "ready"),
-        "clipsKept": sum(len(report.get("clips") or []) for report in reports),
-        "clipsRejected": sum(int((report.get("voiceProfile") or {}).get("rejectedClips") or 0) for report in reports),
-        "discountLeaks": sum(1 for report in reports if report.get("discountLeak")),
+        "avgCallScore": round(sum(call_scores) / len(call_scores), 1) if call_scores else 0.0,
+        "ready": sum(1 for report in saved if report.get("status") == "ready"),
+        "needsReview": sum(1 for report in saved if report.get("status") != "ready"),
+        "clipsKept": sum(len(report.get("clips") or []) for report in saved),
+        "clipsRejected": sum(int((report.get("voiceProfile") or {}).get("rejectedClips") or 0) for report in saved),
+        "discountLeaks": sum(1 for report in saved if report.get("discountLeak")),
         "voiceRate": voice_index["rate"],
         "medianPitchHz": voice_index["medianPitchHz"],
     }
@@ -676,6 +672,7 @@ def write_indexes(output_dir: Path, db_path: Path, reports: list[dict[str, Any]]
     (output_dir / "lessons-index.json").write_text(json.dumps(lessons, ensure_ascii=False, indent=2), encoding="utf-8")
     (output_dir / "summary.json").write_text(json.dumps(summary, ensure_ascii=False, indent=2), encoding="utf-8")
     (output_dir / "pc-profile.json").write_text(json.dumps(pc, ensure_ascii=False, indent=2), encoding="utf-8")
+    write_html_report(output_dir, summary, saved)
     return summary
 
 
@@ -819,6 +816,33 @@ def sync_reports_to_hub(output_dir: Path, hub_url: str, token: str) -> dict[str,
                     )
                 if rid:
                     client.post(f"{hub}/v1/calls/recordings/{rid}/analyze", headers=headers)
+                    client.post(f"{hub}/v1/calls/recordings/{rid}/voice-clips/reset", headers=headers)
+                    local_id = str(recording.get("id") or "")
+                    report_path = output_dir / "reports" / f"{local_id}.json"
+                    clips = []
+                    if report_path.is_file():
+                        try:
+                            clips = list((json.loads(report_path.read_text(encoding="utf-8")) or {}).get("clips") or [])
+                        except json.JSONDecodeError:
+                            clips = []
+                    voice_dir = audio_dir / "voice"
+                    for clip in clips:
+                        clip_path = voice_dir / str(clip.get("storedName") or "")
+                        if not clip_path.is_file():
+                            continue
+                        with clip_path.open("rb") as clip_handle:
+                            client.post(
+                                f"{hub}/v1/calls/recordings/{rid}/voice-clips",
+                                headers=headers,
+                                files={"file": (clip_path.name, clip_handle, "audio/wav")},
+                                data={
+                                    "text": str(clip.get("text") or ""),
+                                    "start": str(clip.get("start") or 0),
+                                    "end": str(clip.get("end") or 0),
+                                    "duration": str(clip.get("duration") or 0),
+                                    "outcome": str(clip.get("outcome") or outcome),
+                                },
+                            )
                 uploaded += 1
             except Exception:
                 failed += 1

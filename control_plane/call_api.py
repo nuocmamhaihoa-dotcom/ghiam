@@ -40,6 +40,7 @@ from control_plane.call_store import (
     approve_recording_lessons,
     get_recording,
     get_session,
+    delete_recording_clips,
     get_voice_clip,
     list_lessons,
     list_voice_clips,
@@ -445,7 +446,7 @@ def _with_voice(session: dict[str, Any] | None) -> dict[str, Any]:
     turns = payload.get("turns") or []
     last = turns[-1] if turns else {}
     text = str(last.get("text") or "") if last.get("role") == "agent" else ""
-    clips = list_voice_clips(settings.call_db_path)
+    clips = list_voice_clips(settings.call_db_path, limit=5000)
     matched = match_voice_clip(clips, text) if text else None
     payload["voice"] = {
         "clipId": (matched or {}).get("id") or "",
@@ -551,6 +552,58 @@ def calls_lessons(authorization: str | None = Header(default=None)) -> dict[str,
         "items": items,
         "voice": {"clipCount": len(list_voice_clips(settings.call_db_path)), "rate": voice_rate(clips), "clips": clips},
     }
+
+
+@router.post("/v1/calls/recordings/{recording_id}/voice-clips/reset")
+def calls_reset_voice_clips(recording_id: str, authorization: str | None = Header(default=None)) -> dict[str, Any]:
+    _auth(authorization)
+    _ready()
+    if get_recording(settings.call_db_path, recording_id) is None:
+        raise HTTPException(status_code=404, detail="Không thấy ghi âm.")
+    removed = 0
+    for stored in delete_recording_clips(settings.call_db_path, recording_id):
+        path = _voice_dir() / stored
+        if path.is_file() and path.parent == _voice_dir():
+            path.unlink()
+            removed += 1
+    return {"recordingId": recording_id, "removed": removed}
+
+
+@router.post("/v1/calls/recordings/{recording_id}/voice-clips")
+async def calls_upload_voice_clip(
+    recording_id: str,
+    file: UploadFile = File(...),
+    text: str = Form(default=""),
+    start: float = Form(default=0),
+    end: float = Form(default=0),
+    duration: float = Form(default=0),
+    outcome: str = Form(default=""),
+    authorization: str | None = Header(default=None),
+) -> dict[str, Any]:
+    _auth(authorization)
+    _ready()
+    if get_recording(settings.call_db_path, recording_id) is None:
+        raise HTTPException(status_code=404, detail="Không thấy ghi âm.")
+    payload = await file.read()
+    if len(payload) < 100:
+        raise HTTPException(status_code=400, detail="Đoạn giọng quá nhỏ.")
+    stored = f"{uuid.uuid4().hex}.wav"
+    dest = _voice_dir() / stored
+    dest.write_bytes(payload)
+    clip = add_voice_clip(
+        settings.call_db_path,
+        {
+            "recordingId": recording_id,
+            "role": "agent",
+            "text": text,
+            "storedName": stored,
+            "start": start,
+            "end": end,
+            "duration": duration or max(0.0, end - start),
+            "outcome": outcome,
+        },
+    )
+    return clip
 
 
 @router.get("/v1/calls/voice/clips/{clip_id}/audio")
