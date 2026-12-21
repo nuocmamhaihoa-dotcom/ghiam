@@ -140,7 +140,7 @@ class DeskFeatureTests(unittest.TestCase):
         done = self.client.post(
             f"/v1/calls/sessions/{session_id}/reply",
             headers=self.headers,
-            json={"text": "được, đặt giúp em"},
+            json={"text": "đặt giúp em"},
         )
         self.assertEqual(done.json()["outcome"], "interested")
         orders = self.client.get("/v1/desk/orders", headers=self.headers)

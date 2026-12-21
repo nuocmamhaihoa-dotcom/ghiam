@@ -86,7 +86,9 @@ class ZoiperTests(unittest.TestCase):
         self.assertEqual(event.json()["lead"]["status"], "busy")
         page = self.client.get("/")
         self.assertIn("Gọi Zoiper", page.text)
-        self.assertIn("autodialstart", page.text.lower())
+        self.assertIn("startCallBtn", page.text)
+        self.assertIn("Cài đặt chế độ gọi", page.text)
+        self.assertIn("AI gọi điện", page.text)
 
     def test_zoiper_events_since_id(self) -> None:
         self.client.post(
@@ -125,6 +127,58 @@ class ZoiperTests(unittest.TestCase):
         )
         self.assertEqual(event.status_code, 200)
         self.assertEqual(event.json()["status"], "declined")
+
+    def test_campaign_start_imports_and_sets_mode(self) -> None:
+        started = self.client.post(
+            "/v1/desk/campaign/start",
+            headers=self.headers,
+            json={
+                "text": "0933333333\tChi\tMam\t90000\n",
+                "callMode": "ai_voice",
+            },
+        )
+        self.assertEqual(started.status_code, 200, started.text)
+        body = started.json()
+        self.assertEqual(body["callMode"], "ai_voice")
+        self.assertEqual(body["lead"]["phone"], "0933333333")
+        self.assertEqual(body["dial"]["primary"], "zoiper:0933333333")
+        self.assertTrue(body["shop"]["name"])
+        settings_row = self.client.get("/v1/desk/settings", headers=self.headers)
+        self.assertEqual(settings_row.json()["callMode"], "ai_voice")
+        self.assertIn("silenceSeconds", settings_row.json())
+
+    def test_campaign_start_ai_text_skips_dial(self) -> None:
+        self.client.post(
+            "/v1/desk/import",
+            headers=self.headers,
+            json={"text": "0944444444\tDung\tMam\t70000\n"},
+        )
+        started = self.client.post(
+            "/v1/desk/campaign/start",
+            headers=self.headers,
+            json={"callMode": "ai_text"},
+        )
+        self.assertEqual(started.status_code, 200, started.text)
+        self.assertIsNone(started.json()["dial"])
+        self.assertEqual(started.json()["callMode"], "ai_text")
+
+    def test_hangup_without_answer_is_no_answer(self) -> None:
+        self.client.post(
+            "/v1/desk/import",
+            headers=self.headers,
+            json={"text": "0955555555\tEm\tMam\t60000\n"},
+        )
+        cid = self.client.get("/v1/desk/leads", headers=self.headers).json()["items"][0]["id"]
+        self.client.post(
+            "/v1/calls/sessions",
+            headers=self.headers,
+            json={"customerId": cid, "purpose": "close_order"},
+        )
+        event = self.client.get(
+            "/v1/desk/zoiper/event?phone=0955555555&state=hangup&token=test-token"
+        )
+        self.assertEqual(event.status_code, 200)
+        self.assertEqual(event.json()["lead"]["status"], "no_answer")
 
 
 if __name__ == "__main__":

@@ -33,6 +33,7 @@ from control_plane.call_store import (
     overview_counts,
     save_desk_settings,
     save_order,
+    save_shop,
     shop_profile,
     upsert_lead,
 )
@@ -132,6 +133,10 @@ class SettingsBody(BaseModel):
     dialGapSeconds: int | None = None
     autoDialOnImport: bool | None = None
     zoiperAutoAdvance: bool | None = None
+    callMode: str | None = None
+    aiListen: bool | None = None
+    silenceSeconds: int | None = None
+    answerWaitSeconds: int | None = None
 
 
 class EventBody(BaseModel):
@@ -146,6 +151,11 @@ class PhoneBody(BaseModel):
 
 class SimulateBody(BaseModel):
     customerId: str = ""
+
+
+class CampaignStartBody(BaseModel):
+    text: str = Field(default="", max_length=2_000_000)
+    callMode: str | None = None
 
 
 def _enriched_leads() -> list[dict[str, Any]]:
@@ -184,11 +194,8 @@ def desk_leads(authorization: str | None = Header(default=None)) -> dict[str, An
     return {"count": len(items), "items": items}
 
 
-@router.post("/v1/desk/import")
-def desk_import(body: ImportBody, authorization: str | None = Header(default=None)) -> dict[str, Any]:
-    _auth(authorization)
-    _ready()
-    parsed = parse_desk_paste(body.text)
+def _import_paste(text: str) -> dict[str, Any]:
+    parsed = parse_desk_paste(text)
     if not parsed:
         raise HTTPException(status_code=400, detail="Không đọc được dòng nào. Mỗi dòng: SĐT, tên, sản phẩm, giá.")
     now = utcnow()
@@ -218,6 +225,55 @@ def desk_import(body: ImportBody, authorization: str | None = Header(default=Non
         "summary": summary,
         "preview": [public_lead(row) for row in preview[:30]],
     }
+
+
+def _ensure_shop() -> dict[str, str]:
+    shop = shop_profile(settings.call_db_path)
+    if collapse(shop.get("name")):
+        return shop
+    return save_shop(settings.call_db_path, "Cửa hàng", str(shop.get("address") or ""))
+
+
+def _next_due() -> dict[str, Any] | None:
+    desk = desk_settings(settings.call_db_path)
+    for item in _enriched_leads():
+        lead = get_lead(settings.call_db_path, item["id"]) or {
+            "status": item["status"],
+            "attempts": item["attempts"],
+            "nextAttemptAt": item["nextAttemptAt"],
+            "phone": item["phone"],
+            "product": item["product"],
+            "price": item["price"],
+        }
+        lead = dict(lead)
+        lead["product"] = item["product"]
+        lead["price"] = item["price"]
+        if item["canCall"] and due_for_call(lead, desk):
+            return {"customerId": item["id"], "lead": item}
+    return None
+
+
+def _dial_for(customer_id: str, phone: str, name: str) -> dict[str, Any]:
+    desk = desk_settings(settings.call_db_path)
+    try:
+        dial = build_dial_uris(
+            phone,
+            scheme=str(desk.get("dialScheme") or "zoiper"),
+            prefix=str(desk.get("dialPrefix") or ""),
+            sip_domain=str(desk.get("sipDomain") or ""),
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    dial["customerId"] = customer_id
+    dial["name"] = name
+    return dial
+
+
+@router.post("/v1/desk/import")
+def desk_import(body: ImportBody, authorization: str | None = Header(default=None)) -> dict[str, Any]:
+    _auth(authorization)
+    _ready()
+    return _import_paste(body.text)
 
 
 @router.get("/v1/desk/research")
@@ -289,22 +345,42 @@ def desk_lead_event(
 def desk_next(authorization: str | None = Header(default=None)) -> dict[str, Any]:
     _auth(authorization)
     _ready()
+    found = _next_due()
+    if found is None:
+        raise HTTPException(status_code=404, detail="Không còn khách đến hạn gọi.")
+    return found
+
+
+@router.post("/v1/desk/campaign/start")
+def desk_campaign_start(
+    body: CampaignStartBody,
+    authorization: str | None = Header(default=None),
+) -> dict[str, Any]:
+    _auth(authorization)
+    _ready()
+    imported: dict[str, Any] | None = None
+    if collapse(body.text):
+        imported = _import_paste(body.text)
+    if body.callMode:
+        save_desk_settings(settings.call_db_path, {"callMode": body.callMode})
+    shop = _ensure_shop()
     desk = desk_settings(settings.call_db_path)
-    for item in _enriched_leads():
-        lead = get_lead(settings.call_db_path, item["id"]) or {
-            "status": item["status"],
-            "attempts": item["attempts"],
-            "nextAttemptAt": item["nextAttemptAt"],
-            "phone": item["phone"],
-            "product": item["product"],
-            "price": item["price"],
-        }
-        lead = dict(lead)
-        lead["product"] = item["product"]
-        lead["price"] = item["price"]
-        if item["canCall"] and due_for_call(lead, desk):
-            return {"customerId": item["id"], "lead": item}
-    raise HTTPException(status_code=404, detail="Không còn khách đến hạn gọi.")
+    found = _next_due()
+    if found is None:
+        raise HTTPException(status_code=404, detail="Không còn khách đến hạn gọi.")
+    lead = found["lead"]
+    dial = None
+    if str(desk.get("callMode") or "") != "ai_text":
+        dial = _dial_for(found["customerId"], str(lead.get("phone") or ""), str(lead.get("name") or ""))
+    return {
+        "imported": imported,
+        "shop": shop,
+        "settings": desk,
+        "customerId": found["customerId"],
+        "lead": lead,
+        "dial": dial,
+        "callMode": desk.get("callMode") or "ai_voice",
+    }
 
 
 @router.get("/v1/desk/orders")
@@ -404,19 +480,7 @@ def desk_zoiper_dial(customer_id: str, authorization: str | None = Header(defaul
     row = _customer_map().get(customer_id)
     if row is None:
         raise HTTPException(status_code=404, detail="Không thấy khách.")
-    desk = desk_settings(settings.call_db_path)
-    try:
-        dial = build_dial_uris(
-            str(row.get("phone") or ""),
-            scheme=str(desk.get("dialScheme") or "zoiper"),
-            prefix=str(desk.get("dialPrefix") or ""),
-            sip_domain=str(desk.get("sipDomain") or ""),
-        )
-    except ValueError as exc:
-        raise HTTPException(status_code=400, detail=str(exc)) from exc
-    dial["customerId"] = customer_id
-    dial["name"] = row.get("name") or ""
-    return dial
+    return _dial_for(customer_id, str(row.get("phone") or ""), str(row.get("name") or ""))
 
 
 @router.api_route("/v1/desk/zoiper/event", methods=["GET", "POST"])
@@ -457,6 +521,20 @@ def desk_zoiper_event(
             status="calling",
             last_outcome="answered",
         )
+    elif customer_id and event_state == "hangup":
+        current = get_lead(settings.call_db_path, customer_id) or {}
+        status = str(current.get("status") or "")
+        last = str(current.get("lastOutcome") or "")
+        if status == "calling" and last != "answered":
+            lead = apply_lead_outcome(
+                settings.call_db_path,
+                customer_id=customer_id,
+                phone=cleaned,
+                outcome="no_answer",
+                increment_attempt=True,
+            )
+        else:
+            lead = current or None
     auto_advance = bool(desk_settings(settings.call_db_path).get("zoiperAutoAdvance"))
     terminal = event_state in {"busy", "rejected", "missed", "hangup"}
     return {
@@ -464,7 +542,8 @@ def desk_zoiper_event(
         "event": saved,
         "customerId": customer_id,
         "lead": lead,
-        "autoAdvance": auto_advance and terminal and lead is not None,
+        "answered": event_state == "answered",
+        "autoAdvance": auto_advance and terminal,
     }
 
 

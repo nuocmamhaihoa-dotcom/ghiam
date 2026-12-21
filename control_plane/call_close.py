@@ -46,6 +46,10 @@ _YES = (
     "dong y",
     "chuan",
     "dung vay",
+    "dat hang",
+    "dat giup",
+    "dat luon",
+    "lay hang",
 )
 _NO = ("khong", "khong phai", "sai", "huy", "thoi", "khong lay", "khong mua", "bo")
 _STOP = (

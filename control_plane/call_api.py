@@ -180,6 +180,8 @@ def calls_start(body: SessionBody, authorization: str | None = Header(default=No
     if reason:
         raise HTTPException(status_code=409, detail=reason)
     shop = shop_profile(settings.call_db_path)
+    if purpose == "close_order" and not str(shop.get("name") or "").strip():
+        shop = save_shop(settings.call_db_path, "Cửa hàng", str(shop.get("address") or ""))
     state, opening = start_session(
         shop=shop,
         customer=customer,

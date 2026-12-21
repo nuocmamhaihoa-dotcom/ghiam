@@ -17,6 +17,15 @@ def utcnow() -> str:
     return datetime.now(timezone.utc).isoformat()
 
 
+def _as_int(value: Any, default: int) -> int:
+    if value is None or value == "":
+        return default
+    try:
+        return int(value)
+    except (TypeError, ValueError):
+        return default
+
+
 def connect(db_path: Path) -> sqlite3.Connection:
     db_path.parent.mkdir(parents=True, exist_ok=True)
     conn = sqlite3.connect(str(db_path), check_same_thread=False)
@@ -544,6 +553,10 @@ DEFAULT_DESK_SETTINGS = {
     "dialGapSeconds": 3,
     "autoDialOnImport": False,
     "zoiperAutoAdvance": True,
+    "callMode": "ai_voice",
+    "aiListen": True,
+    "silenceSeconds": 8,
+    "answerWaitSeconds": 6,
 }
 
 
@@ -575,10 +588,10 @@ def save_desk_settings(db_path: Path, patch: dict[str, Any]) -> dict[str, Any]:
         if key not in DEFAULT_DESK_SETTINGS:
             continue
         current[key] = value
-    current["maxAttempts"] = max(1, min(8, int(current.get("maxAttempts") or 3)))
-    current["retryMinutes"] = max(5, min(24 * 60, int(current.get("retryMinutes") or 30)))
-    current["hourStart"] = max(0, min(23, int(current.get("hourStart") or 8)))
-    current["hourEnd"] = max(1, min(24, int(current.get("hourEnd") or 21)))
+    current["maxAttempts"] = max(1, min(8, _as_int(current.get("maxAttempts"), 3)))
+    current["retryMinutes"] = max(5, min(24 * 60, _as_int(current.get("retryMinutes"), 30)))
+    current["hourStart"] = max(0, min(23, _as_int(current.get("hourStart"), 8)))
+    current["hourEnd"] = max(1, min(24, _as_int(current.get("hourEnd"), 21)))
     current["autoEnroll"] = bool(current.get("autoEnroll"))
     current["speakAloud"] = bool(current.get("speakAloud"))
     current["bargeIn"] = bool(current.get("bargeIn"))
@@ -590,10 +603,15 @@ def save_desk_settings(db_path: Path, patch: dict[str, Any]) -> dict[str, Any]:
     current["dialScheme"] = scheme if scheme in {"zoiper", "tel", "callto", "sip"} else "zoiper"
     current["dialPrefix"] = collapse(str(current.get("dialPrefix") or ""))[:12]
     current["sipDomain"] = collapse(str(current.get("sipDomain") or ""))[:120]
-    current["wrapUpSeconds"] = max(0, min(120, int(current.get("wrapUpSeconds") or 8)))
-    current["dialGapSeconds"] = max(0, min(60, int(current.get("dialGapSeconds") or 3)))
+    current["wrapUpSeconds"] = max(0, min(120, _as_int(current.get("wrapUpSeconds"), 8)))
+    current["dialGapSeconds"] = max(0, min(60, _as_int(current.get("dialGapSeconds"), 3)))
     current["autoDialOnImport"] = bool(current.get("autoDialOnImport"))
     current["zoiperAutoAdvance"] = bool(current.get("zoiperAutoAdvance"))
+    mode = collapse(str(current.get("callMode") or "ai_voice")).lower()
+    current["callMode"] = mode if mode in {"operator", "ai_voice", "ai_text"} else "ai_voice"
+    current["aiListen"] = bool(current.get("aiListen"))
+    current["silenceSeconds"] = max(4, min(30, _as_int(current.get("silenceSeconds"), 8)))
+    current["answerWaitSeconds"] = max(0, min(30, _as_int(current.get("answerWaitSeconds"), 6)))
     stamp = utcnow()
     with connect(db_path) as conn:
         conn.execute(

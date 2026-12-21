@@ -23,7 +23,7 @@
       color: var(--text);
       line-height: 1.45;
     }
-    main { max-width: 1180px; margin: 0 auto; padding: 1rem 1rem 3rem; }
+    main { max-width: 1180px; margin: 0 auto; padding: 1rem 1rem 5.5rem; }
     h1 { font-size: 1.35rem; margin: 0 0 0.25rem; font-weight: 650; }
     h2 { font-size: 1.05rem; margin: 0 0 0.75rem; }
     h3 { font-size: 0.95rem; margin: 0.8rem 0 0.4rem; }
@@ -43,7 +43,7 @@
       border: 1px solid var(--line);
       border-radius: 8px;
     }
-    textarea { min-height: 110px; font-family: ui-monospace, monospace; font-size: 0.88rem; }
+    textarea { min-height: 120px; font-family: ui-monospace, monospace; font-size: 0.88rem; }
     .row { display: flex; flex-wrap: wrap; gap: 0.6rem; align-items: end; margin-top: 0.65rem; }
     .grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 0.6rem; }
     @media (max-width: 800px) { .grid { grid-template-columns: 1fr 1fr; } }
@@ -56,6 +56,7 @@
       cursor: pointer;
     }
     button.primary { background: var(--accent); color: #fff; border-color: var(--accent); }
+    button.big { font-size: 1.05rem; padding: 0.7rem 1.15rem; }
     button:disabled { opacity: 0.5; cursor: not-allowed; }
     table { width: 100%; border-collapse: collapse; font-size: 0.88rem; }
     th, td { border-bottom: 1px solid var(--line); padding: 0.45rem 0.35rem; text-align: left; vertical-align: top; }
@@ -96,11 +97,42 @@
     .status { font-size: 0.85rem; color: var(--muted); margin-top: 0.5rem; }
     .hidden { display: none; }
     .muted { color: var(--muted); font-size: 0.82rem; }
+    .modes { display: flex; flex-wrap: wrap; gap: 0.5rem; margin: 0.4rem 0 0.2rem; }
+    .modes label {
+      display: flex;
+      align-items: center;
+      gap: 0.35rem;
+      margin: 0;
+      padding: 0.45rem 0.7rem;
+      border: 1px solid var(--line);
+      border-radius: 8px;
+      background: #f8fafc;
+      color: var(--text);
+      cursor: pointer;
+    }
+    .modes input { margin: 0; }
+    details.settingsBox { margin-bottom: 1rem; }
+    details.settingsBox > summary {
+      cursor: pointer;
+      font-weight: 650;
+      padding: 0.85rem 1.1rem;
+      background: var(--card);
+      border: 1px solid var(--line);
+      border-radius: 10px;
+    }
+    details.settingsBox[open] > summary { border-radius: 10px 10px 0 0; }
+    details.settingsBox > .inner {
+      background: var(--card);
+      border: 1px solid var(--line);
+      border-top: 0;
+      border-radius: 0 0 10px 10px;
+      padding: 1rem 1.1rem;
+    }
     #autoDialHud {
       position: sticky;
       bottom: 0;
       z-index: 20;
-      margin: 0 -1rem -1rem;
+      margin: 0.8rem -1.1rem -1rem;
       padding: 0.85rem 1.1rem;
       border-top: 2px solid var(--accent);
       background: #e8f2fc;
@@ -110,135 +142,67 @@
     #autoDialHud.paused { background: #fff4e5; border-top-color: var(--warn); }
     tr.activeLead { background: #e8f2fc; }
     .hudTitle { font-weight: 650; margin: 0 0 0.35rem; }
+    #voiceStatus { font-weight: 650; }
   </style>
 </head>
 <body>
   <main>
     <h1>Bàn gọi chốt đơn</h1>
-    <p class="sub">Dán bảng SĐT · tên · sản phẩm · giá. AI gọi thử bằng chữ, theo dõi chiến dịch, học từ ghi âm.</p>
+    <p class="sub">Dán danh sách khách rồi bấm <b>Bắt đầu gọi điện</b>. Máy tự lưu hàng đợi, mở Zoiper và chạy lần lượt.</p>
 
     <section>
-      <h2>Báo cáo chiến dịch</h2>
-      <div class="stats" id="reportStats"></div>
-      <p class="status" id="windowNote"></p>
-    </section>
-
-    <section>
-      <h2>Cửa hàng và cài đặt gọi</h2>
-      <div class="grid">
-        <div>
-          <label for="shopName">Tên cửa hàng</label>
-          <input type="text" id="shopName" placeholder="Nước mắm Hải Hòa" />
-        </div>
-        <div>
-          <label for="hourStart">Giờ bắt đầu</label>
-          <input type="number" id="hourStart" min="0" max="23" />
-        </div>
-        <div>
-          <label for="hourEnd">Giờ kết thúc</label>
-          <input type="number" id="hourEnd" min="1" max="24" />
-        </div>
-        <div>
-          <label for="maxAttempts">Số lần gọi tối đa</label>
-          <input type="number" id="maxAttempts" min="1" max="8" />
-        </div>
-        <div>
-          <label for="retryMinutes">Phút chờ gọi lại</label>
-          <input type="number" id="retryMinutes" min="5" max="1440" />
-        </div>
-        <div>
-          <label for="voiceRegion">Giọng vùng miền</label>
-          <select id="voiceRegion">
-            <option value="bac">Bắc</option>
-            <option value="trung">Trung</option>
-            <option value="nam">Nam</option>
-          </select>
-        </div>
-        <div>
-          <label for="followupChannel">Tin sau cuộc gọi</label>
-          <select id="followupChannel">
-            <option value="sms">SMS nháp</option>
-            <option value="zalo">Zalo nháp</option>
-          </select>
-        </div>
-        <div>
-          <label for="autoEnroll">Tự đưa khách mới vào hàng đợi</label>
-          <select id="autoEnroll">
-            <option value="1">Bật</option>
-            <option value="0">Tắt</option>
-          </select>
-        </div>
-        <div>
-          <label for="dialScheme">Cách mở Zoiper</label>
-          <select id="dialScheme">
-            <option value="zoiper">zoiper:</option>
-            <option value="tel">tel:</option>
-            <option value="callto">callto:</option>
-            <option value="sip">sip:</option>
-          </select>
-        </div>
-        <div>
-          <label for="dialPrefix">Tiền tố số gọi</label>
-          <input type="text" id="dialPrefix" placeholder="Để trống, hoặc +84" />
-        </div>
-        <div>
-          <label for="sipDomain">Tên miền SIP nếu dùng sip:</label>
-          <input type="text" id="sipDomain" placeholder="sip.nhacungcap.vn" />
-        </div>
-        <div>
-          <label for="wrapUpSeconds">Giây nghỉ giữa các cuộc gọi</label>
-          <input type="number" id="wrapUpSeconds" min="0" max="120" />
-        </div>
-        <div>
-          <label for="dialGapSeconds">Giây chờ trước khi quay số</label>
-          <input type="number" id="dialGapSeconds" min="0" max="60" />
-        </div>
-        <div>
-          <label for="zoiperAutoAdvance">Tự chuyển khách khi Zoiper báo bận / nhỡ</label>
-          <select id="zoiperAutoAdvance">
-            <option value="1">Bật</option>
-            <option value="0">Tắt</option>
-          </select>
-        </div>
-      </div>
-      <div class="row">
-        <label><input type="checkbox" id="speakAloud" /> Đọc lời AI bằng giọng Việt trên máy</label>
-        <label><input type="checkbox" id="bargeIn" /> Cho khách cắt lời khi AI đang nói</label>
-        <button type="button" class="primary" id="saveSettings">Lưu cài đặt</button>
-      </div>
-      <p class="status" id="shopStatus"></p>
-      <p class="muted">Zoiper: mở phần mềm trên cùng máy đang mở trang này. Vào Settings → Features → Automation, bật đăng ký callto/sip/tel. Bấm <b>Gọi Zoiper</b> để máy tự quay số. Người nói chuyện trên Zoiper; trang này hiện kịch bản AI. Nếu có Zoiper PRO/Biz, thêm Event Rule mở URL sự kiện bên dưới để ghi nghe máy / cúp máy.</p>
-      <p class="muted" id="zoiperHook"></p>
-      <ul id="zoiperEvents"></ul>
-    </section>
-
-    <section>
-      <h2>Nhập khách</h2>
+      <h2>Gọi điện</h2>
       <label for="paste">Mỗi dòng: SĐT · Tên · Sản phẩm · Giá</label>
       <textarea id="paste" placeholder="0912345678	Nguyễn Văn A	Nước mắm 500ml	85000"></textarea>
-      <div class="row">
-        <button type="button" class="primary" id="importBtn">Lưu danh sách</button>
-        <button type="button" id="reloadBtn">Tải lại</button>
-        <button type="button" id="nextBtn">Gọi khách tiếp theo</button>
-        <button type="button" class="primary" id="autoDialStart">Bắt đầu gọi Zoiper tự động</button>
-        <button type="button" id="autoDialPause" disabled>Tạm dừng</button>
-        <button type="button" id="autoDialStop" disabled>Dừng hẳn</button>
-        <button type="button" id="simBtn">Mô phỏng kịch bản</button>
+      <p class="muted">Chế độ đang chọn hiện ngay dưới đây. Chi tiết nằm ở <b>Cài đặt chế độ gọi</b>.</p>
+      <div class="modes" id="modeBar">
+        <label><input type="radio" name="callModeQuick" value="ai_voice" /> AI gọi điện</label>
+        <label><input type="radio" name="callModeQuick" value="operator" /> Người nói trên Zoiper</label>
+        <label><input type="radio" name="callModeQuick" value="ai_text" /> AI luyện tập, không gọi thật</label>
       </div>
       <div class="row">
-        <label><input type="checkbox" id="autoDialOnImport" /> Sau khi lưu danh sách, tự chạy gọi Zoiper lần lượt</label>
+        <button type="button" class="primary big" id="startCallBtn">Bắt đầu gọi điện</button>
+        <button type="button" id="autoDialPause" disabled>Tạm dừng</button>
+        <button type="button" id="autoDialStop" disabled>Dừng</button>
+        <button type="button" id="reloadBtn">Tải lại</button>
       </div>
       <p class="status" id="importStatus"></p>
+      <p class="status" id="windowNote"></p>
       <div id="autoDialHud" class="hidden">
-        <p class="hudTitle" id="autoDialTitle">Gọi tự động qua Zoiper</p>
+        <p class="hudTitle" id="autoDialTitle">Đang gọi</p>
         <p class="muted" id="autoDialDetail">Đang chờ…</p>
-        <h3>Kết thúc nhanh (chuyển khách tiếp theo sau vài giây)</h3>
+        <p id="voiceStatus" class="muted"></p>
+        <h3>Kết thúc nhanh</h3>
         <div class="row">
           <button type="button" class="autoOutcome" data-event="no_answer">Không nghe máy</button>
           <button type="button" class="autoOutcome" data-event="busy">Máy bận</button>
           <button type="button" class="autoOutcome" data-event="voicemail">Hộp thư thoại</button>
           <button type="button" class="autoOutcome" data-event="declined">Từ chối</button>
-          <button type="button" id="autoSkipWrap">Bỏ qua chờ — gọi ngay</button>
+          <button type="button" id="autoSkipWrap">Gọi khách tiếp ngay</button>
+        </div>
+      </div>
+    </section>
+
+    <section id="callSection" class="hidden">
+      <h2>Cuộc gọi — <span id="callTarget"></span></h2>
+      <div id="callPanel">
+        <div>
+          <div id="transcript"></div>
+          <div class="row">
+            <input type="text" id="replyText" placeholder="Lời khách (AI tự nghe, hoặc gõ tay)" style="flex:1" />
+            <button type="button" class="primary" id="sendReply">Gửi</button>
+            <button type="button" id="endCall">Đóng</button>
+          </div>
+          <div class="row">
+            <button type="button" data-event="no_answer" class="eventBtn">Không nghe máy</button>
+            <button type="button" data-event="voicemail" class="eventBtn">Hộp thư thoại</button>
+            <button type="button" data-event="busy" class="eventBtn">Máy bận</button>
+          </div>
+          <div id="handoffBox" class="hidden"></div>
+        </div>
+        <div>
+          <h3>Đơn nháp / tin nháp</h3>
+          <ul id="sideList"></ul>
         </div>
       </div>
     </section>
@@ -258,53 +222,154 @@
       </div>
     </section>
 
-    <section id="callSection" class="hidden">
-      <h2>Gọi AI — <span id="callTarget"></span></h2>
-      <div id="callPanel">
-        <div>
-          <div id="transcript"></div>
-          <div class="row">
-            <input type="text" id="replyText" placeholder="Gõ lời khách, hoặc: không nghe máy / hộp thư thoại / máy bận" style="flex:1" />
-            <button type="button" class="primary" id="sendReply">Gửi</button>
-            <button type="button" id="endCall">Đóng</button>
-          </div>
-          <div class="row">
-            <button type="button" data-event="no_answer" class="eventBtn">Không nghe máy</button>
-            <button type="button" data-event="voicemail" class="eventBtn">Hộp thư thoại</button>
-            <button type="button" data-event="busy" class="eventBtn">Máy bận</button>
-          </div>
-          <div id="handoffBox" class="hidden"></div>
-        </div>
-        <div>
-          <h3>Nghiên cứu AI</h3>
-          <p><span class="pill" id="statRecordings">0 ghi âm</span>
-             <span class="pill" id="statPlaybook">0 mẫu</span>
-             <span class="pill" id="statScore">chưa chấm</span></p>
-          <ul id="researchList"></ul>
-          <label for="recFile">Tải ghi âm hoặc lời thoại</label>
-          <input type="file" id="recFile" accept=".mp3,.wav,.m4a,.ogg,.txt,.vtt" />
-          <h3>Chuyển người / đơn nháp / tin nháp</h3>
-          <ul id="sideList"></ul>
-        </div>
-      </div>
+    <section>
+      <h2>Báo cáo chiến dịch</h2>
+      <div class="stats" id="reportStats"></div>
     </section>
 
-    <section>
-      <div id="split">
-        <div>
-          <h2>Không gọi nữa</h2>
-          <div class="row">
-            <input type="text" id="dncPhone" placeholder="Số điện thoại" style="flex:1" />
-            <button type="button" id="dncBtn">Thêm DNC</button>
+    <details class="settingsBox" id="callSettings">
+      <summary>Cài đặt chế độ gọi</summary>
+      <div class="inner">
+        <div class="grid">
+          <div>
+            <label for="callMode">Chế độ gọi</label>
+            <select id="callMode">
+              <option value="ai_voice">AI gọi điện — Zoiper quay số, AI nói và nghe</option>
+              <option value="operator">Người nói trên Zoiper — AI hiện kịch bản</option>
+              <option value="ai_text">AI luyện tập — không mở Zoiper</option>
+            </select>
           </div>
-          <ul id="dncList"></ul>
+          <div>
+            <label for="dialScheme">Cách mở Zoiper</label>
+            <select id="dialScheme">
+              <option value="zoiper">zoiper:</option>
+              <option value="tel">tel:</option>
+              <option value="callto">callto:</option>
+              <option value="sip">sip:</option>
+            </select>
+          </div>
+          <div>
+            <label for="dialPrefix">Tiền tố số gọi</label>
+            <input type="text" id="dialPrefix" placeholder="Để trống, hoặc +84" />
+          </div>
+          <div>
+            <label for="sipDomain">Tên miền SIP nếu dùng sip:</label>
+            <input type="text" id="sipDomain" placeholder="sip.nhacungcap.vn" />
+          </div>
+          <div>
+            <label for="hourStart">Giờ bắt đầu</label>
+            <input type="number" id="hourStart" min="0" max="23" />
+          </div>
+          <div>
+            <label for="hourEnd">Giờ kết thúc</label>
+            <input type="number" id="hourEnd" min="1" max="24" />
+          </div>
+          <div>
+            <label for="maxAttempts">Số lần gọi tối đa</label>
+            <input type="number" id="maxAttempts" min="1" max="8" />
+          </div>
+          <div>
+            <label for="retryMinutes">Phút chờ gọi lại</label>
+            <input type="number" id="retryMinutes" min="5" max="1440" />
+          </div>
+          <div>
+            <label for="wrapUpSeconds">Giây nghỉ giữa các cuộc gọi</label>
+            <input type="number" id="wrapUpSeconds" min="0" max="120" />
+          </div>
+          <div>
+            <label for="dialGapSeconds">Giây chờ trước khi quay số</label>
+            <input type="number" id="dialGapSeconds" min="0" max="60" />
+          </div>
+          <div>
+            <label for="answerWaitSeconds">Giây chờ khách bắt máy rồi AI mới nói</label>
+            <input type="number" id="answerWaitSeconds" min="0" max="30" />
+          </div>
+          <div>
+            <label for="silenceSeconds">Giây im lặng thì hỏi lại / không nghe</label>
+            <input type="number" id="silenceSeconds" min="4" max="30" />
+          </div>
+          <div>
+            <label for="voiceRegion">Giọng vùng miền</label>
+            <select id="voiceRegion">
+              <option value="bac">Bắc</option>
+              <option value="trung">Trung</option>
+              <option value="nam">Nam</option>
+            </select>
+          </div>
+          <div>
+            <label for="followupChannel">Tin sau cuộc gọi</label>
+            <select id="followupChannel">
+              <option value="sms">SMS nháp</option>
+              <option value="zalo">Zalo nháp</option>
+            </select>
+          </div>
+          <div>
+            <label for="autoEnroll">Tự đưa khách mới vào hàng đợi</label>
+            <select id="autoEnroll">
+              <option value="1">Bật</option>
+              <option value="0">Tắt</option>
+            </select>
+          </div>
+          <div>
+            <label for="zoiperAutoAdvance">Tự chuyển khách khi Zoiper báo bận / nhỡ / cúp</label>
+            <select id="zoiperAutoAdvance">
+              <option value="1">Bật</option>
+              <option value="0">Tắt</option>
+            </select>
+          </div>
+          <div>
+            <label for="aiListen">AI nghe lời khách bằng micro máy</label>
+            <select id="aiListen">
+              <option value="1">Bật</option>
+              <option value="0">Tắt</option>
+            </select>
+          </div>
         </div>
-        <div>
-          <h2>Mô phỏng trước khi đổi kịch bản</h2>
-          <div id="simOut">Bấm “Mô phỏng kịch bản” để chạy 7 tình huống mẫu, không gọi khách thật.</div>
+        <div class="row">
+          <label><input type="checkbox" id="speakAloud" /> Đọc lời AI bằng giọng Việt trên máy</label>
+          <label><input type="checkbox" id="bargeIn" /> Cho khách cắt lời khi AI đang nói</label>
+          <button type="button" class="primary" id="saveCallSettings">Lưu chế độ gọi</button>
         </div>
+        <p class="status" id="callSettingsStatus"></p>
+        <p class="muted">Mở trang này trên cùng máy Windows đã cài Zoiper. Vào Zoiper → Settings → Features → Automation, bật callto/sip/tel. Chế độ AI gọi điện: để loa ngoài hoặc tai nghe micro của máy tính gần điện thoại, vì Zoiper không đưa âm thanh cuộc gọi vào trình duyệt. Dùng Chrome hoặc Edge để AI nghe được tiếng Việt.</p>
+        <p class="muted" id="zoiperHook"></p>
+        <ul id="zoiperEvents"></ul>
       </div>
-    </section>
+    </details>
+
+    <details class="settingsBox" id="shopSettings">
+      <summary>Cửa hàng và dữ liệu phụ</summary>
+      <div class="inner">
+        <label for="shopName">Tên cửa hàng</label>
+        <input type="text" id="shopName" placeholder="Nước mắm Hải Hòa" />
+        <div class="row">
+          <button type="button" class="primary" id="saveShop">Lưu tên cửa hàng</button>
+          <button type="button" id="simBtn">Mô phỏng kịch bản</button>
+        </div>
+        <p class="status" id="shopStatus"></p>
+        <div id="split">
+          <div>
+            <h3>Không gọi nữa</h3>
+            <div class="row">
+              <input type="text" id="dncPhone" placeholder="Số điện thoại" style="flex:1" />
+              <button type="button" id="dncBtn">Thêm DNC</button>
+            </div>
+            <ul id="dncList"></ul>
+          </div>
+          <div>
+            <h3>Mô phỏng trước khi đổi kịch bản</h3>
+            <div id="simOut">Bấm “Mô phỏng kịch bản” để chạy 7 tình huống mẫu, không gọi khách thật.</div>
+          </div>
+        </div>
+        <h3>Nghiên cứu AI</h3>
+        <p><span class="pill" id="statRecordings">0 ghi âm</span>
+           <span class="pill" id="statPlaybook">0 mẫu</span>
+           <span class="pill" id="statScore">chưa chấm</span></p>
+        <ul id="researchList"></ul>
+        <label for="recFile">Tải ghi âm hoặc lời thoại</label>
+        <input type="file" id="recFile" accept=".mp3,.wav,.m4a,.ogg,.txt,.vtt" />
+      </div>
+    </details>
   </main>
   <script>
     const TOKEN = __CONTROL_TOKEN__;
@@ -324,6 +389,15 @@
       pollTimer: null,
       wrapTimer: null,
       gapTimer: null,
+      answerTimer: null,
+      answered: false,
+    };
+    const voice = {
+      rec: null,
+      listening: false,
+      silenceTimer: null,
+      prompted: false,
+      speaking: false,
     };
 
     async function api(path, opts = {}) {
@@ -334,18 +408,107 @@
     function esc(s) {
       return String(s || "").replace(/&/g,"&amp;").replace(/</g,"&lt;");
     }
+    function currentMode() {
+      return settings.callMode || document.getElementById("callMode").value || "ai_voice";
+    }
+    function modeLabel(mode) {
+      if (mode === "operator") return "Người nói trên Zoiper";
+      if (mode === "ai_text") return "AI luyện tập";
+      return "AI gọi điện";
+    }
+    function shouldSpeak() {
+      const mode = currentMode();
+      return mode === "ai_voice" || mode === "ai_text" || !!settings.speakAloud;
+    }
+    function shouldListen() {
+      const mode = currentMode();
+      if (mode === "operator") return false;
+      return settings.aiListen !== false;
+    }
+    function setVoiceStatus(text) {
+      document.getElementById("voiceStatus").textContent = text || "";
+    }
     function speak(text) {
-      if (!settings.speakAloud || !window.speechSynthesis) return;
-      if (settings.bargeIn) window.speechSynthesis.cancel();
-      const utter = new SpeechSynthesisUtterance(text);
-      utter.lang = "vi-VN";
-      window.speechSynthesis.speak(utter);
+      return new Promise((resolve) => {
+        if (!shouldSpeak() || !window.speechSynthesis || !text) {
+          resolve();
+          return;
+        }
+        stopListen();
+        if (settings.bargeIn) window.speechSynthesis.cancel();
+        const utter = new SpeechSynthesisUtterance(text);
+        utter.lang = "vi-VN";
+        voice.speaking = true;
+        utter.onend = () => { voice.speaking = false; resolve(); };
+        utter.onerror = () => { voice.speaking = false; resolve(); };
+        window.speechSynthesis.speak(utter);
+      });
+    }
+    function stopListen() {
+      if (voice.silenceTimer) {
+        clearTimeout(voice.silenceTimer);
+        voice.silenceTimer = null;
+      }
+      if (voice.rec) {
+        try { voice.rec.onresult = null; voice.rec.onend = null; voice.rec.stop(); } catch (_e) {}
+        voice.rec = null;
+      }
+      voice.listening = false;
+    }
+    function startListen() {
+      if (!shouldListen() || !sessionId) return;
+      const Ctor = window.SpeechRecognition || window.webkitSpeechRecognition;
+      if (!Ctor) {
+        setVoiceStatus("Trình duyệt chưa nghe được giọng. Dùng Chrome/Edge hoặc gõ lời khách.");
+        return;
+      }
+      stopListen();
+      const rec = new Ctor();
+      rec.lang = "vi-VN";
+      rec.interimResults = false;
+      rec.continuous = false;
+      rec.onresult = async (ev) => {
+        const text = (ev.results[0] && ev.results[0][0] && ev.results[0][0].transcript) || "";
+        if (!text.trim()) return;
+        voice.prompted = false;
+        setVoiceStatus("Khách: " + text);
+        document.getElementById("replyText").value = text;
+        await sendReply();
+      };
+      rec.onerror = () => { voice.listening = false; };
+      rec.onend = () => { voice.listening = false; };
+      voice.rec = rec;
+      try {
+        rec.start();
+        voice.listening = true;
+        setVoiceStatus("AI đang nghe lời khách…");
+        armSilence();
+      } catch (_e) {
+        setVoiceStatus("Không mở được micro. Cho phép micro trên trình duyệt.");
+      }
+    }
+    function armSilence() {
+      if (voice.silenceTimer) clearTimeout(voice.silenceTimer);
+      const sec = Math.max(4, Number(settings.silenceSeconds || 8));
+      voice.silenceTimer = setTimeout(async () => {
+        if (!sessionId || voice.speaking || autoDial.paused) return;
+        const box = document.getElementById("replyText");
+        if ((box.value || "").trim() || document.activeElement === box) {
+          armSilence();
+          return;
+        }
+        if (!voice.prompted) {
+          voice.prompted = true;
+          await speak("Anh chị còn nghe máy không ạ?");
+          startListen();
+          return;
+        }
+        document.getElementById("replyText").value = "không nghe máy";
+        await sendReply();
+      }, sec * 1000);
     }
 
-    async function loadSettings() {
-      settings = await api("/v1/desk/settings");
-      const research = await api("/v1/desk/research");
-      document.getElementById("shopName").value = (research.shop && research.shop.name) || "";
+    function fillSettingsForm() {
       document.getElementById("hourStart").value = settings.hourStart;
       document.getElementById("hourEnd").value = settings.hourEnd;
       document.getElementById("maxAttempts").value = settings.maxAttempts;
@@ -358,52 +521,96 @@
       document.getElementById("sipDomain").value = settings.sipDomain || "";
       document.getElementById("wrapUpSeconds").value = settings.wrapUpSeconds ?? 8;
       document.getElementById("dialGapSeconds").value = settings.dialGapSeconds ?? 3;
+      document.getElementById("answerWaitSeconds").value = settings.answerWaitSeconds ?? 6;
+      document.getElementById("silenceSeconds").value = settings.silenceSeconds ?? 8;
       document.getElementById("zoiperAutoAdvance").value = settings.zoiperAutoAdvance === false ? "0" : "1";
-      document.getElementById("autoDialOnImport").checked = !!settings.autoDialOnImport;
-      document.getElementById("speakAloud").checked = !!settings.speakAloud;
-      document.getElementById("bargeIn").checked = !!settings.bargeIn;
+      document.getElementById("aiListen").value = settings.aiListen === false ? "0" : "1";
+      document.getElementById("callMode").value = settings.callMode || "ai_voice";
+      document.getElementById("speakAloud").checked = settings.speakAloud !== false;
+      document.getElementById("bargeIn").checked = settings.bargeIn !== false;
+      document.querySelectorAll("input[name=callModeQuick]").forEach((el) => {
+        el.checked = el.value === (settings.callMode || "ai_voice");
+      });
+    }
+
+    async function loadSettings() {
+      settings = await api("/v1/desk/settings");
+      const research = await api("/v1/desk/research");
+      document.getElementById("shopName").value = (research.shop && research.shop.name) || "";
+      fillSettingsForm();
       const hook = location.origin + "/v1/desk/zoiper/event?phone={phone}&state=answered&token=" + encodeURIComponent(TOKEN || "");
       document.getElementById("zoiperHook").textContent =
         "URL sự kiện Zoiper khi nghe máy: " + hook +
         " — đổi state=answered thành hangup, busy hoặc missed cho từng quy tắc.";
       document.getElementById("windowNote").textContent =
         "Khung gọi " + String(settings.hourStart).padStart(2,"0") + ":00–" +
-        String(settings.hourEnd).padStart(2,"0") + ":00 giờ Việt Nam. Gọi thật bằng Zoiper trên máy này; AI hỗ trợ kịch bản trên trang.";
+        String(settings.hourEnd).padStart(2,"0") + ":00 giờ Việt Nam. Chế độ: " + modeLabel(currentMode()) + ".";
     }
 
-    async function saveSettings() {
+    function settingsPayload() {
+      return {
+        hourStart: Number(document.getElementById("hourStart").value),
+        hourEnd: Number(document.getElementById("hourEnd").value),
+        maxAttempts: Number(document.getElementById("maxAttempts").value),
+        retryMinutes: Number(document.getElementById("retryMinutes").value),
+        voiceRegion: document.getElementById("voiceRegion").value,
+        followupChannel: document.getElementById("followupChannel").value,
+        autoEnroll: document.getElementById("autoEnroll").value === "1",
+        dialScheme: document.getElementById("dialScheme").value,
+        dialPrefix: document.getElementById("dialPrefix").value.trim(),
+        sipDomain: document.getElementById("sipDomain").value.trim(),
+        wrapUpSeconds: Number(document.getElementById("wrapUpSeconds").value),
+        dialGapSeconds: Number(document.getElementById("dialGapSeconds").value),
+        answerWaitSeconds: Number(document.getElementById("answerWaitSeconds").value),
+        silenceSeconds: Number(document.getElementById("silenceSeconds").value),
+        zoiperAutoAdvance: document.getElementById("zoiperAutoAdvance").value === "1",
+        aiListen: document.getElementById("aiListen").value === "1",
+        callMode: document.getElementById("callMode").value,
+        speakAloud: document.getElementById("speakAloud").checked,
+        bargeIn: document.getElementById("bargeIn").checked,
+      };
+    }
+
+    async function saveCallSettings() {
+      const st = document.getElementById("callSettingsStatus");
+      try {
+        settings = await api("/v1/desk/settings", {
+          method: "PUT",
+          body: JSON.stringify(settingsPayload()),
+        });
+        fillSettingsForm();
+        st.textContent = "Đã lưu chế độ gọi.";
+        document.getElementById("windowNote").textContent =
+          "Khung gọi " + String(settings.hourStart).padStart(2,"0") + ":00–" +
+          String(settings.hourEnd).padStart(2,"0") + ":00 giờ Việt Nam. Chế độ: " + modeLabel(currentMode()) + ".";
+      } catch (e) {
+        st.textContent = "Lỗi: " + e.message;
+      }
+    }
+
+    async function saveShop() {
       const st = document.getElementById("shopStatus");
       try {
         await api("/v1/calls/shop", {
           method: "PUT",
           body: JSON.stringify({ name: document.getElementById("shopName").value.trim(), address: "" }),
         });
-        settings = await api("/v1/desk/settings", {
-          method: "PUT",
-          body: JSON.stringify({
-            hourStart: Number(document.getElementById("hourStart").value),
-            hourEnd: Number(document.getElementById("hourEnd").value),
-            maxAttempts: Number(document.getElementById("maxAttempts").value),
-            retryMinutes: Number(document.getElementById("retryMinutes").value),
-            voiceRegion: document.getElementById("voiceRegion").value,
-            followupChannel: document.getElementById("followupChannel").value,
-            autoEnroll: document.getElementById("autoEnroll").value === "1",
-            dialScheme: document.getElementById("dialScheme").value,
-            dialPrefix: document.getElementById("dialPrefix").value.trim(),
-            sipDomain: document.getElementById("sipDomain").value.trim(),
-            wrapUpSeconds: Number(document.getElementById("wrapUpSeconds").value),
-            dialGapSeconds: Number(document.getElementById("dialGapSeconds").value),
-            autoDialOnImport: document.getElementById("autoDialOnImport").checked,
-            zoiperAutoAdvance: document.getElementById("zoiperAutoAdvance").value === "1",
-            speakAloud: document.getElementById("speakAloud").checked,
-            bargeIn: document.getElementById("bargeIn").checked,
-          }),
-        });
-        st.textContent = "Đã lưu cửa hàng và cài đặt gọi.";
-        await loadReport();
+        st.textContent = "Đã lưu tên cửa hàng.";
       } catch (e) {
         st.textContent = "Lỗi: " + e.message;
       }
+    }
+
+    async function persistQuickMode(mode) {
+      document.getElementById("callMode").value = mode;
+      settings = await api("/v1/desk/settings", {
+        method: "PUT",
+        body: JSON.stringify({ callMode: mode }),
+      });
+      fillSettingsForm();
+      document.getElementById("windowNote").textContent =
+        "Khung gọi " + String(settings.hourStart).padStart(2,"0") + ":00–" +
+        String(settings.hourEnd).padStart(2,"0") + ":00 giờ Việt Nam. Chế độ: " + modeLabel(currentMode()) + ".";
     }
 
     async function loadReport() {
@@ -427,7 +634,7 @@
     function renderLeads(items) {
       const body = document.getElementById("leadRows");
       if (!items.length) {
-        body.innerHTML = "<tr><td colspan=\"7\">Chưa có khách. Dán bảng và bấm Lưu.</td></tr>";
+        body.innerHTML = "<tr><td colspan=\"7\">Chưa có khách. Dán bảng rồi bấm Bắt đầu gọi điện.</td></tr>";
         return;
       }
       body.innerHTML = items.map((row) => {
@@ -447,16 +654,12 @@
           <td>${esc(row.attempts || 0)}</td>
           <td>
             <button type="button" class="zoiperBtn" data-id="${esc(row.id)}" data-label="${esc(row.name || row.phone)}" ${disabled}>Gọi Zoiper</button>
-            <button type="button" class="callBtn" data-id="${esc(row.id)}" data-label="${esc(row.name || row.phone)}" ${disabled}>Gọi AI</button>
             <button type="button" class="eventLead" data-id="${esc(row.id)}" data-event="no_answer">Không nghe</button>
           </td>
         </tr>`;
       }).join("");
       body.querySelectorAll(".zoiperBtn").forEach((btn) => {
-        btn.addEventListener("click", () => callZoiper(btn.dataset.id, btn.dataset.label));
-      });
-      body.querySelectorAll(".callBtn").forEach((btn) => {
-        btn.addEventListener("click", () => startCall(btn.dataset.id, btn.dataset.label));
+        btn.addEventListener("click", () => callOne(btn.dataset.id, btn.dataset.label));
       });
       body.querySelectorAll(".eventLead").forEach((btn) => {
         btn.addEventListener("click", () => markEvent(btn.dataset.id, btn.dataset.event));
@@ -468,39 +671,14 @@
       renderLeads(data.items || []);
     }
 
-    async function importPaste() {
-      const st = document.getElementById("importStatus");
-      st.textContent = "Đang lưu...";
-      try {
-        const data = await api("/v1/desk/import", {
-          method: "POST",
-          body: JSON.stringify({ text: document.getElementById("paste").value }),
-        });
-        st.textContent = `Đã nạp ${data.parsed} dòng, đưa vào hàng đợi ${data.enrolled || 0} khách.`;
-        await refreshAll();
-        const shouldAuto =
-          document.getElementById("autoDialOnImport").checked || !!settings.autoDialOnImport;
-        if (shouldAuto) {
-          startAutoDial();
-        }
-      } catch (e) {
-        st.textContent = "Lỗi: " + e.message;
-      }
-    }
-
     function clearAutoTimers() {
-      if (autoDial.pollTimer) {
-        clearInterval(autoDial.pollTimer);
-        autoDial.pollTimer = null;
-      }
-      if (autoDial.wrapTimer) {
-        clearTimeout(autoDial.wrapTimer);
-        autoDial.wrapTimer = null;
-      }
-      if (autoDial.gapTimer) {
-        clearTimeout(autoDial.gapTimer);
-        autoDial.gapTimer = null;
-      }
+      ["pollTimer", "wrapTimer", "gapTimer", "answerTimer"].forEach((key) => {
+        if (autoDial[key]) {
+          if (key === "pollTimer") clearInterval(autoDial[key]);
+          else clearTimeout(autoDial[key]);
+          autoDial[key] = null;
+        }
+      });
     }
 
     function updateAutoHud() {
@@ -510,23 +688,24 @@
       if (!autoDial.running) {
         hud.classList.add("hidden");
         hud.classList.remove("running", "paused");
-        document.getElementById("autoDialStart").disabled = false;
+        document.getElementById("startCallBtn").disabled = false;
         document.getElementById("autoDialPause").disabled = true;
         document.getElementById("autoDialStop").disabled = true;
+        setVoiceStatus("");
         return;
       }
       hud.classList.remove("hidden");
       hud.classList.toggle("running", !autoDial.paused && !autoDial.waitingWrap);
       hud.classList.toggle("paused", autoDial.paused || autoDial.waitingWrap);
       title.textContent = autoDial.paused
-        ? "Đã tạm dừng gọi tự động"
+        ? "Đã tạm dừng"
         : autoDial.waitingWrap
           ? "Đang nghỉ trước khách tiếp theo"
-          : "Đang gọi tự động qua Zoiper";
+          : "Đang gọi — " + modeLabel(currentMode());
       detail.textContent = autoDial.activePhone
-        ? "Số hiện tại: " + autoDial.activePhone + " — nói chuyện trên Zoiper, kịch bản AI bên dưới."
+        ? "Số hiện tại: " + autoDial.activePhone
         : "Đang tìm khách đến hạn trong danh sách…";
-      document.getElementById("autoDialStart").disabled = true;
+      document.getElementById("startCallBtn").disabled = true;
       document.getElementById("autoDialPause").disabled = false;
       document.getElementById("autoDialStop").disabled = false;
       document.querySelectorAll(".autoOutcome").forEach((btn) => {
@@ -536,6 +715,8 @@
 
     function scheduleWrapThenNext(reason) {
       if (!autoDial.running || autoDial.paused) return;
+      stopListen();
+      if (window.speechSynthesis) window.speechSynthesis.cancel();
       autoDial.waitingWrap = true;
       updateAutoHud();
       const sec = Math.max(0, Number(settings.wrapUpSeconds ?? 8));
@@ -544,17 +725,13 @@
       clearAutoTimers();
       autoDial.wrapTimer = setTimeout(() => {
         autoDial.waitingWrap = false;
-        if (autoDial.running && !autoDial.paused) {
-          dialNextInQueue();
-        } else {
-          updateAutoHud();
-        }
+        if (autoDial.running && !autoDial.paused) dialNextInQueue();
+        else updateAutoHud();
       }, sec * 1000);
     }
 
     async function pollZoiperForAdvance() {
       if (!autoDial.running || autoDial.paused || autoDial.waitingWrap || !autoDial.activePhone) return;
-      if (!settings.zoiperAutoAdvance) return;
       try {
         const data = await api(
           "/v1/desk/zoiper/events?phone=" +
@@ -567,44 +744,69 @@
         for (const ev of items) {
           autoDial.zoiperSinceId = Math.max(autoDial.zoiperSinceId, ev.id || 0);
           const st = String(ev.state || "").toLowerCase();
+          if (st === "answered") {
+            autoDial.answered = true;
+            if (autoDial.answerTimer) {
+              clearTimeout(autoDial.answerTimer);
+              autoDial.answerTimer = null;
+              beginAiTalk();
+            }
+          }
+          if (!settings.zoiperAutoAdvance) continue;
           if (st === "busy" || st === "missed" || st === "rejected") {
             await refreshAll();
             scheduleWrapThenNext("Zoiper báo " + st + ".");
             return;
           }
+          if (st === "hangup") {
+            await refreshAll();
+            scheduleWrapThenNext("Zoiper báo cúp máy.");
+            return;
+          }
         }
-      } catch (_e) {
-        /* bỏ qua lỗi mạng tạm thời */
-      }
+      } catch (_e) {}
     }
 
     function startZoiperPoll() {
-      clearAutoTimers();
-      autoDial.pollTimer = setInterval(pollZoiperForAdvance, 2500);
+      if (autoDial.pollTimer) clearInterval(autoDial.pollTimer);
+      autoDial.pollTimer = setInterval(pollZoiperForAdvance, 2000);
+    }
+
+    async function beginAiTalk() {
+      if (currentMode() === "operator") {
+        setVoiceStatus("Khách đã bắt máy. Anh chị nói trên Zoiper theo kịch bản.");
+        return;
+      }
+      const box = document.getElementById("transcript");
+      const lastAi = [...box.querySelectorAll(".turn")].reverse().find((el) => !el.classList.contains("kh"));
+      const text = lastAi ? lastAi.textContent.replace(/^AI:\s*/, "") : "";
+      voice.prompted = false;
+      await speak(text);
+      startListen();
     }
 
     async function dialNextInQueue() {
       if (!autoDial.running || autoDial.paused) return;
       clearAutoTimers();
+      stopListen();
       autoDial.waitingWrap = false;
       autoDial.activePhone = "";
+      autoDial.answered = false;
       updateAutoHud();
       try {
         const data = await api("/v1/desk/campaign/next", { method: "POST", body: "{}" });
         const gap = Math.max(0, Number(settings.dialGapSeconds ?? 3));
         const label = data.lead.name || data.lead.phone;
         document.getElementById("importStatus").textContent =
-          gap
-            ? "Chuẩn bị gọi " + label + " sau " + gap + " giây…"
-            : "Đang gọi " + label + "…";
+          gap ? "Chuẩn bị gọi " + label + " sau " + gap + " giây…" : "Đang gọi " + label + "…";
         autoDial.gapTimer = setTimeout(async () => {
           if (!autoDial.running || autoDial.paused) return;
           autoDial.activePhone = data.lead.phone || "";
           autoDial.zoiperSinceId = 0;
-          await callZoiper(data.customerId, label, { silentStatus: true });
+          await placeCall(data.customerId, label, data.lead.phone);
           await loadLeads();
           updateAutoHud();
-          startZoiperPoll();
+          if (currentMode() !== "ai_text") startZoiperPoll();
         }, gap * 1000);
       } catch (e) {
         document.getElementById("importStatus").textContent =
@@ -613,14 +815,32 @@
       }
     }
 
-    function startAutoDial() {
+    async function startCalling() {
       if (autoDial.running) return;
-      autoDial.running = true;
-      autoDial.paused = false;
-      autoDial.waitingWrap = false;
-      document.getElementById("autoDialPause").textContent = "Tạm dừng";
-      updateAutoHud();
-      dialNextInQueue();
+      const st = document.getElementById("importStatus");
+      const paste = document.getElementById("paste").value.trim();
+      try {
+        if (paste) {
+          st.textContent = "Đang lưu danh sách…";
+          const imported = await api("/v1/desk/import", {
+            method: "POST",
+            body: JSON.stringify({ text: paste }),
+          });
+          st.textContent = `Đã nạp ${imported.parsed} dòng. Bắt đầu gọi…`;
+          document.getElementById("paste").value = "";
+          await refreshAll();
+        }
+        const mode = document.querySelector("input[name=callModeQuick]:checked");
+        if (mode) await persistQuickMode(mode.value);
+        autoDial.running = true;
+        autoDial.paused = false;
+        autoDial.waitingWrap = false;
+        document.getElementById("autoDialPause").textContent = "Tạm dừng";
+        updateAutoHud();
+        dialNextInQueue();
+      } catch (e) {
+        st.textContent = "Lỗi: " + e.message;
+      }
     }
 
     function stopAutoDial(manual) {
@@ -628,10 +848,10 @@
       autoDial.paused = false;
       autoDial.waitingWrap = false;
       clearAutoTimers();
+      stopListen();
+      if (window.speechSynthesis) window.speechSynthesis.cancel();
       updateAutoHud();
-      if (manual) {
-        document.getElementById("importStatus").textContent = "Đã dừng gọi tự động Zoiper.";
-      }
+      if (manual) document.getElementById("importStatus").textContent = "Đã dừng gọi.";
     }
 
     function toggleAutoDialPause() {
@@ -640,10 +860,13 @@
       document.getElementById("autoDialPause").textContent = autoDial.paused ? "Tiếp tục" : "Tạm dừng";
       if (autoDial.paused) {
         clearAutoTimers();
+        stopListen();
+        if (window.speechSynthesis) window.speechSynthesis.cancel();
       } else if (!autoDial.waitingWrap && !autoDial.activePhone) {
         dialNextInQueue();
       } else if (!autoDial.waitingWrap && autoDial.activePhone) {
-        startZoiperPoll();
+        if (currentMode() !== "ai_text") startZoiperPoll();
+        startListen();
       }
       updateAutoHud();
     }
@@ -655,7 +878,6 @@
       div.innerHTML = "<b>" + (who === "kh" ? "Khách" : "AI") + ":</b> " + esc(text);
       box.appendChild(div);
       box.scrollTop = box.scrollHeight;
-      if (who !== "kh") speak(text);
     }
 
     function renderSession(session) {
@@ -668,30 +890,46 @@
       document.getElementById("replyText").disabled = !open;
     }
 
-    async function callZoiper(customerId, label, opts = {}) {
+    function fireDial(uri) {
+      const link = document.createElement("a");
+      link.href = uri;
+      link.style.display = "none";
+      document.body.appendChild(link);
+      link.click();
+      link.remove();
+    }
+
+    async function placeCall(customerId, label, phone) {
       try {
-        const dial = await api("/v1/desk/zoiper/dial/" + customerId);
-        const link = document.createElement("a");
-        link.href = dial.primary;
-        link.style.display = "none";
-        document.body.appendChild(link);
-        link.click();
-        link.remove();
-        if (!opts.silentStatus) {
+        if (currentMode() !== "ai_text") {
+          const dial = await api("/v1/desk/zoiper/dial/" + customerId);
+          fireDial(dial.primary);
+          autoDial.activePhone = dial.phone || phone || autoDial.activePhone;
           document.getElementById("importStatus").textContent =
-            "Đã gửi lệnh gọi Zoiper tới " + (dial.dial || "") + ". Nếu Zoiper không mở, kiểm tra giao thức zoiper:/tel: trên máy.";
+            "Zoiper quay số " + (dial.dial || "") + ".";
         } else {
-          document.getElementById("importStatus").textContent =
-            "Zoiper quay số " + (dial.dial || "") + " — bạn nói chuyện trên Zoiper.";
+          document.getElementById("importStatus").textContent = "AI luyện tập với " + label + ".";
         }
-        autoDial.activePhone = dial.phone || autoDial.activePhone;
         await startCall(customerId, label);
-      } catch (e) {
-        document.getElementById("importStatus").textContent = "Lỗi Zoiper: " + e.message;
-        if (autoDial.running) {
-          scheduleWrapThenNext("Lỗi quay số, bỏ qua khách này.");
+        if (currentMode() === "ai_text") {
+          beginAiTalk();
+          return;
         }
+        const wait = Math.max(0, Number(settings.answerWaitSeconds ?? 6));
+        setVoiceStatus(wait ? "Đang chờ khách bắt máy…" : "");
+        autoDial.answerTimer = setTimeout(() => {
+          autoDial.answerTimer = null;
+          if (!autoDial.running || autoDial.paused) return;
+          beginAiTalk();
+        }, wait * 1000);
+      } catch (e) {
+        document.getElementById("importStatus").textContent = "Lỗi gọi: " + e.message;
+        if (autoDial.running) scheduleWrapThenNext("Lỗi quay số, bỏ qua khách này.");
       }
+    }
+
+    async function callOne(customerId, label) {
+      await placeCall(customerId, label, "");
     }
 
     async function startCall(customerId, label) {
@@ -715,21 +953,29 @@
 
     async function sendReply() {
       const text = document.getElementById("replyText").value.trim();
-      if (!text || !sessionId) return;
+      const sid = sessionId;
+      if (!text || !sid) return;
+      stopListen();
       if (settings.bargeIn && window.speechSynthesis) window.speechSynthesis.cancel();
       document.getElementById("replyText").value = "";
       try {
-        const session = await api("/v1/calls/sessions/" + sessionId + "/reply", {
+        const session = await api("/v1/calls/sessions/" + sid + "/reply", {
           method: "POST",
           body: JSON.stringify({ text }),
         });
+        if (sessionId !== sid) return;
         renderSession(session);
+        const last = (session.turns || []).slice(-1)[0];
         if (session.status !== "open") {
+          if (last && last.role !== "customer") await speak(last.text);
           await refreshAll();
           await showAfterCall();
           if (autoDial.running && !autoDial.paused) {
-            scheduleWrapThenNext("Cuộc AI đã kết thúc.");
+            scheduleWrapThenNext("Cuộc gọi đã kết thúc.");
           }
+        } else if (last && last.role !== "customer") {
+          await speak(last.text);
+          startListen();
         }
       } catch (e) {
         addTurn("ai", "Lỗi: " + e.message);
@@ -742,6 +988,8 @@
           method: "POST",
           body: JSON.stringify({ event }),
         });
+        sessionId = "";
+        stopListen();
         await refreshAll();
         if (autoDial.running && !autoDial.paused && customerId === activeCustomerId) {
           scheduleWrapThenNext("Đã ghi " + event + ".");
@@ -826,29 +1074,26 @@
       await Promise.all([loadLeads(), loadReport(), loadResearch(), loadDnc(), showAfterCall()]);
     }
 
-    document.getElementById("saveSettings").addEventListener("click", saveSettings);
-    document.getElementById("importBtn").addEventListener("click", importPaste);
+    document.getElementById("saveCallSettings").addEventListener("click", saveCallSettings);
+    document.getElementById("saveShop").addEventListener("click", saveShop);
+    document.getElementById("startCallBtn").addEventListener("click", startCalling);
     document.getElementById("reloadBtn").addEventListener("click", refreshAll);
     document.getElementById("sendReply").addEventListener("click", sendReply);
     document.getElementById("simBtn").addEventListener("click", runSim);
     document.getElementById("replyText").addEventListener("keydown", (e) => {
       if (e.key === "Enter") sendReply();
     });
+    document.getElementById("replyText").addEventListener("input", () => {
+      voice.prompted = false;
+      if (sessionId) armSilence();
+    });
     document.getElementById("endCall").addEventListener("click", () => {
       sessionId = "";
+      stopListen();
       if (window.speechSynthesis) window.speechSynthesis.cancel();
       document.getElementById("callSection").classList.add("hidden");
       refreshAll();
     });
-    document.getElementById("nextBtn").addEventListener("click", async () => {
-      try {
-        const data = await api("/v1/desk/campaign/next", { method: "POST", body: "{}" });
-        await callZoiper(data.customerId, data.lead.name || data.lead.phone);
-      } catch (e) {
-        document.getElementById("importStatus").textContent = e.message;
-      }
-    });
-    document.getElementById("autoDialStart").addEventListener("click", () => startAutoDial());
     document.getElementById("autoDialPause").addEventListener("click", () => toggleAutoDialPause());
     document.getElementById("autoDialStop").addEventListener("click", () => stopAutoDial(true));
     document.getElementById("autoSkipWrap").addEventListener("click", () => {
@@ -866,6 +1111,19 @@
     document.querySelectorAll(".eventBtn").forEach((btn) => {
       btn.addEventListener("click", () => {
         if (activeCustomerId) markEvent(activeCustomerId, btn.dataset.event);
+      });
+    });
+    document.querySelectorAll("input[name=callModeQuick]").forEach((el) => {
+      el.addEventListener("change", () => {
+        if (el.checked) persistQuickMode(el.value).catch((e) => {
+          document.getElementById("importStatus").textContent = e.message;
+        });
+      });
+    });
+    document.getElementById("callMode").addEventListener("change", () => {
+      const mode = document.getElementById("callMode").value;
+      document.querySelectorAll("input[name=callModeQuick]").forEach((el) => {
+        el.checked = el.value === mode;
       });
     });
     document.getElementById("dncBtn").addEventListener("click", async () => {
