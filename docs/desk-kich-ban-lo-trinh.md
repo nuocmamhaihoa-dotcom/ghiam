@@ -25,8 +25,10 @@ Tài liệu này mô tả cơ chế hiện tại trong hub **bàn gọi** (`/ban
 
 1. Trên máy Windows: Zoiper ghi âm cuộc gọi → export **.mp3** (và nếu có, file **.txt / .vtt** lời thoại).
 2. Trên `/ban` → **Cửa hàng và dữ liệu phụ** hoặc panel kịch bản: upload file.
-3. Nếu chỉ có audio: dán transcript qua API `POST /v1/calls/recordings/{id}/transcript` (UI có thể bổ sung sau).
-4. **Tách kịch bản** → hệ thống phân vai NV/Khách (`parse_turns`) → bảng chỉnh sửa → **Lưu bảng** → **Dùng kịch bản này**.
+3. Nếu chỉ có audio: dán lời thoại vào ô trên bàn gọi, hoặc `POST /v1/calls/recordings/{id}/transcript`.
+4. Bấm **Phân tích kho ghi âm**. Hệ thống chấm độ đủ lời thoại, tách bài học, và cắt đoạn giọng nhân viên. File chưa rõ vai thì duyệt trước khi dùng.
+5. **Tách kịch bản** → hệ thống phân vai NV/Khách (`parse_turns`) → bảng chỉnh sửa → **Lưu bảng** → **Dùng kịch bản này**.
+6. Cuộc gọi sau dùng bài học đã sẵn sàng cho câu giữ giá, câu chốt, và phát lại đoạn giọng nhân viên khi câu nói khớp. Giọng khách không được cắt vào kho giọng.
 
 Placeholder trong lời AI: `{shop}`, `{name}`, `{product}`, `{price}`, `{phone}`.
 

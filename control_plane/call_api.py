@@ -35,8 +35,17 @@ from control_plane.call_store import (
     desk_settings,
     get_active_script,
     get_lead,
+    add_lesson,
+    add_voice_clip,
+    approve_recording_lessons,
     get_recording,
     get_session,
+    get_voice_clip,
+    list_lessons,
+    list_voice_clips,
+    replace_analysis,
+    usable_lessons,
+    voice_clip_files,
     has_consent,
     init_db,
     label_recording,
@@ -55,6 +64,7 @@ from control_plane.call_store import (
 )
 from control_plane.desk_engine import finish_session, retry_block_reason
 from control_plane.customers import clean_phone, collapse, public_customer
+from control_plane.call_learn import build_recording_analysis, match_voice_clip, voice_rate
 from control_plane.script_builder import script_to_playbook_rows
 from control_plane.settings import settings
 
@@ -200,6 +210,7 @@ def calls_start(body: SessionBody, authorization: str | None = Header(default=No
         playbook=playbook,
         voice_region=str(desk.get("voiceRegion") or ""),
         script_rows=script_rows,
+        lessons=usable_lessons(settings.call_db_path) if purpose == "close_order" else None,
     )
     if active_script and purpose == "close_order":
         state["scriptId"] = str(active_script.get("id") or "")
@@ -233,7 +244,7 @@ def calls_start(body: SessionBody, authorization: str | None = Header(default=No
             )
     if state.get("outcome") == "stopped":
         add_dnc(settings.call_db_path, phone, "Khách yêu cầu dừng gọi")
-    return session
+    return _with_voice(session)
 
 
 @router.get("/v1/calls/sessions/{session_id}")
@@ -243,7 +254,7 @@ def calls_session(session_id: str, authorization: str | None = Header(default=No
     session = get_session(settings.call_db_path, session_id)
     if session is None:
         raise HTTPException(status_code=404, detail="Không thấy phiên gọi.")
-    return session
+    return _with_voice(session)
 
 
 @router.post("/v1/calls/sessions/{session_id}/reply")
@@ -276,7 +287,7 @@ def calls_reply(
             customer=customer,
             shop_name=shop_profile(settings.call_db_path).get("name") or "",
         )
-    return saved
+    return _with_voice(saved)
 
 
 @router.get("/v1/calls/recordings/{recording_id}/audio")
@@ -341,6 +352,8 @@ async def calls_upload_recording(
         purpose=purpose,
     )
     _collect_objections(recording)
+    if collapse(str(recording.get("transcript") or "")):
+        _analyze_recording(str(recording.get("id") or ""))
     return recording
 
 
@@ -360,7 +373,8 @@ def calls_save_transcript(
             raise HTTPException(status_code=400, detail="Kết quả cuộc gọi không hợp lệ.")
         recording = label_recording(settings.call_db_path, recording_id, body.outcome) or recording
     _collect_objections(recording)
-    return recording
+    _analyze_recording(recording_id)
+    return get_recording(settings.call_db_path, recording_id) or recording
 
 
 @router.get("/v1/calls/playbook")
@@ -418,6 +432,138 @@ def _queue_rows() -> list[dict[str, Any]]:
         if len(items) >= QUEUE_LIMIT:
             break
     return items
+
+
+def _voice_dir() -> Path:
+    folder = settings.call_audio_dir / "voice"
+    folder.mkdir(parents=True, exist_ok=True)
+    return folder
+
+
+def _with_voice(session: dict[str, Any] | None) -> dict[str, Any]:
+    payload = dict(session or {})
+    turns = payload.get("turns") or []
+    last = turns[-1] if turns else {}
+    text = str(last.get("text") or "") if last.get("role") == "agent" else ""
+    clips = list_voice_clips(settings.call_db_path)
+    matched = match_voice_clip(clips, text) if text else None
+    payload["voice"] = {
+        "clipId": (matched or {}).get("id") or "",
+        "rate": voice_rate(clips),
+        "source": "clip" if matched else "tts",
+        "clipCount": len(clips),
+    }
+    state = dict(payload.get("state") or {})
+    state.pop("lessons", None)
+    payload["state"] = state
+    return payload
+
+
+def _analyze_recording(recording_id: str) -> dict[str, Any]:
+    recording = get_recording(settings.call_db_path, recording_id)
+    if recording is None:
+        raise HTTPException(status_code=404, detail="Không thấy ghi âm.")
+    for stored in voice_clip_files(settings.call_db_path, recording_id):
+        path = _voice_dir() / stored
+        if path.is_file() and path.parent == _voice_dir():
+            path.unlink()
+    audio_path = None
+    if recording.get("storedName"):
+        candidate = settings.call_audio_dir / str(recording["storedName"])
+        if candidate.is_file():
+            audio_path = candidate
+    built = build_recording_analysis(
+        recording_id=recording_id,
+        transcript=str(recording.get("transcript") or ""),
+        outcome=str(recording.get("outcome") or ""),
+        audio_path=audio_path,
+        voice_dir=_voice_dir(),
+    )
+    quality = built["quality"]
+    replace_analysis(
+        settings.call_db_path,
+        recording_id,
+        quality=int(quality.get("score") or 0),
+        status=str(built.get("status") or "needs_review"),
+        outcome=str(recording.get("outcome") or ""),
+        aligned=bool(built.get("aligned")),
+        notes=list(quality.get("notes") or []),
+        turns=list(built.get("turns") or []),
+    )
+    saved_lessons = [add_lesson(settings.call_db_path, lesson) for lesson in built.get("lessons") or []]
+    saved_clips = [add_voice_clip(settings.call_db_path, clip) for clip in built.get("clips") or []]
+    for lesson in saved_lessons:
+        kind = str(lesson.get("kind") or "")
+        text = str(lesson.get("agentText") or "")
+        if lesson.get("status") in {"ready", "approved"} and text and kind != "customer":
+            add_playbook_line(
+                settings.call_db_path,
+                "objection" if kind == "objection" else "close",
+                text,
+                recording_id,
+            )
+    return {
+        "recordingId": recording_id,
+        "quality": quality,
+        "status": built.get("status"),
+        "aligned": built.get("aligned"),
+        "lessons": saved_lessons,
+        "clips": saved_clips,
+        "segmentCount": built.get("segmentCount") or 0,
+    }
+
+
+@router.post("/v1/calls/recordings/{recording_id}/analyze")
+def calls_analyze_recording(recording_id: str, authorization: str | None = Header(default=None)) -> dict[str, Any]:
+    _auth(authorization)
+    _ready()
+    return _analyze_recording(recording_id)
+
+
+@router.post("/v1/calls/recordings/analyze-all")
+def calls_analyze_all(authorization: str | None = Header(default=None)) -> dict[str, Any]:
+    _auth(authorization)
+    _ready()
+    items = []
+    for recording in list_recordings(settings.call_db_path, limit=200):
+        items.append(_analyze_recording(str(recording.get("id") or "")))
+    return {"count": len(items), "items": items}
+
+
+@router.post("/v1/calls/recordings/{recording_id}/lessons/approve")
+def calls_approve_lessons(recording_id: str, authorization: str | None = Header(default=None)) -> dict[str, Any]:
+    _auth(authorization)
+    _ready()
+    if get_recording(settings.call_db_path, recording_id) is None:
+        raise HTTPException(status_code=404, detail="Không thấy ghi âm.")
+    changed = approve_recording_lessons(settings.call_db_path, recording_id)
+    return {"recordingId": recording_id, "approved": changed, "lessons": list_lessons(settings.call_db_path, limit=40)}
+
+
+@router.get("/v1/calls/lessons")
+def calls_lessons(authorization: str | None = Header(default=None)) -> dict[str, Any]:
+    _auth(authorization)
+    _ready()
+    items = list_lessons(settings.call_db_path, limit=80)
+    clips = list_voice_clips(settings.call_db_path, limit=40)
+    return {
+        "count": len(items),
+        "items": items,
+        "voice": {"clipCount": len(list_voice_clips(settings.call_db_path)), "rate": voice_rate(clips), "clips": clips},
+    }
+
+
+@router.get("/v1/calls/voice/clips/{clip_id}/audio")
+def calls_voice_clip_audio(clip_id: str, authorization: str | None = Header(default=None)) -> FileResponse:
+    _auth(authorization)
+    _ready()
+    clip = get_voice_clip(settings.call_db_path, clip_id)
+    if clip is None or clip.get("role") != "agent" or not clip.get("storedName"):
+        raise HTTPException(status_code=404, detail="Không thấy đoạn giọng nhân viên.")
+    path = _voice_dir() / str(clip["storedName"])
+    if not path.is_file() or path.parent != _voice_dir():
+        raise HTTPException(status_code=404, detail="Đoạn giọng không còn trên máy chủ.")
+    return FileResponse(path, media_type="audio/wav", filename=path.name)
 
 
 def _collect_objections(recording: dict[str, Any]) -> None:

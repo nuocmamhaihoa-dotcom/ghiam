@@ -81,6 +81,7 @@ class ServerSettings:
         self.packages_dir.mkdir(parents=True, exist_ok=True)
         self.video_dir.mkdir(parents=True, exist_ok=True)
         self.call_audio_dir.mkdir(parents=True, exist_ok=True)
+        (self.call_audio_dir / "voice").mkdir(parents=True, exist_ok=True)
         (self.data_dir / "sync").mkdir(parents=True, exist_ok=True)
         self.tmp_dir().mkdir(parents=True, exist_ok=True)
         self.uploads_dir().mkdir(parents=True, exist_ok=True)

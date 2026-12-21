@@ -127,6 +127,42 @@ def init_db(db_path: Path) -> None:
               FOREIGN KEY(script_id) REFERENCES desk_scripts(id) ON DELETE CASCADE
             );
             CREATE INDEX IF NOT EXISTS idx_desk_script_rows_script ON desk_script_rows(script_id);
+            CREATE TABLE IF NOT EXISTS call_analyses (
+              recording_id TEXT PRIMARY KEY,
+              quality INTEGER NOT NULL DEFAULT 0,
+              status TEXT NOT NULL DEFAULT 'needs_review',
+              outcome TEXT NOT NULL DEFAULT '',
+              aligned INTEGER NOT NULL DEFAULT 0,
+              notes TEXT NOT NULL DEFAULT '',
+              turns_json TEXT NOT NULL DEFAULT '[]',
+              created_at TEXT NOT NULL
+            );
+            CREATE TABLE IF NOT EXISTS call_lessons (
+              id TEXT PRIMARY KEY,
+              recording_id TEXT NOT NULL,
+              kind TEXT NOT NULL,
+              phase TEXT NOT NULL DEFAULT '',
+              customer_text TEXT NOT NULL DEFAULT '',
+              agent_text TEXT NOT NULL DEFAULT '',
+              intent TEXT NOT NULL DEFAULT '',
+              outcome TEXT NOT NULL DEFAULT '',
+              quality INTEGER NOT NULL DEFAULT 0,
+              status TEXT NOT NULL DEFAULT 'needs_review',
+              created_at TEXT NOT NULL
+            );
+            CREATE INDEX IF NOT EXISTS idx_call_lessons_kind ON call_lessons(kind, status);
+            CREATE TABLE IF NOT EXISTS voice_clips (
+              id TEXT PRIMARY KEY,
+              recording_id TEXT NOT NULL,
+              role TEXT NOT NULL,
+              text TEXT NOT NULL DEFAULT '',
+              stored_name TEXT NOT NULL DEFAULT '',
+              start_sec REAL NOT NULL DEFAULT 0,
+              end_sec REAL NOT NULL DEFAULT 0,
+              duration REAL NOT NULL DEFAULT 0,
+              outcome TEXT NOT NULL DEFAULT '',
+              created_at TEXT NOT NULL
+            );
             CREATE TABLE IF NOT EXISTS desk_settings (
               id INTEGER PRIMARY KEY CHECK (id = 1),
               payload TEXT NOT NULL,
@@ -759,6 +795,259 @@ def get_active_script(db_path: Path) -> dict[str, Any] | None:
         return None
     meta["rows"] = list_script_rows(db_path, script_id)
     return meta
+
+
+def replace_analysis(
+    db_path: Path,
+    recording_id: str,
+    *,
+    quality: int,
+    status: str,
+    outcome: str,
+    aligned: bool,
+    notes: list[str],
+    turns: list[dict[str, Any]],
+) -> dict[str, Any]:
+    init_db(db_path)
+    stamp = utcnow()
+    with connect(db_path) as conn:
+        conn.execute("DELETE FROM call_lessons WHERE recording_id = ?", (recording_id,))
+        conn.execute("DELETE FROM voice_clips WHERE recording_id = ?", (recording_id,))
+        conn.execute(
+            """
+            INSERT INTO call_analyses
+              (recording_id, quality, status, outcome, aligned, notes, turns_json, created_at)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+            ON CONFLICT(recording_id) DO UPDATE SET
+              quality = excluded.quality,
+              status = excluded.status,
+              outcome = excluded.outcome,
+              aligned = excluded.aligned,
+              notes = excluded.notes,
+              turns_json = excluded.turns_json,
+              created_at = excluded.created_at
+            """,
+            (
+                recording_id,
+                int(quality),
+                status,
+                outcome or "",
+                1 if aligned else 0,
+                json.dumps(notes, ensure_ascii=False),
+                json.dumps(turns, ensure_ascii=False),
+                stamp,
+            ),
+        )
+        conn.commit()
+    return get_analysis(db_path, recording_id) or {}
+
+
+def get_analysis(db_path: Path, recording_id: str) -> dict[str, Any] | None:
+    init_db(db_path)
+    with connect(db_path) as conn:
+        row = conn.execute("SELECT * FROM call_analyses WHERE recording_id = ?", (recording_id,)).fetchone()
+    if row is None:
+        return None
+    try:
+        notes = json.loads(row["notes"] or "[]")
+    except json.JSONDecodeError:
+        notes = []
+    try:
+        turns = json.loads(row["turns_json"] or "[]")
+    except json.JSONDecodeError:
+        turns = []
+    return {
+        "recordingId": row["recording_id"],
+        "quality": int(row["quality"]),
+        "status": row["status"],
+        "outcome": row["outcome"],
+        "aligned": bool(row["aligned"]),
+        "notes": notes if isinstance(notes, list) else [],
+        "turns": turns if isinstance(turns, list) else [],
+        "createdAt": row["created_at"],
+    }
+
+
+def add_lesson(db_path: Path, lesson: dict[str, Any]) -> dict[str, Any]:
+    init_db(db_path)
+    lesson_id = uuid.uuid4().hex
+    stamp = utcnow()
+    with connect(db_path) as conn:
+        conn.execute(
+            """
+            INSERT INTO call_lessons
+              (id, recording_id, kind, phase, customer_text, agent_text, intent, outcome, quality, status, created_at)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            """,
+            (
+                lesson_id,
+                str(lesson.get("recordingId") or ""),
+                str(lesson.get("kind") or "offer"),
+                str(lesson.get("phase") or ""),
+                collapse(str(lesson.get("customerText") or ""))[:240],
+                collapse(str(lesson.get("agentText") or ""))[:500],
+                str(lesson.get("intent") or "")[:40],
+                str(lesson.get("outcome") or ""),
+                int(lesson.get("quality") or 0),
+                str(lesson.get("status") or "needs_review"),
+                stamp,
+            ),
+        )
+        conn.commit()
+    return get_lesson(db_path, lesson_id) or {}
+
+
+def get_lesson(db_path: Path, lesson_id: str) -> dict[str, Any] | None:
+    init_db(db_path)
+    with connect(db_path) as conn:
+        row = conn.execute("SELECT * FROM call_lessons WHERE id = ?", (lesson_id,)).fetchone()
+    if row is None:
+        return None
+    return _lesson(row)
+
+
+def _lesson(row: sqlite3.Row) -> dict[str, Any]:
+    return {
+        "id": row["id"],
+        "recordingId": row["recording_id"],
+        "kind": row["kind"],
+        "phase": row["phase"],
+        "customerText": row["customer_text"],
+        "agentText": row["agent_text"],
+        "intent": row["intent"],
+        "outcome": row["outcome"],
+        "quality": int(row["quality"]),
+        "status": row["status"],
+        "createdAt": row["created_at"],
+    }
+
+
+def list_lessons(db_path: Path, *, status: str = "", limit: int = 80) -> list[dict[str, Any]]:
+    init_db(db_path)
+    with connect(db_path) as conn:
+        if status:
+            rows = conn.execute(
+                "SELECT * FROM call_lessons WHERE status = ? ORDER BY quality DESC, created_at DESC LIMIT ?",
+                (status, max(1, int(limit))),
+            ).fetchall()
+        else:
+            rows = conn.execute(
+                "SELECT * FROM call_lessons ORDER BY created_at DESC LIMIT ?",
+                (max(1, int(limit)),),
+            ).fetchall()
+    return [_lesson(row) for row in rows]
+
+
+def set_lesson_status(db_path: Path, lesson_id: str, status: str) -> dict[str, Any] | None:
+    init_db(db_path)
+    if status not in {"ready", "approved", "needs_review", "rejected"}:
+        return get_lesson(db_path, lesson_id)
+    with connect(db_path) as conn:
+        conn.execute("UPDATE call_lessons SET status = ? WHERE id = ?", (status, lesson_id))
+        conn.commit()
+    return get_lesson(db_path, lesson_id)
+
+
+def approve_recording_lessons(db_path: Path, recording_id: str) -> int:
+    init_db(db_path)
+    with connect(db_path) as conn:
+        cursor = conn.execute(
+            "UPDATE call_lessons SET status = 'approved' WHERE recording_id = ? AND status != 'rejected'",
+            (recording_id,),
+        )
+        conn.execute(
+            "UPDATE call_analyses SET status = 'approved' WHERE recording_id = ?",
+            (recording_id,),
+        )
+        conn.commit()
+        return int(cursor.rowcount or 0)
+
+
+def usable_lessons(db_path: Path, limit: int = 200) -> list[dict[str, Any]]:
+    init_db(db_path)
+    with connect(db_path) as conn:
+        rows = conn.execute(
+            """
+            SELECT * FROM call_lessons
+            WHERE status IN ('ready', 'approved') AND agent_text != ''
+            ORDER BY quality DESC, created_at DESC
+            LIMIT ?
+            """,
+            (max(1, int(limit)),),
+        ).fetchall()
+    return [_lesson(row) for row in rows]
+
+
+def add_voice_clip(db_path: Path, clip: dict[str, Any]) -> dict[str, Any]:
+    init_db(db_path)
+    clip_id = uuid.uuid4().hex
+    stamp = utcnow()
+    with connect(db_path) as conn:
+        conn.execute(
+            """
+            INSERT INTO voice_clips
+              (id, recording_id, role, text, stored_name, start_sec, end_sec, duration, outcome, created_at)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            """,
+            (
+                clip_id,
+                str(clip.get("recordingId") or ""),
+                "agent",
+                collapse(str(clip.get("text") or ""))[:500],
+                str(clip.get("storedName") or ""),
+                float(clip.get("start") or 0),
+                float(clip.get("end") or 0),
+                float(clip.get("duration") or 0),
+                str(clip.get("outcome") or ""),
+                stamp,
+            ),
+        )
+        conn.commit()
+    return get_voice_clip(db_path, clip_id) or {}
+
+
+def get_voice_clip(db_path: Path, clip_id: str) -> dict[str, Any] | None:
+    init_db(db_path)
+    with connect(db_path) as conn:
+        row = conn.execute("SELECT * FROM voice_clips WHERE id = ?", (clip_id,)).fetchone()
+    if row is None:
+        return None
+    return _clip(row)
+
+
+def _clip(row: sqlite3.Row) -> dict[str, Any]:
+    return {
+        "id": row["id"],
+        "recordingId": row["recording_id"],
+        "role": row["role"],
+        "text": row["text"],
+        "storedName": row["stored_name"],
+        "start": float(row["start_sec"]),
+        "end": float(row["end_sec"]),
+        "duration": float(row["duration"]),
+        "outcome": row["outcome"],
+        "createdAt": row["created_at"],
+    }
+
+
+def list_voice_clips(db_path: Path, limit: int = 300) -> list[dict[str, Any]]:
+    init_db(db_path)
+    with connect(db_path) as conn:
+        rows = conn.execute(
+            "SELECT * FROM voice_clips WHERE role = 'agent' ORDER BY created_at DESC LIMIT ?",
+            (max(1, int(limit)),),
+        ).fetchall()
+    return [_clip(row) for row in rows]
+
+
+def voice_clip_files(db_path: Path, recording_id: str) -> list[str]:
+    init_db(db_path)
+    with connect(db_path) as conn:
+        rows = conn.execute(
+            "SELECT stored_name FROM voice_clips WHERE recording_id = ?",
+            (recording_id,),
+        ).fetchall()
+    return [str(row["stored_name"]) for row in rows if row["stored_name"]]
 
 
 def overview_counts(db_path: Path) -> dict[str, int]:

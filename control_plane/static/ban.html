@@ -403,6 +403,16 @@
         <ul id="researchList"></ul>
         <label for="recFile">Tải ghi âm hoặc lời thoại</label>
         <input type="file" id="recFile" accept=".mp3,.wav,.m4a,.ogg,.txt,.vtt" />
+        <label for="recTranscript">Lời thoại để phân tích (NV: / Khách: hoặc file .vtt)</label>
+        <textarea id="recTranscript" rows="4" placeholder="NV: Dạ em gọi từ cửa hàng...&#10;Khách: Ừ em nói đi."></textarea>
+        <div class="row">
+          <button type="button" class="primary" id="analyzeAllBtn">Phân tích kho ghi âm</button>
+          <button type="button" id="approveLessonsBtn">Duyệt bài học của file đang chọn</button>
+        </div>
+        <p class="status" id="learnStatus"></p>
+        <p><span class="pill" id="statLessons">0 bài học</span>
+           <span class="pill" id="statVoice">0 đoạn giọng NV</span></p>
+        <ul id="lessonList"></ul>
       </div>
     </details>
   </main>
@@ -413,6 +423,7 @@
       ...(TOKEN ? { Authorization: "Bearer " + TOKEN } : {}),
     });
     let sessionId = "";
+    let lastVoice = null;
     let activeCustomerId = "";
     let settings = {};
     const autoDial = {
@@ -465,16 +476,39 @@
     function setVoiceStatus(text) {
       document.getElementById("voiceStatus").textContent = text || "";
     }
-    function speak(text) {
-      return new Promise((resolve) => {
-        if (!shouldSpeak() || !window.speechSynthesis || !text) {
+    function speak(text, voiceMeta) {
+      return new Promise(async (resolve) => {
+        if (!shouldSpeak() || !text) {
           resolve();
           return;
         }
         stopListen();
-        if (settings.bargeIn) window.speechSynthesis.cancel();
+        if (settings.bargeIn && window.speechSynthesis) window.speechSynthesis.cancel();
+        const clipId = voiceMeta && voiceMeta.clipId;
+        if (clipId) {
+          try {
+            const res = await fetch("/v1/calls/voice/clips/" + clipId + "/audio", {
+              headers: TOKEN ? { Authorization: "Bearer " + TOKEN } : {},
+            });
+            if (res.ok) {
+              const blob = await res.blob();
+              const url = URL.createObjectURL(blob);
+              const audio = new Audio(url);
+              voice.speaking = true;
+              audio.onended = () => { voice.speaking = false; URL.revokeObjectURL(url); resolve(); };
+              audio.onerror = () => { voice.speaking = false; URL.revokeObjectURL(url); resolve(); };
+              await audio.play();
+              return;
+            }
+          } catch (_e) {}
+        }
+        if (!window.speechSynthesis) {
+          resolve();
+          return;
+        }
         const utter = new SpeechSynthesisUtterance(text);
         utter.lang = "vi-VN";
+        utter.rate = Math.max(0.8, Math.min(1.25, Number((voiceMeta && voiceMeta.rate) || 1)));
         voice.speaking = true;
         utter.onend = () => { voice.speaking = false; resolve(); };
         utter.onerror = () => { voice.speaking = false; resolve(); };
@@ -818,7 +852,7 @@
       const lastAi = [...box.querySelectorAll(".turn")].reverse().find((el) => !el.classList.contains("kh"));
       const text = lastAi ? lastAi.textContent.replace(/^AI:\s*/, "") : "";
       voice.prompted = false;
-      await speak(text);
+      await speak(text, lastVoice);
       startListen();
     }
 
@@ -919,6 +953,7 @@
 
     function renderSession(session) {
       sessionId = session.id;
+      lastVoice = session.voice || null;
       const box = document.getElementById("transcript");
       box.innerHTML = "";
       (session.turns || []).forEach((turn) => addTurn(turn.role === "customer" ? "kh" : "ai", turn.text));
@@ -1004,14 +1039,14 @@
         renderSession(session);
         const last = (session.turns || []).slice(-1)[0];
         if (session.status !== "open") {
-          if (last && last.role !== "customer") await speak(last.text);
+          if (last && last.role !== "customer") await speak(last.text, session.voice);
           await refreshAll();
           await showAfterCall();
           if (autoDial.running && !autoDial.paused) {
             scheduleWrapThenNext("Cuộc gọi đã kết thúc.");
           }
         } else if (last && last.role !== "customer") {
-          await speak(last.text);
+          await speak(last.text, session.voice);
           startListen();
         }
       } catch (e) {
@@ -1143,6 +1178,12 @@
         `<li><span class="pill">${esc(p.kind)}</span> ${esc(p.text)}</li>`
       );
       ul.innerHTML = lines.length ? lines.join("") : "<li>Chưa có mẫu. Tải ghi âm có lời thoại hoặc gọi thử.</li>";
+      const lessons = data.lessons || [];
+      document.getElementById("statLessons").textContent = lessons.length + " bài học";
+      document.getElementById("statVoice").textContent = (data.voiceClips || 0) + " đoạn giọng NV";
+      document.getElementById("lessonList").innerHTML = lessons.slice(0, 12).map((item) =>
+        `<li><span class="pill">${esc(item.kind)}</span> <span class="pill">${esc(item.status)}</span> ${esc(item.agentText || item.customerText)}</li>`
+      ).join("") || "<li>Chưa có bài học. Tải ghi âm kèm lời thoại rồi bấm phân tích.</li>";
     }
 
     async function showAfterCall() {
@@ -1343,11 +1384,52 @@
       if (!f) return;
       const form = new FormData();
       form.append("file", f);
+      const spoken = document.getElementById("recTranscript").value.trim();
+      if (spoken) form.append("transcript", spoken);
       const h = TOKEN ? { Authorization: "Bearer " + TOKEN } : {};
       const res = await fetch("/v1/calls/recordings", { method: "POST", headers: h, body: form });
       if (!res.ok) alert(await res.text());
+      else {
+        const saved = await res.json();
+        if (saved.id && spoken && !(saved.transcript || "").trim()) {
+          await api("/v1/calls/recordings/" + saved.id + "/transcript", {
+            method: "POST",
+            body: JSON.stringify({ transcript: spoken }),
+          });
+        } else if (saved.id) {
+          await api("/v1/calls/recordings/" + saved.id + "/analyze", { method: "POST", body: "{}" });
+        }
+        document.getElementById("learnStatus").textContent = "Đã lưu và phân tích file vừa tải.";
+      }
       e.target.value = "";
       await loadResearch();
+      await loadScriptPanel();
+    });
+    document.getElementById("analyzeAllBtn").addEventListener("click", async () => {
+      document.getElementById("learnStatus").textContent = "Đang phân tích kho ghi âm...";
+      try {
+        const data = await api("/v1/calls/recordings/analyze-all", { method: "POST", body: "{}" });
+        const ready = (data.items || []).filter((item) => item.status === "ready" || item.status === "approved").length;
+        document.getElementById("learnStatus").textContent =
+          "Đã phân tích " + (data.count || 0) + " file, " + ready + " file đủ điều kiện dùng ngay.";
+        await loadResearch();
+      } catch (err) {
+        document.getElementById("learnStatus").textContent = err.message;
+      }
+    });
+    document.getElementById("approveLessonsBtn").addEventListener("click", async () => {
+      const rid = document.getElementById("recordingSelect").value;
+      if (!rid) {
+        document.getElementById("learnStatus").textContent = "Chọn một file ghi âm trước.";
+        return;
+      }
+      try {
+        const data = await api("/v1/calls/recordings/" + rid + "/lessons/approve", { method: "POST", body: "{}" });
+        document.getElementById("learnStatus").textContent = "Đã duyệt " + (data.approved || 0) + " bài học.";
+        await loadResearch();
+      } catch (err) {
+        document.getElementById("learnStatus").textContent = err.message;
+      }
     });
 
     loadSettings().then(refreshAll).catch((e) => {

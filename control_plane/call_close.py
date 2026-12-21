@@ -296,6 +296,7 @@ def start_session(
     playbook: list[dict[str, Any]] | None = None,
     voice_region: str = "",
     script_rows: list[dict[str, Any]] | None = None,
+    lessons: list[dict[str, Any]] | None = None,
 ) -> tuple[dict[str, Any], str]:
     problem = _shop_ready(shop, purpose)
     state: dict[str, Any] = {
@@ -316,6 +317,7 @@ def start_session(
         "voiceRegion": collapse(voice_region),
         "playbookHint": _playbook_hint(playbook or []),
         "scriptId": "",
+        "lessons": lessons or [],
         "bargeIn": True,
     }
     if problem:
@@ -398,6 +400,19 @@ def _order_readback(state: dict[str, Any]) -> str:
     )
 
 
+def _lesson_or(state: dict[str, Any], kind: str, customer_text: str, fallback: str) -> str:
+    # call_learn imports parse_turns from this module, so the lesson lookup stays local.
+    from control_plane.call_learn import pick_lesson_reply
+
+    chosen = pick_lesson_reply(
+        list(state.get("lessons") or []),
+        kind=kind,
+        customer_text=customer_text,
+        state=state,
+    )
+    return chosen or fallback
+
+
 def reply(state: dict[str, Any], text: str) -> tuple[dict[str, Any], str]:
     current = dict(state)
     if current.get("step") == "done":
@@ -445,7 +460,7 @@ def reply(state: dict[str, Any], text: str) -> tuple[dict[str, Any], str]:
     if step == "close_identity":
         if intent == "yes":
             current["step"] = "close_offer"
-            return current, _close_offer_line(current)
+            return current, _lesson_or(current, "offer", text, _close_offer_line(current))
         if intent in {"no", "fix", "cancel"}:
             current["step"] = "done"
             current["outcome"] = "handoff"
@@ -457,13 +472,16 @@ def reply(state: dict[str, Any], text: str) -> tuple[dict[str, Any], str]:
         folded = fold(text)
         if any(marker in folded for marker in _PRICE):
             current["note"] = collapse(text)
-            return current, _price_hold_line(current)
+            return current, _lesson_or(current, "objection", text, _price_hold_line(current))
         if intent == "yes":
             current["step"] = "done"
             current["outcome"] = "interested"
-            return current, (
+            return current, _lesson_or(
+                current,
+                "close",
+                text,
                 "Em ghi nhận anh chị muốn đặt. Em chuyển nhân viên chốt đơn và giao hàng. "
-                "Anh chị giữ máy giúp em."
+                "Anh chị giữ máy giúp em.",
             )
         if intent == "callback":
             current["step"] = "done"
@@ -474,8 +492,8 @@ def reply(state: dict[str, Any], text: str) -> tuple[dict[str, Any], str]:
             current["step"] = "done"
             current["outcome"] = "declined"
             current["note"] = collapse(text)
-            return current, "Em cảm ơn anh chị đã nghe. Xin chào anh chị."
-        return current, _close_offer_line(current)
+            return current, _lesson_or(current, "decline", text, "Em cảm ơn anh chị đã nghe. Xin chào anh chị.")
+        return current, _lesson_or(current, "offer", text, _close_offer_line(current))
 
     if step == "identity":
         if intent == "yes":
