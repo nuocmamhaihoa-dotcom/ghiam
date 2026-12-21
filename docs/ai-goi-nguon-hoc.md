@@ -166,6 +166,8 @@ Không chép nguyên văn kịch bản, giọng, hay transcript của họ. Họ
 | Gong | Tỷ lệ nói, câu độc thoại dài, chủ đề giá / bước tiếp, scorecard, câu phản đối chưa được trả lời | Bản ghi và mô hình của Gong |
 | Observe.AI và voicebot cùng loại | Ý định khách dẫn nhánh, độ tin cậy nhận dạng, thử hai kịch bản | Giọng và dữ liệu huấn luyện của họ |
 
+Catalog đầy đủ (cách nâng cấp từng lớp, phần mềm cùng loại / hỗ trợ, 100 tính năng học được): `docs/nang-cap-8-lop-thi-truong.md`.
+
 Mã kết quả nên giữ thống nhất với bàn gọi hiện tại: `interested`, `ordered`, `declined`, `callback`, `no_answer`, `voicemail`, `busy`, `stopped`, `handoff`.
 
 ### C. Mô hình chạy trên máy — tải một lần, gọi không cần mạng ngoài
