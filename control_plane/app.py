@@ -43,8 +43,10 @@ from control_plane.recordings import (
     script_lines,
     steps_to_events,
 )
-from control_plane.settings import ROOT, settings
+from control_plane.call_api import router as call_router
+from control_plane.call_store import init_db as init_call_db
 from control_plane.customer_api import router as customer_router
+from control_plane.settings import ROOT, settings
 from control_plane.video_api import router as video_router
 from control_plane.video_store import init_db as init_video_db
 from control_plane.video_store import merge_close_results
@@ -60,6 +62,7 @@ app = FastAPI(
 )
 app.include_router(video_router)
 app.include_router(customer_router)
+app.include_router(call_router)
 app.add_middleware(GZipMiddleware, minimum_size=500)
 app.add_middleware(
     CORSMiddleware,
@@ -127,6 +130,7 @@ async def _startup() -> None:
     settings.cleanup_import_temps()
     db.init_db(settings.db_path)
     init_video_db(settings.video_db_path)
+    init_call_db(settings.call_db_path)
     merge_close_results(settings.video_db_path)
     # Import proxy list into DB immediately; live/die loop runs in background
     from control_plane.proxy_check import load_proxy_lines, start_background_checker
@@ -204,6 +208,7 @@ def health() -> dict[str, Any]:
         "customers": "/",
         "customersAlias": "/khach",
         "videos": "/video",
+        "calls": "/goi",
     }
 
 
@@ -254,6 +259,12 @@ def iphone_app() -> HTMLResponse:
 def customer_book() -> HTMLResponse:
     """Kho khách: nạp Excel, hỏi cột, gộp khách trùng."""
     return _html("khach.html")
+
+
+@app.get("/goi", response_class=HTMLResponse)
+def call_desk() -> HTMLResponse:
+    """Bàn gọi xác nhận đơn: hàng đợi từ kho khách, gọi thử bằng chữ, kho ghi âm."""
+    return _html("goi.html")
 
 
 @app.get("/tai", response_class=HTMLResponse)

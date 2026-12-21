@@ -1,0 +1,350 @@
+"""API gọi xác nhận đơn: hàng đợi từ kho khách, phiên gọi bằng chữ, kho ghi âm."""
+
+from __future__ import annotations
+
+import hmac
+import uuid
+from pathlib import Path
+from typing import Any
+
+from fastapi import APIRouter, File, Form, Header, HTTPException, UploadFile
+from pydantic import BaseModel, Field
+
+from control_plane import db
+from control_plane.call_close import (
+    AUDIO_SUFFIXES,
+    OUTCOMES,
+    PURPOSES,
+    TEXT_SUFFIXES,
+    check_call_allowed,
+    missing_order_fields,
+    objection_candidates,
+    reply,
+    sales_window_start,
+    start_session,
+    utcnow,
+)
+from control_plane.call_store import (
+    add_dnc,
+    add_playbook_line,
+    add_recording,
+    append_reply,
+    count_sales_calls_since,
+    create_session,
+    get_session,
+    has_consent,
+    init_db,
+    label_recording,
+    latest_outcomes,
+    list_dnc,
+    list_playbook,
+    list_recordings,
+    on_dnc,
+    overview_counts,
+    record_attempt,
+    save_consent,
+    save_shop,
+    save_transcript,
+    shop_profile,
+)
+from control_plane.customers import clean_phone, collapse, public_customer
+from control_plane.settings import settings
+
+router = APIRouter()
+QUEUE_LIMIT = 300
+
+
+def _bearer_matches(authorization: str, token: str) -> bool:
+    expected = f"Bearer {token}"
+    if len(authorization) != len(expected):
+        return False
+    return hmac.compare_digest(authorization, expected)
+
+
+def _auth(authorization: str | None) -> None:
+    accepted = [token for token in (settings.token, settings.page_token) if token]
+    if not accepted:
+        return
+    if not authorization or not any(_bearer_matches(authorization, token) for token in accepted):
+        raise HTTPException(status_code=401, detail="unauthorized")
+
+
+def _ready() -> None:
+    settings.ensure_dirs()
+    db.init_db(settings.db_path)
+    init_db(settings.call_db_path)
+
+
+class ShopBody(BaseModel):
+    name: str = ""
+    address: str = ""
+
+
+class SessionBody(BaseModel):
+    customerId: str
+    purpose: str = "confirm_order"
+
+
+class ReplyBody(BaseModel):
+    text: str = Field(default="", max_length=1000)
+
+
+class PhoneBody(BaseModel):
+    phone: str
+    reason: str = ""
+    evidence: str = ""
+    purpose: str = "sales"
+
+
+class TranscriptBody(BaseModel):
+    transcript: str = ""
+    outcome: str = ""
+
+
+def customer_by_id(customer_id: str) -> dict[str, str] | None:
+    wanted = collapse(customer_id)
+    if not wanted:
+        return None
+    with db.session(settings.db_path) as conn:
+        row = conn.execute(
+            """
+            SELECT id, name, phone, address, admin_address, order_content, cod_amount,
+                   facebook_uid, tiktok_id, created_at, updated_at
+            FROM customers WHERE id = ?
+            """,
+            (wanted,),
+        ).fetchone()
+    if row is None:
+        return None
+    return public_customer(db.customer_from_sql_row(row))
+
+
+@router.get("/v1/calls/overview")
+def calls_overview(authorization: str | None = Header(default=None)) -> dict[str, Any]:
+    _auth(authorization)
+    _ready()
+    counts = overview_counts(settings.call_db_path)
+    queue = _queue_rows()
+    counts["queue"] = len(queue)
+    counts["telephony"] = "Chưa nối tổng đài. Hiện gọi thử bằng chữ trên trang này."
+    return {"shop": shop_profile(settings.call_db_path), "counts": counts}
+
+
+@router.put("/v1/calls/shop")
+def calls_shop(body: ShopBody, authorization: str | None = Header(default=None)) -> dict[str, str]:
+    _auth(authorization)
+    _ready()
+    return save_shop(settings.call_db_path, body.name, body.address)
+
+
+@router.get("/v1/calls/queue")
+def calls_queue(authorization: str | None = Header(default=None)) -> dict[str, Any]:
+    _auth(authorization)
+    _ready()
+    items = _queue_rows()
+    return {"count": len(items), "items": items}
+
+
+@router.post("/v1/calls/sessions")
+def calls_start(body: SessionBody, authorization: str | None = Header(default=None)) -> dict[str, Any]:
+    _auth(authorization)
+    _ready()
+    purpose = body.purpose if body.purpose in PURPOSES else ""
+    if not purpose:
+        raise HTTPException(status_code=400, detail="Mục đích cuộc gọi không hợp lệ.")
+    customer = customer_by_id(body.customerId)
+    if customer is None:
+        raise HTTPException(status_code=404, detail="Không thấy khách trong kho.")
+    phone = clean_phone(customer.get("phone"))
+    now = utcnow()
+    reason = check_call_allowed(
+        purpose=purpose,
+        phone=phone,
+        now=now,
+        on_dnc=on_dnc(settings.call_db_path, phone),
+        has_sales_consent=has_consent(settings.call_db_path, phone, "sales"),
+        sales_calls_last_day=count_sales_calls_since(
+            settings.call_db_path, phone, sales_window_start(now)
+        ),
+    )
+    record_attempt(settings.call_db_path, phone, purpose, not reason, reason)
+    if reason:
+        raise HTTPException(status_code=409, detail=reason)
+    state, opening = start_session(
+        shop=shop_profile(settings.call_db_path),
+        customer=customer,
+        purpose=purpose,
+    )
+    if state.get("outcome") == "blocked":
+        raise HTTPException(status_code=409, detail=opening)
+    session = create_session(
+        settings.call_db_path,
+        customer["id"],
+        phone,
+        purpose,
+        state,
+        opening,
+    )
+    if state.get("outcome") == "stopped":
+        add_dnc(settings.call_db_path, phone, "Khách yêu cầu dừng gọi")
+    return session
+
+
+@router.get("/v1/calls/sessions/{session_id}")
+def calls_session(session_id: str, authorization: str | None = Header(default=None)) -> dict[str, Any]:
+    _auth(authorization)
+    _ready()
+    session = get_session(settings.call_db_path, session_id)
+    if session is None:
+        raise HTTPException(status_code=404, detail="Không thấy phiên gọi.")
+    return session
+
+
+@router.post("/v1/calls/sessions/{session_id}/reply")
+def calls_reply(
+    session_id: str,
+    body: ReplyBody,
+    authorization: str | None = Header(default=None),
+) -> dict[str, Any]:
+    _auth(authorization)
+    _ready()
+    session = get_session(settings.call_db_path, session_id)
+    if session is None:
+        raise HTTPException(status_code=404, detail="Không thấy phiên gọi.")
+    if session["status"] != "open":
+        raise HTTPException(status_code=409, detail="Cuộc gọi này đã kết thúc.")
+    state, agent_text = reply(session["state"], body.text)
+    saved = append_reply(settings.call_db_path, session_id, body.text, state, agent_text)
+    if saved is None:
+        raise HTTPException(status_code=404, detail="Không thấy phiên gọi.")
+    if state.get("outcome") == "stopped" and session.get("phone"):
+        add_dnc(settings.call_db_path, session["phone"], "Khách yêu cầu dừng gọi")
+    return saved
+
+
+@router.get("/v1/calls/recordings")
+def calls_recordings(authorization: str | None = Header(default=None)) -> dict[str, Any]:
+    _auth(authorization)
+    _ready()
+    items = list_recordings(settings.call_db_path)
+    return {"count": len(items), "items": items}
+
+
+@router.post("/v1/calls/recordings")
+async def calls_upload_recording(
+    file: UploadFile = File(...),
+    transcript: str = Form(default=""),
+    phone: str = Form(default=""),
+    purpose: str = Form(default=""),
+    authorization: str | None = Header(default=None),
+) -> dict[str, Any]:
+    _auth(authorization)
+    _ready()
+    original = Path(file.filename or "ghi-am").name
+    suffix = Path(original).suffix.lower()
+    if suffix not in AUDIO_SUFFIXES and suffix not in TEXT_SUFFIXES:
+        raise HTTPException(status_code=400, detail="Chỉ nhận file ghi âm hoặc file văn bản cuộc gọi.")
+    payload = await file.read()
+    stored_name = ""
+    text = transcript or ""
+    if suffix in TEXT_SUFFIXES:
+        text = text or payload.decode("utf-8", errors="replace")
+    else:
+        stored_name = f"{uuid.uuid4().hex}{suffix}"
+        dest = settings.call_audio_dir / stored_name
+        dest.write_bytes(payload)
+    recording = add_recording(
+        settings.call_db_path,
+        original_name=original,
+        stored_name=stored_name,
+        byte_size=len(payload),
+        transcript=text,
+        phone=phone,
+        purpose=purpose,
+    )
+    _collect_objections(recording)
+    return recording
+
+
+@router.post("/v1/calls/recordings/{recording_id}/transcript")
+def calls_save_transcript(
+    recording_id: str,
+    body: TranscriptBody,
+    authorization: str | None = Header(default=None),
+) -> dict[str, Any]:
+    _auth(authorization)
+    _ready()
+    recording = save_transcript(settings.call_db_path, recording_id, body.transcript)
+    if recording is None:
+        raise HTTPException(status_code=404, detail="Không thấy ghi âm.")
+    if body.outcome:
+        if body.outcome not in OUTCOMES:
+            raise HTTPException(status_code=400, detail="Kết quả cuộc gọi không hợp lệ.")
+        recording = label_recording(settings.call_db_path, recording_id, body.outcome) or recording
+    _collect_objections(recording)
+    return recording
+
+
+@router.get("/v1/calls/playbook")
+def calls_playbook(authorization: str | None = Header(default=None)) -> dict[str, Any]:
+    _auth(authorization)
+    _ready()
+    items = list_playbook(settings.call_db_path)
+    return {"count": len(items), "items": items}
+
+
+@router.get("/v1/calls/dnc")
+def calls_dnc(authorization: str | None = Header(default=None)) -> dict[str, Any]:
+    _auth(authorization)
+    _ready()
+    items = list_dnc(settings.call_db_path)
+    return {"count": len(items), "items": items}
+
+
+@router.post("/v1/calls/dnc")
+def calls_add_dnc(body: PhoneBody, authorization: str | None = Header(default=None)) -> dict[str, str]:
+    _auth(authorization)
+    _ready()
+    try:
+        return add_dnc(settings.call_db_path, body.phone, body.reason or "Người vận hành thêm")
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@router.post("/v1/calls/consents")
+def calls_consent(body: PhoneBody, authorization: str | None = Header(default=None)) -> dict[str, str]:
+    _auth(authorization)
+    _ready()
+    try:
+        return save_consent(settings.call_db_path, body.phone, body.purpose or "sales", body.evidence)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+def _queue_rows() -> list[dict[str, Any]]:
+    outcomes = latest_outcomes(settings.call_db_path)
+    items: list[dict[str, Any]] = []
+    for row in db.iter_customers(settings.db_path):
+        phone = clean_phone(row.get("phone"))
+        if not phone or not collapse(row.get("orderContent")):
+            continue
+        if on_dnc(settings.call_db_path, phone):
+            continue
+        outcome = outcomes.get(row["id"], "")
+        if outcome == "confirmed":
+            continue
+        public = public_customer(row)
+        public["missing"] = missing_order_fields(row)
+        public["lastOutcome"] = outcome
+        items.append(public)
+        if len(items) >= QUEUE_LIMIT:
+            break
+    return items
+
+
+def _collect_objections(recording: dict[str, Any]) -> None:
+    transcript = str(recording.get("transcript") or "")
+    if not collapse(transcript):
+        return
+    for snippet in objection_candidates(transcript):
+        add_playbook_line(settings.call_db_path, "objection", snippet, recording.get("id") or "")

@@ -165,6 +165,12 @@ docker compose up -d
 
 Hiện tại queue mặc định là **in-process** (1 process / máy). Multi-PC chia bài bằng cùng Postgres + `claim_due` (stamp `next_poll_at`). Redis queue sẽ bổ sung ở phase sau nếu cần.
 
+## Gọi xác nhận đơn
+
+Mở `/goi` trên máy chủ kho khách. Trang này lấy đơn từ kho khách, gọi thử bằng chữ, lưu ghi âm và lời thoại, rút câu khách từ chối vào sổ tay, và chặn số đã yêu cầu không gọi.
+
+Cuộc gọi thoại thật chưa nối tổng đài. Cuộc gọi chào bán chỉ mở khi đã lưu đồng ý của khách, và vẫn bị chặn ngoài khung giờ cùng danh sách không gọi.
+
 ## Lưu ý
 
 - Chỉ thu thập nội dung **công khai với visitor chưa đăng nhập**.
