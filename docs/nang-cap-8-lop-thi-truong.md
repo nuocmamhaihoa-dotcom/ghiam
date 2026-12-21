@@ -10,6 +10,8 @@ Ba cột dùng xuyên suốt:
 
 Không có một sản phẩm nào vừa chạy local trên PC cửa hàng, vừa tiếng Việt gọi điện, vừa cắt giọng nhân viên từ ghi âm ITY/Zoiper, vừa chốt đơn theo giá trên đơn. Thị trường tách thành bốn nhóm: voicebot tiếng Việt trên cloud, AI outbound quốc tế, conversation intelligence / QA, tổng đài telesales Việt Nam, cộng với mô hình mã nguồn mở.
 
+Catalog riêng phần mềm **tái tạo và đọc giọng từ file ghi âm của mình** (TTS clone, voice conversion, unit-select, voice agent): `docs/phan-mem-tai-tao-giong.md`.
+
 Tám lớp đang chạy:
 
 | # | Lớp | Đã có trên ghiam |
