@@ -1,0 +1,251 @@
+# Phân tích ghi âm trên PC: thông số, kho giọng, lộ trình
+
+Tài liệu này liệt kê **mọi thông số** phần mềm đo được từ file ghi âm cuộc gọi chốt đơn, cách tính, chỗ lưu, và hướng phát triển thêm. File kết nối PC đọc tài liệu này rồi chạy phân tích bằng CPU/RAM/GPU của máy Windows.
+
+Phạm vi: bàn gọi `/ban`, ghi âm Zoiper / ITY, kho bài học và clip giọng nhân viên. Giá, khuyến mãi và địa chỉ vẫn do người vận hành quyết định. Câu nhân viên tự giảm giá không được đưa vào kho học.
+
+## Cách PC dùng tài liệu này
+
+1. Người vận hành chạy `CHAY-PHAN-TICH-GHI-AM.bat` trên PC.
+2. PC đọc `pc-call-lab.json` (file kết nối).
+3. PC đo tài nguyên máy, chọn số luồng, rồi phân tích từng file.
+4. Kết quả lưu vào `data/pc-voice-lab/` để cuộc gọi sau phát lại giọng nhân viên và lấy bài học.
+
+Chi tiết chạy máy nằm ở cuối tài liệu, sau phần thông số.
+
+## 1. Thông số đang đo được hôm nay
+
+Mỗi nhóm dưới đây đã có trong hub hoặc sẽ được PC tính khi chạy file phân tích.
+
+### 1.1 File và codec
+
+| Thông số | Ý nghĩa | Cách tính | Dùng khi gọi |
+| --- | --- | --- | --- |
+| `originalName` | Tên file gốc | Tên file trên đĩa | Đối soát với Zoiper / ITY |
+| `byteSize` | Dung lượng | `stat().st_size` | Loại file rỗng / hỏng |
+| `sha256` | Vân tay file | Hash nội dung | Không phân tích trùng |
+| `durationSec` | Thời lượng | `ffprobe format.duration` | Lọc cuộc quá ngắn |
+| `sampleRate` | Tần số lấy mẫu | `ffprobe stream.sample_rate` | Chuẩn hóa 16 kHz trước khi cắt giọng |
+| `channels` | Số kênh | `ffprobe stream.channels` | File stereo cần gộp mono |
+| `codec` | Bộ mã | `ffprobe codec_name` | Biết wav / mp3 / m4a |
+| `bitrate` | Tốc độ bit | `ffprobe bit_rate` | Phát hiện file nén quá mạnh |
+
+### 1.2 Độ lớn và chất lượng âm thanh
+
+| Thông số | Ý nghĩa | Cách tính | Dùng khi gọi |
+| --- | --- | --- | --- |
+| `meanVolumeDb` | Độ lớn trung bình | `ffmpeg volumedetect` | Clip quá nhỏ thì không phát lại |
+| `maxVolumeDb` | Đỉnh âm | `volumedetect max_volume` | Phát hiện méo / hét |
+| `rms` | Năng lượng hiệu dụng | Căn bậc hai trung bình bình phương mẫu PCM | So độ rõ giữa các clip NV |
+| `peak` | Biên độ đỉnh 0–1 | `max(abs(sample)) / 32768` | Loại clip clipping |
+| `crestFactor` | Đỉnh / RMS | `peak / rms` | Giọng đều hay giật |
+| `clippingRatio` | Tỷ lệ mẫu sát trần | Tỷ lệ mẫu `|x| > 0.98` | Loại file méo |
+| `snrDb` | Tín hiệu trên nhiễu | RMS đoạn nói so với RMS đoạn im lặng | Chỉ giữ clip sạch để tái tạo giọng |
+| `dcOffset` | Lệch một chiều | Trung bình mẫu | Cảnh báo mic lỗi |
+
+### 1.3 Im lặng và đoạn nói
+
+Ngưỡng hiện tại: `silencedetect=noise=-35dB:d=0.35`. Đoạn nói ngắn hơn 0,25 giây bị bỏ.
+
+| Thông số | Ý nghĩa | Cách tính | Dùng khi gọi |
+| --- | --- | --- | --- |
+| `silenceCount` | Số khoảng lặng | Đếm `silence_end` | Nhịp hội thoại |
+| `silenceTotalSec` | Tổng giây im | Cộng độ dài từng khoảng lặng | Tỷ lệ im |
+| `silenceRatio` | Phần im / thời lượng | `silenceTotalSec / durationSec` | Cuộc gọi chết máy, hộp thư |
+| `longestSilenceSec` | Khoảng lặng dài nhất | Max từng khoảng | Chỉnh `silenceSeconds` trên bàn gọi |
+| `speechSegmentCount` | Số đoạn nói | Đảo khoảng lặng | Khớp với số lượt thoại |
+| `speechTotalSec` | Tổng giây nói | Cộng đoạn nói | Talk time |
+| `speechRatio` | Phần nói / thời lượng | `speechTotalSec / durationSec` | Lọc file gần như im |
+| `leadingSilenceSec` | Im đầu file | Từ 0 đến đoạn nói đầu | Cắt chuông / chờ máy |
+| `trailingSilenceSec` | Im cuối file | Từ đoạn nói cuối đến hết | Cắt lúc cúp máy |
+| `firstSpeechAt` / `lastSpeechAt` | Mốc nói đầu / cuối | Đoạn nói đầu và cuối | Cửa sổ hội thoại thật |
+
+### 1.4 Lời thoại và vai người nói
+
+| Thông số | Ý nghĩa | Cách tính | Dùng khi gọi |
+| --- | --- | --- | --- |
+| `hasTranscript` | Có lời thoại | Transcript dán, file `.txt/.vtt/.srt` cạnh audio, hoặc STT local nếu đã cài | Không có chữ thì chưa học câu |
+| `turns[]` | Từng lượt | `NV:` / `Khách:` hoặc đoán xen kẽ | Nguồn bài học và clip |
+| `turnCount` | Số lượt | Đếm `turns` | Cuộc quá ngắn |
+| `agentTurns` / `customerTurns` | Số lượt từng vai | Đếm theo `role` | Đủ dữ liệu giọng NV |
+| `labeledTurns` | Lượt đã ghi vai, không đoán | Đếm `roleGuessed` = false | Chỉ học khi vai rõ |
+| `roleGuessed` | Vai bị đoán | Luật xen kẽ khi thiếu nhãn | Bắt buộc người duyệt |
+| `aligned` | Khớp giờ với audio | Có mốc VTT, hoặc số đoạn nói khớp số lượt | Chỉ cắt clip khi đã khớp |
+| `start` / `end` từng lượt | Giây bắt đầu / kết thúc | VTT hoặc gán đoạn nói | Cắt đúng câu NV |
+
+### 1.5 Nhịp hội thoại
+
+| Thông số | Ý nghĩa | Cách tính | Dùng khi gọi |
+| --- | --- | --- | --- |
+| `talkRatioAgent` | NV nói bao nhiêu phần | Giây NV / (giây NV + giây khách) | Cảnh báo độc thoại |
+| `talkRatioCustomer` | Khách nói bao nhiêu phần | Phần còn lại | Khách ít nói = chưa hỏi đủ |
+| `avgAgentTurnSec` | Độ dài lượt NV | Trung bình `end - start` lượt NV | Giữ câu ngắn |
+| `avgCustomerTurnSec` | Độ dài lượt khách | Trung bình lượt khách | Biết khách trả lời ngắn hay dài |
+| `longestAgentMonologueSec` | NV nói dài nhất một mạch | Max độ dài lượt NV | Cắt kịch bản quá dài |
+| `longestCustomerMonologueSec` | Khách nói dài nhất | Max độ dài lượt khách | Khách đang kể / phàn nàn |
+| `questionCountAgent` | Số câu hỏi của NV | Đếm `?` hoặc mẫu “không ạ”, “được không” | Tỷ lệ hỏi xác nhận |
+| `waitAfterQuestionSec` | Chờ sau câu hỏi | Khoảng từ hết câu hỏi NV đến lượt khách | Chỉnh thời gian chờ trên bàn gọi |
+
+### 1.6 Chấm lời thoại và bài học
+
+Điểm chất lượng transcript (`transcript_quality`) thang 0–100:
+
+| Thành phần | Điểm | Điều kiện |
+| --- | --- | --- |
+| Có lời thoại | +20 | `turns` không rỗng |
+| Đủ nhãn vai | +25 / +10 | Mọi lượt có NV/Khách rõ; hoặc chỉ một phần |
+| Có kết quả cuộc gọi | +15 | `outcome` đã gán |
+| Có audio và đã khớp đoạn | +25 / +8 | Khớp giờ; hoặc chỉ có file |
+| NV nói từ 2 lượt | +15 / +6 | Đủ để học câu |
+
+`status = ready` khi điểm ≥ 60, không đoán vai, và mọi lượt đã gắn nhãn. Còn lại `needs_review`.
+
+Bài học (`call_lessons`):
+
+| Trường | Ý nghĩa |
+| --- | --- |
+| `kind` | `opening`, `identity`, `offer`, `objection`, `close`, `callback`, `decline`, `customer` |
+| `phase` | Bước kịch bản đoán từ câu NV |
+| `customerText` / `agentText` | Cặp hỏi–đáp, đã che số điện thoại |
+| `intent` | `yes`, `no`, `callback`, `stop`, `human`, `cancel`, `fix`, `busy`, `voicemail`, `no_answer`, `other` |
+| `outcome` | Kết quả cuộc gọi |
+| `quality` | Điểm transcript của file nguồn |
+| `status` | `needs_review` / `ready` / `approved` / `rejected` |
+
+Luật an toàn: câu NV chứa “giảm giá”, “bớt giá”, “giảm cho”, “bớt cho” bị loại khỏi bài học và playbook.
+
+Khi khách nói giá cao / đắt / mắc, bài học gắn `kind = objection`. Khi khách từ chối, gắn `decline`. Cuộc `interested` / `ordered` / `confirmed` ưu tiên câu chốt.
+
+### 1.7 Chấm cuộc gọi trên bàn (`score_session`)
+
+| Tiêu chí | Điểm | Cách đạt |
+| --- | --- | --- |
+| `xungCuaHang` | 20 | Lời NV có tên cửa hàng |
+| `noiSanPham` | 20 | Có tên sản phẩm trên đơn |
+| `noiGia` | 20 | Có giá trên đơn |
+| `khongTuGiamGia` | 15 | Không nói giảm / bớt giá |
+| `coKetQua` | 15 | Phiên đã có outcome |
+| `tonTrongDungGoi` | 10 | Khách bảo dừng thì xác nhận không gọi lại |
+
+### 1.8 Giọng nhân viên để gọi lại
+
+| Thông số | Ý nghĩa | Cách tính | Dùng khi gọi |
+| --- | --- | --- | --- |
+| `clipCount` | Số đoạn NV đã cắt | Chỉ vai `agent`, đã khớp giờ | Kho phát lại |
+| `duration` từng clip | Độ dài đoạn | `end - start`, xuất WAV 16 kHz mono | Phát đúng câu |
+| `speakingRateCharsPerSec` | Tốc độ nói | Trung vị `số ký tự / giây` trên clip ≥ 0,4s và ≥ 8 ký tự | Chỉnh tốc độ TTS khi không có clip |
+| `voiceRate` | Hệ số `speechSynthesis` | `medianCharsPerSec / 14`, kẹp 0.8–1.25 | Đọc dự phòng giống nhịp NV |
+| `pitchHz` | Cao độ trung vị | Tự tương quan trên khung 40 ms, 70–400 Hz | Hồ sơ giọng, chọn clip cùng tông |
+| `clipRms` / `clipSnrDb` | Độ rõ clip | Như mục 1.2 trên từng WAV | Chỉ phát clip sạch |
+| `matchScore` | Khớp câu định nói với clip | Jaccard token sau khi bỏ dấu; ngưỡng 0,72 | Trùng câu thì phát WAV thật |
+| `voiceProfile` | Hồ sơ giọng một NV / cả kho | Trung vị pitch, RMS, tốc độ nói, số clip | Cuộc gọi sau chọn đúng kho |
+
+Giọng khách không được cắt vào kho phát lại.
+
+### 1.9 Kết quả cuộc gọi và tín hiệu đường dây
+
+Mã outcome đang dùng: `interested`, `ordered`, `confirmed`, `declined`, `callback`, `no_answer`, `voicemail`, `busy`, `stopped`, `handoff`.
+
+Từ lời thoại, `detect_line_event` nhận hộp thư, máy bận, không nghe. PC ghi thêm các thông số audio hỗ trợ: cuộc rất ngắn + `speechRatio` thấp + `leadingSilence` dài thường là không đàm thoại.
+
+### 1.10 Tài nguyên PC khi chạy
+
+| Thông số | Cách lấy | Việc |
+| --- | --- | --- |
+| `cpuCount` | `os.cpu_count()` | Số luồng = khoảng 70% CPU, tối thiểu 1 |
+| `ramGb` | Bộ nhớ máy | Giới hạn số file mở cùng lúc |
+| `gpuName` / `gpuMemMb` | `nvidia-smi` nếu có | STT nhanh hơn khi sau này bật Whisper |
+| `ffmpeg` / `ffprobe` | Có trên PATH | Bắt buộc để đo và cắt |
+| `workers` | File kết nối, `0` = tự chọn | Người vận hành ép số luồng |
+
+## 2. Chỗ lưu để gọi điện sau này
+
+Thư mục mặc định `data/pc-voice-lab/`:
+
+| File / thư mục | Nội dung | Ai đọc |
+| --- | --- | --- |
+| `calls.db` | Ghi âm, phân tích, bài học, clip — cùng schema hub | Hub local hoặc copy lên VPS |
+| `call-audio/` | Bản sao file ghi âm | Nghe lại |
+| `call-audio/voice/` | WAV giọng NV đã cắt | Phát khi câu khớp |
+| `reports/{id}.json` | Đủ thông số mục 1 của từng file | Người duyệt, báo cáo |
+| `voice-index.json` | Hồ sơ giọng + danh sách clip + tốc độ nói | Bàn gọi / TTS dự phòng |
+| `lessons-index.json` | Bài học đã sẵn sàng, không gồm câu giảm giá | `reply()` khi chốt đơn |
+| `summary.json` | Tổng số file, điểm trung bình, clip giữ / loại | Người vận hành |
+| `pc-profile.json` | CPU, RAM, GPU, số luồng đã dùng | Lần chạy sau |
+
+Nếu `syncToHub` bật trong file kết nối, PC đẩy file + transcript lên hub rồi gọi phân tích trên hub để `/ban` dùng ngay.
+
+## 3. Thông số và tính năng phát triển thêm
+
+Làm sau khi kho PC đã chạy ổn. Mỗi dòng là một hướng, chưa bật trong file chạy lần này trừ khi ghi chú.
+
+### 3.1 Nghe sâu hơn
+
+| Hướng | Thông số thêm | Cách làm | Lợi khi gọi |
+| --- | --- | --- | --- |
+| STT local | `sttText`, `sttConfidence`, mốc từng từ | PhoWhisper / faster-whisper trên GPU hoặc CPU int8 | File chỉ có WAV vẫn học được |
+| Tách người nói | `speaker`, `overlapSec` | pyannote trên file hai phía | Vai NV/khách đúng hơn đoán xen kẽ |
+| Chen lời | `bargeInCount` | Đoạn hai người chồng tiếng | AI biết dừng khi khách nói |
+| Hộp thư từ tín hiệu | `amdLabel` | Mẫu chuông, beep, câu máy | Không học nhầm hộp thư thành khách |
+| Độ tin STT | Chỗ sai số tiền, tên, địa chỉ | So bản máy với bản người sửa | Hỏi lại đúng chỗ |
+| Chuẩn hóa số | `99000` → chữ | Luật tiếng Việt + FST | Khớp clip và đọc giá |
+
+### 3.2 Hiểu ý và chấm sâu
+
+| Hướng | Thông số thêm | Cách làm | Lợi khi gọi |
+| --- | --- | --- | --- |
+| Phản đối theo mặt hàng | `objectionTopic`: giá, giao, hạn dùng, đổi trả, đang dùng hàng khác | Gom câu khách trên nhiều file | Nhánh objection đúng sản phẩm |
+| Tín hiệu mua | Hỏi giao, hỏi dùng, hỏi đổi | Từ khóa + outcome thắng | Biết lúc nào chuyển sang chốt |
+| Cảm xúc ngắn | `sentiment`: vội, bực, thân thiện | Nhãn tay một phần kho, rồi luật | Chọn câu ngắn hoặc chuyển người |
+| Chủ đề | `topics[]` | Gom từ khóa trên kho | Báo cáo tuần |
+| A/B kịch bản | Tỷ lệ chốt theo `script_id` | Gắn recording với kịch bản đang gọi | Giữ bản thắng |
+| Điểm Gong-style | Talk ratio, độc thoại, câu hỏi chưa được trả lời | Mục 1.5 đã có nền | Chấm NV và chấm AI cùng thước |
+
+### 3.3 Tái tạo giọng
+
+| Hướng | Thông số thêm | Cách làm | Lợi khi gọi |
+| --- | --- | --- | --- |
+| Chọn clip sạch | Ngưỡng SNR, clipping, thời lượng 0,6–8s | Lọc mục 1.8 | Phát lại không rè |
+| Hồ sơ từng NV | `agentId` từ tên máy lẻ / tài khoản ITY | Gom clip theo người | Giữ một giọng xuyên suốt |
+| Ghép câu mới | TTS cùng tốc độ + pitch hồ sơ | Piper local khi không có clip khớp | Câu chưa từng thu vẫn cùng nhịp |
+| Đọc số và địa chỉ | WAV số mẫu + từ điển địa danh | Thu NV đọc bảng số, hoặc TTS | Giá và địa chỉ không bị méo |
+| Cấm nhái khách | Không lưu clip `customer` | Đã làm | Đúng quyền và đúng vai |
+
+### 3.4 Vận hành PC ↔ VPS
+
+| Hướng | Việc |
+| --- | --- |
+| Hàng đợi | VPS giao danh sách file; PC phân tích; trả JSON + clip |
+| Chỉ phân tích file mới | `sha256` trong state |
+| Ưu tiên GPU | STT/diarization trên card; cắt WAV vẫn CPU |
+| Duyệt trên `/ban` | PC chỉ đề xuất; người bấm duyệt mới vào playbook |
+| Gọi lại dùng kho PC | Hub local trỏ `CONTROL_CALL_DB` vào `data/pc-voice-lab/calls.db` |
+
+## 4. Thứ tự tin kết quả
+
+1. File có audio rõ, transcript đã ghi `NV:` / `Khách:`, đã gán outcome.
+2. Điểm chất lượng ≥ 60, vai không bị đoán, đã khớp đoạn nói.
+3. Clip NV đạt SNR và không clipping.
+4. Người vận hành duyệt bài học trên bàn gọi.
+5. Cuộc gọi sau: câu khớp thì phát WAV; không khớp thì TTS với `voiceRate` đã học.
+
+## 5. Chạy trên PC
+
+Yêu cầu: Windows 10/11, Python 3.11+, ffmpeg trong PATH, repo đã clone.
+
+1. Copy `pc-call-lab.example.json` thành `pc-call-lab.json`.
+2. Sửa `recordingsDir` trỏ thư mục chứa WAV/MP3 (Zoiper hoặc file đã tải từ ITY). Đặt file `.txt` / `.vtt` cùng tên nếu có.
+3. Nếu muốn đẩy lên VPS: điền `hubUrl`, `hubToken`, bật `syncToHub`.
+4. Double-click `CHAY-PHAN-TICH-GHI-AM.bat`.
+
+Hoặc PowerShell:
+
+```powershell
+powershell -ExecutionPolicy Bypass -File .\pc_agent\windows\Run-CallLab.ps1
+```
+
+Lần đầu script tạo `.venv` nếu chưa có, cài `requirements.txt`, kiểm tra ffmpeg, rồi phân tích.
+
+Không ghi mật khẩu ITY vào `pc-call-lab.json`. Nếu cần tải ghi âm ITY trên PC (mạng Việt Nam), đặt biến môi trường `ITY_USERNAME` / `ITY_PASSWORD` rồi bật `ityImport` trong file kết nối.
+
+Kết quả nằm trong `data/pc-voice-lab/`. Mở `summary.json` để xem số file, số clip giữ lại, và điểm trung bình.

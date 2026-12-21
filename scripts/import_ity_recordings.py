@@ -177,6 +177,85 @@ def accounts_from_env() -> list[tuple[str, str]]:
     return [(user, pwd)]
 
 
+def download_ity_to_folder(
+    folder: Path,
+    *,
+    direction: str = "outgoing",
+    max_records: int = 0,
+    page_size: int = 50,
+    retries: int = 4,
+    sleep_ms: int = 150,
+) -> dict[str, int]:
+    """Tải WAV ITY về thư mục local trên PC. Không đẩy hub."""
+    accounts = accounts_from_env()
+    if not accounts:
+        raise RuntimeError("Thiếu ITY_USERNAME / ITY_PASSWORD.")
+    folder.mkdir(parents=True, exist_ok=True)
+    state_path = folder / "ity_download_state.json"
+    state = load_state(state_path)
+    imported = skipped = failed = 0
+    timeout = httpx.Timeout(120.0, connect=60.0)
+    with httpx.Client(timeout=timeout, follow_redirects=True) as client:
+        for username, password in accounts:
+            token = ity_login(client, username, password)
+            page = 1
+            total = 0
+            while True:
+                rows, total = list_recordings_page(
+                    client,
+                    token,
+                    page=page,
+                    limit=page_size,
+                    direction=direction,
+                    searchby="destination",
+                )
+                if not rows:
+                    break
+                for row in rows:
+                    uid = str(row.get("uniqueid") or "")
+                    if not uid:
+                        continue
+                    dest = folder / f"{uid}.wav"
+                    meta = folder / f"{uid}.json"
+                    if uid in state or dest.is_file():
+                        skipped += 1
+                        continue
+                    if max_records > 0 and imported >= max_records:
+                        save_state(state_path, state)
+                        return {"imported": imported, "skipped": skipped, "failed": failed, "total": total}
+                    try:
+                        url = recording_download_url(client, token, row)
+                        audio = download_audio(client, url, retries=retries)
+                        dest.write_bytes(audio)
+                        meta.write_text(
+                            json.dumps(
+                                {
+                                    "uniqueid": uid,
+                                    "phone": row.get("destination") or row.get("source") or "",
+                                    "calldate": row.get("calldate"),
+                                    "billsec": row.get("billsec"),
+                                    "status": row.get("status"),
+                                    "account": username,
+                                },
+                                ensure_ascii=False,
+                            ),
+                            encoding="utf-8",
+                        )
+                        state.add(uid)
+                        imported += 1
+                        print(f"[{username}] lưu {dest.name} ({len(audio)} bytes)", flush=True)
+                    except Exception as exc:  # noqa: BLE001
+                        failed += 1
+                        print(f"[{username}] ! {uid}: {exc}", file=sys.stderr, flush=True)
+                    if sleep_ms > 0:
+                        time.sleep(sleep_ms / 1000.0)
+                if page * page_size >= total:
+                    break
+                page += 1
+    save_state(state_path, state)
+    return {"imported": imported, "skipped": skipped, "failed": failed}
+
+
 def import_account(
     client: httpx.Client,
     username: str,

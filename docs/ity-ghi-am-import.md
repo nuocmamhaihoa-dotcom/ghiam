@@ -55,6 +55,8 @@ Script ghi `uniqueid` đã nhập vào `data/ity_import_state.json` để lần 
 
 Sau khi nhập, trên **Bàn gọi** → **Phân tích kho ghi âm** / **Duyệt bài học** để dùng giọng NV và kịch bản học từ ghi âm.
 
+Phân tích sâu trên PC (CPU/RAM, cắt giọng, lưu kho gọi lại): xem [`pc-phan-tich-ghi-am.md`](pc-phan-tich-ghi-am.md) và chạy `CHAY-PHAN-TICH-GHI-AM.bat`.
+
 ## Luồng kỹ thuật
 
 1. `POST /api/v1/auth/login` → token  

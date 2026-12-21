@@ -1,0 +1,16 @@
+{
+  "recordingsDir": "data/recordings-in",
+  "outputDir": "data/pc-voice-lab",
+  "hubUrl": "",
+  "hubToken": "",
+  "syncToHub": false,
+  "workers": 0,
+  "useGpu": true,
+  "analyzeLimit": 0,
+  "minClipSnrDb": 6.0,
+  "minClipSec": 0.45,
+  "maxClipSec": 12.0,
+  "ityImport": false,
+  "ityDirection": "outgoing",
+  "purpose": "close_order"
+}
