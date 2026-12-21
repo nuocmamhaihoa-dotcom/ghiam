@@ -86,6 +86,45 @@ class ZoiperTests(unittest.TestCase):
         self.assertEqual(event.json()["lead"]["status"], "busy")
         page = self.client.get("/")
         self.assertIn("Gọi Zoiper", page.text)
+        self.assertIn("autodialstart", page.text.lower())
+
+    def test_zoiper_events_since_id(self) -> None:
+        self.client.post(
+            "/v1/desk/import",
+            headers=self.headers,
+            json={"text": "0911111111\tA\tSP\t1\n"},
+        )
+        self.client.get(
+            "/v1/desk/zoiper/event?phone=0911111111&state=missed&token=test-token"
+        )
+        stream = self.client.get(
+            "/v1/desk/zoiper/events?phone=0911111111&since_id=0",
+            headers=self.headers,
+        )
+        self.assertEqual(stream.status_code, 200)
+        items = stream.json()["items"]
+        self.assertGreaterEqual(len(items), 1)
+        self.assertEqual(items[0]["state"], "missed")
+        empty = self.client.get(
+            "/v1/desk/zoiper/events?phone=0911111111&since_id=" + str(items[-1]["id"]),
+            headers=self.headers,
+        )
+        self.assertEqual(empty.json()["count"], 0)
+
+    def test_declined_outcome(self) -> None:
+        imported = self.client.post(
+            "/v1/desk/import",
+            headers=self.headers,
+            json={"text": "0922222222\tB\tSP\t2\n"},
+        )
+        cid = self.client.get("/v1/desk/leads", headers=self.headers).json()["items"][0]["id"]
+        event = self.client.post(
+            f"/v1/desk/leads/{cid}/event",
+            headers=self.headers,
+            json={"event": "declined"},
+        )
+        self.assertEqual(event.status_code, 200)
+        self.assertEqual(event.json()["status"], "declined")
 
 
 if __name__ == "__main__":

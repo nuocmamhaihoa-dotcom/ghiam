@@ -128,6 +128,10 @@ class SettingsBody(BaseModel):
     dialScheme: str | None = None
     dialPrefix: str | None = None
     sipDomain: str | None = None
+    wrapUpSeconds: int | None = None
+    dialGapSeconds: int | None = None
+    autoDialOnImport: bool | None = None
+    zoiperAutoAdvance: bool | None = None
 
 
 class EventBody(BaseModel):
@@ -268,7 +272,7 @@ def desk_lead_event(
         raise HTTPException(status_code=404, detail="Không thấy khách.")
     event = collapse(body.event)
     detected = detect_line_event(body.note or event) or event
-    if detected not in {"no_answer", "voicemail", "busy", "callback"}:
+    if detected not in {"no_answer", "voicemail", "busy", "callback", "declined"}:
         raise HTTPException(status_code=400, detail="Sự kiện không hợp lệ.")
     phone = clean_phone(row.get("phone"))
     lead = apply_lead_outcome(
@@ -453,7 +457,28 @@ def desk_zoiper_event(
             status="calling",
             last_outcome="answered",
         )
-    return {"ok": True, "event": saved, "customerId": customer_id, "lead": lead}
+    auto_advance = bool(desk_settings(settings.call_db_path).get("zoiperAutoAdvance"))
+    terminal = event_state in {"busy", "rejected", "missed", "hangup"}
+    return {
+        "ok": True,
+        "event": saved,
+        "customerId": customer_id,
+        "lead": lead,
+        "autoAdvance": auto_advance and terminal and lead is not None,
+    }
+
+
+@router.get("/v1/desk/zoiper/events")
+def desk_zoiper_events(
+    phone: str = Query(default=""),
+    since_id: int = Query(default=0, ge=0),
+    limit: int = Query(default=20, ge=1, le=100),
+    authorization: str | None = Header(default=None),
+) -> dict[str, Any]:
+    _auth(authorization)
+    _ready()
+    items = list_zoiper_events(settings.call_db_path, limit=limit, phone=phone, since_id=since_id)
+    return {"count": len(items), "items": items}
 
 
 @router.post("/v1/desk/simulate")

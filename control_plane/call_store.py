@@ -540,6 +540,10 @@ DEFAULT_DESK_SETTINGS = {
     "dialScheme": "zoiper",
     "dialPrefix": "",
     "sipDomain": "",
+    "wrapUpSeconds": 8,
+    "dialGapSeconds": 3,
+    "autoDialOnImport": False,
+    "zoiperAutoAdvance": True,
 }
 
 
@@ -586,6 +590,10 @@ def save_desk_settings(db_path: Path, patch: dict[str, Any]) -> dict[str, Any]:
     current["dialScheme"] = scheme if scheme in {"zoiper", "tel", "callto", "sip"} else "zoiper"
     current["dialPrefix"] = collapse(str(current.get("dialPrefix") or ""))[:12]
     current["sipDomain"] = collapse(str(current.get("sipDomain") or ""))[:120]
+    current["wrapUpSeconds"] = max(0, min(120, int(current.get("wrapUpSeconds") or 8)))
+    current["dialGapSeconds"] = max(0, min(60, int(current.get("dialGapSeconds") or 3)))
+    current["autoDialOnImport"] = bool(current.get("autoDialOnImport"))
+    current["zoiperAutoAdvance"] = bool(current.get("zoiperAutoAdvance"))
     stamp = utcnow()
     with connect(db_path) as conn:
         conn.execute(
@@ -886,7 +894,7 @@ def add_zoiper_event(db_path: Path, phone: str, state: str, direction: str, raw:
     init_db(db_path)
     stamp = utcnow()
     with connect(db_path) as conn:
-        conn.execute(
+        cursor = conn.execute(
             """
             INSERT INTO desk_zoiper_events (phone, state, direction, raw, at)
             VALUES (?, ?, ?, ?, ?)
@@ -894,20 +902,54 @@ def add_zoiper_event(db_path: Path, phone: str, state: str, direction: str, raw:
             (clean_phone(phone), collapse(state)[:40], collapse(direction)[:20], collapse(raw)[:400], stamp),
         )
         conn.commit()
-    return {"phone": clean_phone(phone), "state": collapse(state)[:40], "direction": collapse(direction)[:20], "at": stamp}
+        row_id = int(cursor.lastrowid or 0)
+    return {
+        "id": row_id,
+        "phone": clean_phone(phone),
+        "state": collapse(state)[:40],
+        "direction": collapse(direction)[:20],
+        "at": stamp,
+    }
 
 
-def list_zoiper_events(db_path: Path, limit: int = 20) -> list[dict[str, str]]:
+def list_zoiper_events(
+    db_path: Path,
+    limit: int = 20,
+    *,
+    phone: str = "",
+    since_id: int = 0,
+) -> list[dict[str, Any]]:
     init_db(db_path)
+    cleaned = clean_phone(phone)
     with connect(db_path) as conn:
-        rows = conn.execute(
-            "SELECT phone, state, direction, at FROM desk_zoiper_events ORDER BY id DESC LIMIT ?",
-            (max(1, int(limit)),),
-        ).fetchall()
-    return [
-        {"phone": row["phone"], "state": row["state"], "direction": row["direction"], "at": row["at"]}
+        if cleaned:
+            rows = conn.execute(
+                """
+                SELECT id, phone, state, direction, at FROM desk_zoiper_events
+                WHERE phone = ? AND id > ?
+                ORDER BY id ASC
+                LIMIT ?
+                """,
+                (cleaned, max(0, int(since_id)), max(1, int(limit))),
+            ).fetchall()
+        else:
+            rows = conn.execute(
+                "SELECT id, phone, state, direction, at FROM desk_zoiper_events ORDER BY id DESC LIMIT ?",
+                (max(1, int(limit)),),
+            ).fetchall()
+    items = [
+        {
+            "id": int(row["id"]),
+            "phone": row["phone"],
+            "state": row["state"],
+            "direction": row["direction"],
+            "at": row["at"],
+        }
         for row in rows
     ]
+    if not cleaned:
+        return items
+    return items
 
 
 def find_customer_id_by_phone(customer_db: Path, phone: str) -> str:
