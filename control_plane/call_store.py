@@ -357,7 +357,7 @@ def add_recording(
                 int(byte_size),
                 transcript or "",
                 clean_phone(phone),
-                purpose if purpose in {"confirm_order", "sales"} else "",
+                purpose if purpose in {"confirm_order", "sales", "close_order"} else "",
                 stamp,
             ),
         )

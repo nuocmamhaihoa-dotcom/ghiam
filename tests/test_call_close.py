@@ -52,6 +52,15 @@ def tearDownModule() -> None:
     shutil.rmtree(_TMP, ignore_errors=True)
 
 
+CLOSE_CUSTOMER = {
+    "id": "khach-close",
+    "name": "Minh",
+    "phone": "0911222333",
+    "orderContent": "Nuoc mam 500ml",
+    "codAmount": "85.000",
+}
+
+
 class DialogueTests(unittest.TestCase):
     def test_confirm_order_after_customer_agrees(self) -> None:
         state, opening = start_session(shop=SHOP, customer=CUSTOMER, purpose="confirm_order")
@@ -79,6 +88,15 @@ class DialogueTests(unittest.TestCase):
         state, closing = reply(state, "đừng gọi nữa")
         self.assertEqual(state["outcome"], "stopped")
         self.assertIn("không gọi lại", closing)
+
+    def test_close_order_interested(self) -> None:
+        state, opening = start_session(shop=SHOP, customer=CLOSE_CUSTOMER, purpose="close_order")
+        self.assertIn("Minh", opening)
+        state, offer = reply(state, "đúng ạ")
+        self.assertIn("Nuoc mam", offer)
+        state, closing = reply(state, "được, đặt cho em")
+        self.assertEqual(state["outcome"], "interested")
+        self.assertIn("chốt đơn", closing)
 
     def test_missing_cod_does_not_confirm(self) -> None:
         customer = dict(CUSTOMER)
@@ -198,9 +216,9 @@ class CallApiTests(unittest.TestCase):
         self._client_cm.__exit__(None, None, None)
 
     def test_page_and_confirm_flow(self) -> None:
-        page = self.client.get("/goi")
+        page = self.client.get("/")
         self.assertEqual(page.status_code, 200)
-        self.assertIn("Gọi xác nhận đơn", page.text)
+        self.assertIn("Bàn gọi chốt đơn", page.text)
         denied = self.client.get("/v1/calls/queue")
         self.assertEqual(denied.status_code, 401)
         shop = self.client.put(
@@ -283,3 +301,29 @@ class CallApiTests(unittest.TestCase):
         self.assertEqual(dnc.json()["items"][0]["phone"], "0901234567")
         queue = self.client.get("/v1/calls/queue", headers=self.headers)
         self.assertEqual(queue.json()["count"], 0)
+
+    def test_desk_import_and_close_session(self) -> None:
+        self.client.put(
+            "/v1/calls/shop",
+            headers=self.headers,
+            json={"name": "Hai Hoa", "address": ""},
+        )
+        imported = self.client.post(
+            "/v1/desk/import",
+            headers=self.headers,
+            json={"text": "0999888777\tBa\tMam tom\t120000\n"},
+        )
+        self.assertEqual(imported.status_code, 200)
+        self.assertEqual(imported.json()["parsed"], 1)
+        leads = self.client.get("/v1/desk/leads", headers=self.headers)
+        self.assertGreaterEqual(leads.json()["count"], 1)
+        match = next((item for item in leads.json()["items"] if item["phone"] == "0999888777"), None)
+        self.assertIsNotNone(match)
+        assert match is not None
+        started = self.client.post(
+            "/v1/calls/sessions",
+            headers=self.headers,
+            json={"customerId": match["id"], "purpose": "close_order"},
+        )
+        self.assertEqual(started.status_code, 200)
+        self.assertIn("Hai Hoa", started.json()["turns"][0]["text"])

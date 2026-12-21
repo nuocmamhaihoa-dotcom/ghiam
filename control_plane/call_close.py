@@ -10,8 +10,8 @@ from control_plane.customers import clean_phone, collapse
 from control_plane.vietnam_places import fold_vietnamese
 
 SAIGON = timezone(timedelta(hours=7))
-PURPOSES = ("confirm_order", "sales")
-OUTCOMES = ("confirmed", "declined", "callback", "handoff", "stopped", "blocked")
+PURPOSES = ("confirm_order", "sales", "close_order")
+OUTCOMES = ("confirmed", "declined", "callback", "handoff", "stopped", "blocked", "interested")
 AUDIO_SUFFIXES = {".wav", ".mp3", ".m4a", ".ogg", ".aac", ".flac", ".webm"}
 TEXT_SUFFIXES = {".txt", ".vtt", ".srt"}
 
@@ -88,6 +88,27 @@ def missing_order_fields(customer: dict[str, Any]) -> list[str]:
     return missing
 
 
+def missing_close_fields(customer: dict[str, Any]) -> list[str]:
+    missing: list[str] = []
+    if not clean_phone(customer.get("phone")):
+        missing.append("số điện thoại")
+    if not collapse(customer.get("orderContent")):
+        missing.append("sản phẩm")
+    if not collapse(customer.get("codAmount")):
+        missing.append("giá bán")
+    return missing
+
+
+def _close_offer_line(state: dict[str, Any]) -> str:
+    draft = state["draft"]
+    product = draft["orderContent"]
+    price = draft["codAmount"]
+    return (
+        f"Bên em có {product}, giá {price} đồng. "
+        "Anh chị có muốn đặt hàng không ạ?"
+    )
+
+
 def order_address(customer: dict[str, Any]) -> str:
     street = collapse(customer.get("address"))
     admin = collapse(customer.get("adminAddress"))
@@ -140,7 +161,7 @@ def check_call_allowed(
         return "Khách chưa có số điện thoại."
     if on_dnc:
         return "Số này đã yêu cầu không gọi."
-    if purpose == "confirm_order":
+    if purpose in {"confirm_order", "close_order"}:
         return ""
     if not has_sales_consent:
         return "Cuộc gọi chào bán cần khách đồng ý trước."
@@ -157,6 +178,8 @@ def _shop_ready(shop: dict[str, Any], purpose: str) -> str:
         return "Cần nhập tên cửa hàng trước khi gọi."
     if purpose == "sales" and not collapse(shop.get("address")):
         return "Cuộc gọi chào bán cần địa chỉ cửa hàng để xưng ở đầu cuộc gọi."
+    if purpose == "close_order":
+        return ""
     return ""
 
 
@@ -193,6 +216,31 @@ def start_session(
             f"Xin chào, tôi gọi từ {state['shopName']}, địa chỉ {state['shopAddress']}. "
             "Đây là cuộc gọi giới thiệu sản phẩm. Anh chị có muốn nghe không ạ?"
         )
+        return state, line
+    if purpose == "close_order":
+        missing = missing_close_fields(customer)
+        if missing:
+            state["outcome"] = "handoff"
+            state["note"] = "Thiếu " + ", ".join(missing)
+            return state, (
+                "Khách này chưa đủ thông tin để gọi chốt đơn: "
+                + ", ".join(missing)
+                + "."
+            )
+        name = state["draft"]["name"]
+        who = f"Anh chị {name}" if name else "Anh chị"
+        if name:
+            state["step"] = "close_identity"
+            line = (
+                f"Xin chào, em gọi từ {state['shopName']}. "
+                f"Em muốn giới thiệu sản phẩm cho {who}. {who} đúng không ạ?"
+            )
+        else:
+            state["step"] = "close_offer"
+            line = (
+                f"Xin chào, em gọi từ {state['shopName']}. "
+                + _close_offer_line(state)
+            )
         return state, line
     missing = missing_order_fields(customer)
     if missing:
@@ -257,6 +305,37 @@ def reply(state: dict[str, Any], text: str) -> tuple[dict[str, Any], str]:
         current["outcome"] = "declined"
         current["note"] = collapse(text)
         return current, "Tôi xin phép dừng cuộc gọi. Xin chào anh chị."
+
+    if step == "close_identity":
+        if intent == "yes":
+            current["step"] = "close_offer"
+            return current, _close_offer_line(current)
+        if intent in {"no", "fix", "cancel"}:
+            current["step"] = "done"
+            current["outcome"] = "handoff"
+            current["note"] = collapse(text)
+            return current, "Em xin phép chuyển nhân viên xác nhận lại người nghe."
+        return current, "Anh chị xác nhận giúp em đúng người không ạ?"
+
+    if step == "close_offer":
+        if intent == "yes":
+            current["step"] = "done"
+            current["outcome"] = "interested"
+            return current, (
+                "Em ghi nhận anh chị muốn đặt. Em chuyển nhân viên chốt đơn và giao hàng. "
+                "Anh chị giữ máy giúp em."
+            )
+        if intent == "callback":
+            current["step"] = "done"
+            current["outcome"] = "callback"
+            current["note"] = collapse(text)
+            return current, "Em ghi nhận gọi lại sau. Xin chào anh chị."
+        if intent in {"no", "cancel"}:
+            current["step"] = "done"
+            current["outcome"] = "declined"
+            current["note"] = collapse(text)
+            return current, "Em cảm ơn anh chị đã nghe. Xin chào anh chị."
+        return current, _close_offer_line(current)
 
     if step == "identity":
         if intent == "yes":

@@ -44,6 +44,7 @@ from control_plane.recordings import (
     steps_to_events,
 )
 from control_plane.call_api import router as call_router
+from control_plane.desk_api import router as desk_router
 from control_plane.call_store import init_db as init_call_db
 from control_plane.customer_api import router as customer_router
 from control_plane.settings import ROOT, settings
@@ -63,6 +64,7 @@ app = FastAPI(
 app.include_router(video_router)
 app.include_router(customer_router)
 app.include_router(call_router)
+app.include_router(desk_router)
 app.add_middleware(GZipMiddleware, minimum_size=500)
 app.add_middleware(
     CORSMiddleware,
@@ -206,9 +208,9 @@ def health() -> dict[str, Any]:
         "danhba": "/danhba/",
         "delivery": "/tai",
         "customers": "/",
-        "customersAlias": "/khach",
+        "customersLegacy": "/khach",
         "videos": "/video",
-        "calls": "/goi",
+        "callsLegacy": "/goi",
     }
 
 
@@ -233,8 +235,8 @@ def _html(name: str) -> HTMLResponse:
 
 @app.get("/", response_class=HTMLResponse)
 def dashboard() -> HTMLResponse:
-    """Trang chính: nạp khách bằng Excel, tra cứu theo số điện thoại."""
-    return _html("khach.html")
+    """Bàn gọi chốt đơn: dán bảng khách và thử gọi AI."""
+    return _html("ban.html")
 
 
 @app.get("/video", response_class=HTMLResponse)
@@ -255,16 +257,15 @@ def iphone_app() -> HTMLResponse:
     return _html("iphone.html")
 
 
-@app.get("/khach", response_class=HTMLResponse)
-def customer_book() -> HTMLResponse:
-    """Kho khách: nạp Excel, hỏi cột, gộp khách trùng."""
-    return _html("khach.html")
+@app.get("/khach", response_class=RedirectResponse)
+def customer_book() -> RedirectResponse:
+    """Chuyển về bàn gọi đơn giản."""
+    return RedirectResponse("/", status_code=302)
 
 
-@app.get("/goi", response_class=HTMLResponse)
-def call_desk() -> HTMLResponse:
-    """Bàn gọi xác nhận đơn: hàng đợi từ kho khách, gọi thử bằng chữ, kho ghi âm."""
-    return _html("goi.html")
+@app.get("/goi", response_class=RedirectResponse)
+def call_desk() -> RedirectResponse:
+    return RedirectResponse("/", status_code=302)
 
 
 @app.get("/tai", response_class=HTMLResponse)
