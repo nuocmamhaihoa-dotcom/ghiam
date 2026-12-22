@@ -45,6 +45,7 @@ class PcPackageTests(unittest.TestCase):
     def test_package_lists_launcher_and_skips_secrets(self) -> None:
         names = {rel for rel, _path in list_pc_package_files(ROOT)}
         self.assertIn("MO-PHAN-MEM-PC.bat", names)
+        self.assertIn("MO-PHAN-MEM-PC.vbs", names)
         self.assertIn("control_plane/pc_app.py", names)
         self.assertIn("control_plane/static/pc.html", names)
         self.assertIn("pc_agent/windows/Start-CallDesk.ps1", names)
@@ -116,6 +117,7 @@ class PcPackageTests(unittest.TestCase):
                 names = archive.namelist()
                 self.assertIn(f"{PC_INNER}/HUONG-DAN.txt", names)
                 self.assertIn(f"{PC_INNER}/MO-PHAN-MEM-PC.bat", names)
+                self.assertIn(f"{PC_INNER}/MO-PHAN-MEM-PC.vbs", names)
                 self.assertIn(f"{PC_INNER}/control_plane/pc_app.py", names)
                 self.assertIn(f"{PC_INNER}/control_plane/static/pc.html", names)
                 self.assertIn(f"{PC_INNER}/pc_agent/windows/Start-CallDesk.ps1", names)
@@ -125,6 +127,9 @@ class PcPackageTests(unittest.TestCase):
                 self.assertTrue(all(byte < 128 for byte in launcher_body))
                 self.assertNotIn("—".encode("utf-8"), launcher)
                 self.assertNotIn(b"$Args", launcher)
+                self.assertIn(b"CreateNoWindow", launcher)
+                self.assertIn(b"--app=", launcher)
+                self.assertIn(b"return [int]$proc.ExitCode", launcher)
                 self.assertIn(f"{PC_INNER}/pc-call-lab.example.json", names)
                 joined = " ".join(names)
                 self.assertNotIn("server.env", joined)

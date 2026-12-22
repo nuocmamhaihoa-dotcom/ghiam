@@ -26,7 +26,7 @@ BrandingText "Ghiam PC ${VERSION}"
 
 !define MUI_ABORTWARNING
 !define MUI_FINISHPAGE_NOAUTOCLOSE
-!define MUI_FINISHPAGE_RUN "$INSTDIR\MO-PHAN-MEM-PC.bat"
+!define MUI_FINISHPAGE_RUN "$INSTDIR\MO-PHAN-MEM-PC.vbs"
 !define MUI_FINISHPAGE_RUN_TEXT "Mo phan mem ngay"
 ; Mặc định tick "Mo phan mem ngay" để cài xong là mở.
 
@@ -50,8 +50,8 @@ Section "Cai dat" SecMain
   File /r "${STAGING}/*"
 
   CreateDirectory "$SMPROGRAMS\GhiamPC"
-  CreateShortCut "$DESKTOP\Phan mem PC ghi am.lnk" "$INSTDIR\MO-PHAN-MEM-PC.bat" "" "$INSTDIR\MO-PHAN-MEM-PC.bat" 0 SW_SHOWNORMAL "" "Phan mem PC ghi am — chot don"
-  CreateShortCut "$SMPROGRAMS\GhiamPC\Phan mem PC ghi am.lnk" "$INSTDIR\MO-PHAN-MEM-PC.bat"
+  CreateShortCut "$DESKTOP\Phan mem PC ghi am.lnk" "$INSTDIR\MO-PHAN-MEM-PC.vbs" "" "$INSTDIR\MO-PHAN-MEM-PC.vbs" 0 SW_SHOWNORMAL "" "Phan mem PC ghi am"
+  CreateShortCut "$SMPROGRAMS\GhiamPC\Phan mem PC ghi am.lnk" "$INSTDIR\MO-PHAN-MEM-PC.vbs"
   CreateShortCut "$SMPROGRAMS\GhiamPC\Go cai dat.lnk" "$INSTDIR\Uninstall.exe"
 
   WriteUninstaller "$INSTDIR\Uninstall.exe"
@@ -78,6 +78,7 @@ Section "Uninstall"
   RMDir /r "$INSTDIR\scripts"
   RMDir /r "$INSTDIR\docs"
   Delete "$INSTDIR\MO-PHAN-MEM-PC.bat"
+  Delete "$INSTDIR\MO-PHAN-MEM-PC.vbs"
   Delete "$INSTDIR\CHAY-PHAN-TICH-GHI-AM.bat"
   Delete "$INSTDIR\THEO-DOI-GHI-AM.bat"
   Delete "$INSTDIR\VERSION"

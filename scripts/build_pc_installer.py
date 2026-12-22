@@ -42,6 +42,7 @@ WIN_PACKAGES = (
 PTH_TEXT = """python312.zip
 .
 Lib\\site-packages
+..\\..
 import site
 """
 
@@ -81,6 +82,43 @@ def _stage_app(staging: Path, hub_url: str) -> None:
         if hub_url:
             data["hubUrl"] = hub_url
         example.write_text(json.dumps(data, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+
+
+def _extract_wheel(wheel: Path, site: Path) -> None:
+    site.mkdir(parents=True, exist_ok=True)
+    root = site.resolve()
+    with zipfile.ZipFile(wheel) as archive:
+        for info in archive.infolist():
+            name = info.filename.replace("\\", "/")
+            if not name or name.endswith("/"):
+                continue
+            parts = name.split("/")
+            if parts[0].endswith(".data") and len(parts) >= 3 and parts[1] in {"purelib", "platlib"}:
+                rel = "/".join(parts[2:])
+            elif parts[0].endswith(".data"):
+                continue
+            else:
+                rel = name
+            dest = (site / rel).resolve()
+            if root not in dest.parents and dest != root:
+                raise SystemExit(f"Wheel path khong an toan: {wheel.name} {name}")
+            dest.parent.mkdir(parents=True, exist_ok=True)
+            dest.write_bytes(archive.read(info))
+
+
+def _preinstall_wheels(staging: Path) -> None:
+    wheels = staging / "runtime" / "wheels"
+    site = staging / "runtime" / "python" / "Lib" / "site-packages"
+    found = sorted(wheels.glob("*.whl"))
+    if not found:
+        raise SystemExit("Thieu wheel Windows de cai san thu vien")
+    for wheel in found:
+        _extract_wheel(wheel, site)
+    for name in ("fastapi", "uvicorn", "numpy", "pydantic", "httpx"):
+        if not (site / name).exists():
+            raise SystemExit(f"Chua cai san {name} vao Python di kem")
+    (site / ".ghiam-ready").write_text("ok\n", encoding="utf-8")
+    shutil.rmtree(wheels)
 
 
 def _stage_python(staging: Path, cache: Path) -> None:
@@ -149,6 +187,7 @@ def build(out_dir: Path, hub_url: str, cache: Path) -> Path:
     staging = cache / "staging"
     _stage_app(staging, hub_url)
     _stage_python(staging, cache)
+    _preinstall_wheels(staging)
     _stage_ffmpeg(staging, cache)
     out_dir.mkdir(parents=True, exist_ok=True)
     versioned = (out_dir / pc_setup_filename(version)).resolve()

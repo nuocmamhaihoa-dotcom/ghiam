@@ -6,28 +6,28 @@
   <title>Phần mềm PC — ghi âm chốt đơn</title>
   <style>
     :root {
-      --bg: #0e1724;
-      --bg-2: #132033;
-      --card: #17263a;
-      --line: #2a3d55;
-      --text: #eef4fb;
-      --muted: #9aadc2;
-      --accent: #3aa0ff;
-      --accent-2: #1d7fe0;
-      --ok: #3ddc84;
-      --ok-bg: #123526;
-      --warn: #ffb020;
-      --warn-bg: #3a2a10;
-      --bad: #ff6b6b;
-      --bad-bg: #3a1717;
-      --shadow: 0 12px 32px rgba(0, 0, 0, 0.28);
+      --bg: #f4f7fb;
+      --bg-2: #ffffff;
+      --card: #ffffff;
+      --line: #d7e0ea;
+      --text: #17324d;
+      --muted: #5d7186;
+      --accent: #0b6bcb;
+      --accent-2: #0b6bcb;
+      --ok: #0b7a45;
+      --ok-bg: #e7f7ee;
+      --warn: #9a4b00;
+      --warn-bg: #fff4e5;
+      --bad: #b42318;
+      --bad-bg: #fdecec;
+      --shadow: 0 10px 28px rgba(23, 50, 77, 0.08);
     }
     * { box-sizing: border-box; }
     html { scroll-behavior: smooth; }
     body {
       margin: 0;
       font-family: "Segoe UI", system-ui, -apple-system, sans-serif;
-      background: radial-gradient(1200px 500px at 10% -10%, #1b3b63 0%, var(--bg) 55%);
+      background: linear-gradient(180deg, #eaf2fb 0%, var(--bg) 220px);
       color: var(--text);
       line-height: 1.45;
     }
@@ -37,7 +37,7 @@
       padding: 0.62rem 1rem;
       border-radius: 10px;
       border: 1px solid var(--line);
-      background: #1c2e44;
+      background: #fff;
       color: var(--text);
       cursor: pointer;
     }
@@ -52,7 +52,7 @@
     .dots { display: flex; flex-wrap: wrap; gap: 0.45rem; margin-top: 0.85rem; }
     .dot {
       display: inline-flex; align-items: center; gap: 0.35rem;
-      background: rgba(255,255,255,0.05); border: 1px solid var(--line);
+      background: #fff; border: 1px solid var(--line);
       border-radius: 999px; padding: 0.18rem 0.6rem; font-size: 0.8rem;
     }
     .dot i { width: 8px; height: 8px; border-radius: 50%; background: #8a97a6; }
@@ -61,7 +61,7 @@
     .dot.bad i { background: var(--bad); }
     .actions {
       position: sticky; top: 0; z-index: 5;
-      background: rgba(14, 23, 36, 0.92);
+      background: rgba(244, 247, 251, 0.94);
       backdrop-filter: blur(10px);
       border-bottom: 1px solid var(--line);
     }
@@ -101,19 +101,19 @@
     section.panel.on { display: block; }
     h3 { font-size: 1.02rem; margin: 0 0 0.7rem; }
     .stats { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 0.55rem; }
-    .stat { background: #122033; border: 1px solid var(--line); border-radius: 10px; padding: 0.65rem 0.75rem; }
+    .stat { background: #f7fafc; border: 1px solid var(--line); border-radius: 10px; padding: 0.65rem 0.75rem; }
     .stat b { display: block; font-size: 1.2rem; line-height: 1.2; }
     .stat span { color: var(--muted); font-size: 0.78rem; }
-    .bar { height: 10px; background: #0d1826; border-radius: 99px; overflow: hidden; margin: 0.55rem 0 0.2rem; }
+    .bar { height: 10px; background: #e4ecf3; border-radius: 99px; overflow: hidden; margin: 0.55rem 0 0.2rem; }
     .bar > i { display: block; height: 100%; background: var(--accent); width: 0; }
     .chips span, .pill {
       display: inline-block; margin: 0.15rem 0.25rem 0 0; padding: 0.12rem 0.5rem;
-      background: #122033; border-radius: 999px; font-size: 0.78rem;
+      background: #eef3f8; border-radius: 999px; font-size: 0.78rem;
     }
     .filters { display: flex; flex-wrap: wrap; gap: 0.45rem; margin-bottom: 0.7rem; }
     .filters input, .form input {
       min-height: 42px; border: 1px solid var(--line); border-radius: 10px;
-      padding: 0.45rem 0.7rem; font: inherit; background: #122033; color: var(--text);
+      padding: 0.45rem 0.7rem; font: inherit; background: #fff; color: var(--text);
     }
     .filters input { flex: 1 1 220px; }
     .table-wrap { overflow: auto; max-height: 520px; }
@@ -121,9 +121,9 @@
     th, td { border-bottom: 1px solid var(--line); text-align: left; padding: 0.42rem 0.4rem; vertical-align: top; }
     th { color: var(--muted); font-weight: 650; position: sticky; top: 0; background: var(--card); }
     tr.pick { cursor: pointer; }
-    tr.pick:hover, tr.pick.on { background: #1b314c; }
+    tr.pick:hover, tr.pick.on { background: #eef5fc; }
     .detail {
-      margin-top: 0.8rem; padding: 0.8rem; border: 1px dashed var(--line); border-radius: 12px; background: #122033;
+      margin-top: 0.8rem; padding: 0.8rem; border: 1px dashed var(--line); border-radius: 12px; background: #f7fafc;
     }
     .jobs { list-style: none; margin: 0; padding: 0; }
     .form { display: grid; gap: 0.55rem; max-width: 560px; margin: 0.8rem 0 1rem; }
@@ -133,7 +133,7 @@
       padding: 0.45rem 0; border-bottom: 1px solid var(--line);
     }
     pre {
-      white-space: pre-wrap; background: #0b1420; color: #d7e6f5; border-radius: 10px;
+      white-space: pre-wrap; background: #f7fafc; color: #17324d; border: 1px solid var(--line); border-radius: 10px;
       padding: 0.8rem; font-size: 0.78rem; max-height: 360px; overflow: auto; margin: 0;
     }
     .muted { color: var(--muted); font-size: 0.92rem; }

@@ -16,31 +16,62 @@ Set-Location $Root
 $logDir = Join-Path $Root "logs"
 New-Item -ItemType Directory -Force -Path $logDir | Out-Null
 $logFile = Join-Path $logDir "start-calldesk.log"
+$appLog = Join-Path $logDir "pc-app.log"
 
 function Write-Log([string]$Message) {
   $line = ("{0} {1}" -f (Get-Date -Format "yyyy-MM-dd HH:mm:ss"), $Message)
-  Write-Host $Message
   Add-Content -Path $logFile -Value $line -Encoding ASCII
 }
 
 function Invoke-Native([string]$File, [string[]]$ArgumentList) {
-  & $File @ArgumentList
-  if ($null -eq $LASTEXITCODE) { return 0 }
-  return [int]$LASTEXITCODE
+  $outFile = Join-Path $logDir "native-out.log"
+  $errFile = Join-Path $logDir "native-err.log"
+  $proc = Start-Process -FilePath $File -ArgumentList $ArgumentList -WorkingDirectory $Root -Wait -PassThru -NoNewWindow -RedirectStandardOutput $outFile -RedirectStandardError $errFile
+  if (Test-Path $outFile) { Get-Content $outFile -ErrorAction SilentlyContinue | Add-Content -Path $logFile -Encoding ASCII }
+  if (Test-Path $errFile) { Get-Content $errFile -ErrorAction SilentlyContinue | Add-Content -Path $logFile -Encoding ASCII }
+  if ($null -eq $proc) { return 1 }
+  return [int]$proc.ExitCode
 }
 
-function Test-LocalPort([int]$ListenPort) {
+function Test-Health([int]$ListenPort) {
   try {
-    $client = New-Object System.Net.Sockets.TcpClient
-    $iar = $client.BeginConnect("127.0.0.1", $ListenPort, $null, $null)
-    $ok = $iar.AsyncWaitHandle.WaitOne(400)
-    if ($ok -and $client.Connected) {
-      $client.Close()
-      return $true
+    $resp = Invoke-WebRequest -Uri ("http://127.0.0.1:{0}/health" -f $ListenPort) -UseBasicParsing -TimeoutSec 2
+    return ($resp.StatusCode -eq 200)
+  } catch {
+    return $false
+  }
+}
+
+function Test-Imports([string]$PythonExe) {
+  $code = Invoke-Native $PythonExe @("-c", "import fastapi, uvicorn, httpx, numpy, pydantic")
+  return ($code -eq 0)
+}
+
+function Open-AppWindow([string]$Url) {
+  $candidates = @(
+    (Join-Path ${env:ProgramFiles(x86)} "Microsoft\Edge\Application\msedge.exe"),
+    (Join-Path $env:ProgramFiles "Microsoft\Edge\Application\msedge.exe"),
+    (Join-Path $env:LOCALAPPDATA "Microsoft\Edge\Application\msedge.exe"),
+    (Join-Path $env:ProgramFiles "Google\Chrome\Application\chrome.exe"),
+    (Join-Path ${env:ProgramFiles(x86)} "Google\Chrome\Application\chrome.exe")
+  )
+  foreach ($exe in $candidates) {
+    if ($exe -and (Test-Path $exe)) {
+      Start-Process -FilePath $exe -ArgumentList @("--app=$Url", "--new-window")
+      return
     }
-    $client.Close()
-  } catch { }
-  return $false
+  }
+  Start-Process $Url
+}
+
+function Start-HiddenPython([string]$PythonExe) {
+  $psi = New-Object System.Diagnostics.ProcessStartInfo
+  $psi.FileName = $PythonExe
+  $psi.Arguments = "-m control_plane.pc_app"
+  $psi.WorkingDirectory = $Root
+  $psi.UseShellExecute = $false
+  $psi.CreateNoWindow = $true
+  return [System.Diagnostics.Process]::Start($psi)
 }
 
 try {
@@ -65,21 +96,22 @@ try {
   if (-not (Test-Path $req)) { $req = Join-Path $Root "requirements.txt" }
   $embedPy = Join-Path $Root "runtime\python\python.exe"
   $venvPy = Join-Path $Root ".venv\Scripts\python.exe"
+  $env:PYTHONPATH = $Root
+
   if (Test-Path $embedPy) {
-    $fastapi = Join-Path $Root "runtime\python\Lib\site-packages\fastapi"
-    $uvicorn = Join-Path $Root "runtime\python\Lib\site-packages\uvicorn"
-    $numpy = Join-Path $Root "runtime\python\Lib\site-packages\numpy"
-    if (-not ((Test-Path $fastapi) -and (Test-Path $uvicorn) -and (Test-Path $numpy))) {
+    $venvPy = $embedPy
+    if (-not (Test-Imports $venvPy)) {
       $wheels = Join-Path $Root "runtime\wheels"
       $getPip = Join-Path $Root "runtime\get-pip.py"
       Write-Log "Dang cai thu vien vao Python di kem bo cai..."
-      $code = 0
-      if (Test-Path $getPip) {
+      $pipDir = Join-Path $Root "runtime\python\Lib\site-packages\pip"
+      if ((Test-Path $getPip) -and -not (Test-Path $pipDir)) {
+        $pipArgs = @($getPip, "--no-warn-script-location")
         if (Test-Path $wheels) {
-          $code = Invoke-Native $embedPy @($getPip, "--no-warn-script-location", "--no-index", "--find-links", $wheels)
+          $pipArgs = @($getPip, "--no-warn-script-location", "--no-index", "--find-links", $wheels)
         }
-        $pipDir = Join-Path $Root "runtime\python\Lib\site-packages\pip"
-        if (($code -ne 0) -or -not (Test-Path $pipDir)) {
+        $code = Invoke-Native $embedPy $pipArgs
+        if (($code -ne 0) -and (Test-Path $wheels)) {
           $code = Invoke-Native $embedPy @($getPip, "--no-warn-script-location")
         }
         if ($code -ne 0) { throw "Cai pip that bai (ma $code)." }
@@ -91,66 +123,32 @@ try {
       }
       if ($code -ne 0) { throw "Cai thu vien that bai (ma $code)." }
     }
-    $venvPy = $embedPy
   } elseif (-not (Test-Path $venvPy)) {
     Write-Log "Chua co .venv, dang tao va cai $req"
     py -3 -m venv .venv
-    if (-not (Test-Path $venvPy)) {
-      python -m venv .venv
-    }
+    if (-not (Test-Path $venvPy)) { python -m venv .venv }
     if (-not (Test-Path $venvPy)) { throw "Khong tao duoc .venv. Cai Python 3.11+ roi mo lai." }
     $code = Invoke-Native $venvPy @("-m", "pip", "install", "-r", $req)
     if ($code -ne 0) { throw "Cai thu vien that bai (ma $code)." }
   }
 
   if (-not (Test-Path $venvPy)) { throw "Khong thay python.exe de chay phan mem." }
-
-  $probe = Invoke-Native $venvPy @("-c", "import fastapi, uvicorn, httpx, numpy, pydantic")
-  if ($probe -ne 0) { throw "Python chua import duoc thu vien. Xem logs\start-calldesk.log" }
-
-  if ($env:GHIAM_INSTALL_VOICE -eq "1" -and (Test-Path (Join-Path $Root "requirements-voice.txt"))) {
-    Write-Log "Dang cai goi giong local requirements-voice.txt"
-    Invoke-Native $venvPy @("-m", "pip", "install", "-r", "requirements-voice.txt") | Out-Null
-  }
+  if (-not (Test-Imports $venvPy)) { throw "Python chua import duoc thu vien. Xem logs\start-calldesk.log" }
 
   $ffmpegBin = Join-Path $Root "runtime\ffmpeg\bin"
   $ffmpegExe = Join-Path $ffmpegBin "ffmpeg.exe"
   if (Test-Path $ffmpegExe) {
     $env:PATH = "$ffmpegBin;" + $env:PATH
-  }
-  $ffmpeg = Get-Command ffmpeg -ErrorAction SilentlyContinue
-  if (-not $ffmpeg) {
-    Write-Log "Chua thay ffmpeg, dang tai ban Windows..."
-    $zip = Join-Path $env:TEMP "ghiam-ffmpeg-essentials.zip"
-    $extract = Join-Path $Root "runtime\ffmpeg-extract"
-    try {
-      [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
-      Invoke-WebRequest -Uri "https://www.gyan.dev/ffmpeg/builds/ffmpeg-release-essentials.zip" -OutFile $zip -UseBasicParsing
-      if (Test-Path $extract) { Remove-Item $extract -Recurse -Force }
-      Expand-Archive -Path $zip -DestinationPath $extract -Force
-      $found = Get-ChildItem -Path $extract -Recurse -Filter "ffmpeg.exe" | Select-Object -First 1
-      if ($found) {
-        New-Item -ItemType Directory -Force -Path $ffmpegBin | Out-Null
-        Copy-Item $found.FullName (Join-Path $ffmpegBin "ffmpeg.exe") -Force
-        $probeExe = Join-Path $found.Directory.FullName "ffprobe.exe"
-        if (Test-Path $probeExe) { Copy-Item $probeExe (Join-Path $ffmpegBin "ffprobe.exe") -Force }
-        $env:PATH = "$ffmpegBin;" + $env:PATH
-        Write-Log "Da cai ffmpeg vao runtime\ffmpeg\bin"
-      } else {
-        Write-Log "Goi ffmpeg khong co ffmpeg.exe"
-      }
-    } catch {
-      Write-Log ("Chua tai duoc ffmpeg: " + $_.Exception.Message)
-    }
-  } else {
     Write-Log "ffmpeg san sang"
+  } else {
+    Write-Log "Chua thay ffmpeg trong bo cai"
   }
 
   if (-not $SkipTask) {
     $taskName = "GhiamCallDesk"
-    $ps1 = Join-Path $PSScriptRoot "Start-CallDesk.ps1"
+    $vbs = Join-Path $Root "MO-PHAN-MEM-PC.vbs"
     try {
-      $action = New-ScheduledTaskAction -Execute "powershell.exe" -Argument "-NoProfile -WindowStyle Hidden -ExecutionPolicy Bypass -File `"$ps1`" -SkipTask"
+      $action = New-ScheduledTaskAction -Execute "wscript.exe" -Argument "//nologo `"$vbs`" -SkipTask"
       $trigger = New-ScheduledTaskTrigger -AtLogOn
       $settings = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -StartWhenAvailable -RestartCount 3 -RestartInterval (New-TimeSpan -Minutes 1)
       $principal = New-ScheduledTaskPrincipal -UserId $env:USERNAME -LogonType Interactive -RunLevel Limited
@@ -162,25 +160,25 @@ try {
   }
 
   $url = "http://127.0.0.1:$port/"
-  if (Test-LocalPort $port) {
-    Write-Log "Phan mem da chay tai $url"
-    if (-not $NoBrowser) { Start-Process $url }
-    exit 0
-  }
-
-  if ($NoBrowser) {
+  if (-not (Test-Health $port)) {
     $env:PC_SOFTWARE_OPEN_BROWSER = "0"
+    $env:PC_SOFTWARE_AUTOSTART = "1"
+    $env:GHIAM_PC_PORT = "$port"
+    Write-Log "Dang mo phan mem, moi viec chay tu dong."
+    $server = Start-HiddenPython $venvPy
+    $deadline = (Get-Date).AddSeconds(40)
+    while ((Get-Date) -lt $deadline) {
+      if (Test-Health $port) { break }
+      if ($server.HasExited) { throw "Phan mem thoat som. Xem logs\pc-app.log" }
+      Start-Sleep -Milliseconds 400
+    }
+    if (-not (Test-Health $port)) { throw "Phan mem khong mo duoc cong $port. Xem logs\pc-app.log" }
   } else {
-    $env:PC_SOFTWARE_OPEN_BROWSER = "1"
+    Write-Log "Phan mem da chay tai $url"
   }
-  $env:PC_SOFTWARE_AUTOSTART = "1"
-  $env:GHIAM_PC_PORT = "$port"
 
-  Write-Log "Dang mo phan mem, moi viec chay tu dong."
-  & $venvPy -m control_plane.pc_app
-  $code = 0
-  if ($null -ne $LASTEXITCODE) { $code = [int]$LASTEXITCODE }
-  if ($code -ne 0) { throw "Phan mem thoat voi ma $code" }
+  if (-not $NoBrowser) { Open-AppWindow $url }
+  Write-Log "Da mo cua so phan mem tai $url"
   exit 0
 } catch {
   Write-Log ("LOI: " + $_.Exception.Message)
