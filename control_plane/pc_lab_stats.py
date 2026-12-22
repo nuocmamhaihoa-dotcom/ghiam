@@ -206,7 +206,7 @@ def inventory_disk(recordings_dir: Path, output_dir: Path, reports: list[dict[st
         "byExt": by_ext,
         "filesPending": pending,
         "filesAnalyzedOnDisk": analyzed_on_disk,
-        "diskFiles": disk_files[:200],
+        "diskFiles": disk_files,
     }
 
 
@@ -479,7 +479,7 @@ def lab_dashboard(
             "objections": dict(sorted(objections.items(), key=lambda item: (-item[1], item[0]))),
             "outcomes": dict(sorted(outcomes.items(), key=lambda item: (-item[1], item[0]))),
         },
-        "recent": [_file_row(report) for report in reports[-max(1, int(recent_limit)) :][::-1]] if reports else [],
+        "recent": [_file_row(report) for report in reports[::-1]] if reports else [],
         "diskFiles": inventory.get("diskFiles") or [],
         "download": {
             "running": bool(download_info.get("running")),

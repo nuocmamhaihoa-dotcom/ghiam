@@ -138,6 +138,7 @@
     }
     .muted { color: var(--muted); font-size: 0.92rem; }
     .path { font-family: ui-monospace, Consolas, monospace; font-size: 0.82rem; word-break: break-all; }
+    button.linkish { background: none; border: 0; color: var(--accent); padding: 0; cursor: pointer; font: inherit; }
     audio { width: 100%; margin-top: 0.5rem; }
     .split { display: grid; grid-template-columns: 1fr 1fr; gap: 0.8rem; }
     @media (max-width: 900px) {
@@ -252,6 +253,18 @@
       <p class="muted">Các chỉ số này chọn file và clip đủ sạch để phát lại hoặc clone giọng sale khi gọi khách sau. Giọng khách không đưa vào kho.</p>
       <div class="stats" id="cloneStats"></div>
       <p class="chips" id="cloneTierChips"></p>
+      <h3>Tái tạo câu từ ghi âm đã phân tích</h3>
+      <p class="muted">Nhập câu nhân viên. Phần mềm ghép clip giọng đã cắt từ các file ghi âm. Nếu chưa khớp clip thì đọc bằng giọng local và chỉnh cao độ theo hồ sơ nhân viên.</p>
+      <form class="form" id="recreateForm">
+        <label>Câu cần tái tạo <input id="recreateText" maxlength="280" placeholder="Dạ em gọi từ cửa hàng, giá trên đơn là..." /></label>
+        <label>Chỉ dùng file này (để trống nếu dùng cả kho) <input id="recreateFile" placeholder="tên file wav" /></label>
+        <button type="submit" class="primary">Tái tạo giọng</button>
+      </form>
+      <p class="status" id="recreateStatus"></p>
+      <div id="recreatePlayer"></div>
+      <h3>Nghiên cứu từng file</h3>
+      <p class="muted">Bấm một file để xem toàn bộ đánh giá: lời thoại, lượt nói, bài học, clip giọng và chỉ số tái tạo.</p>
+      <ul id="researchList" class="jobs"></ul>
       <h3>Tính năng phân tích đã gắn</h3>
       <p class="muted">Tổng hợp từ các phần mềm phân tích cuộc gọi, cộng các phép đo dùng để tái tạo giọng nhân viên.</p>
       <ul id="featureList" class="jobs"></ul>
@@ -394,29 +407,92 @@
       return rows;
     }
 
-    function showDetail(row) {
+    function listLines(items, empty) {
+      if (!items || !items.length) return "<p class=\"muted\">" + esc(empty) + "</p>";
+      return "<ul>" + items.map((item) => "<li>" + item + "</li>").join("") + "</ul>";
+    }
+
+    function renderResearch(data, row) {
+      const box = $("fileDetail");
+      const clone = data.voiceClone || {};
+      const audio = data.audio || {};
+      const intel = data.intel || {};
+      const convo = data.conversation || {};
+      const silence = data.silence || {};
+      const profile = data.voiceProfile || {};
+      const blockers = (clone.blockers || []).join(", ");
+      const turns = (data.turns || []).map((turn) => esc((turn.role || "") + ": " + (turn.text || "")));
+      const lessons = (data.lessons || []).map((lesson) => esc((lesson.kind || "") + " · NV: " + (lesson.agentText || "") + (lesson.customerText ? " · Khách: " + lesson.customerText : "")));
+      const clips = (data.clips || []).map((clip) => {
+        const player = clip.audioUrl ? "<audio controls preload=\"none\" src=\"" + esc(clip.audioUrl) + "\"></audio>" : "";
+        return esc((clip.text || "clip") + " · " + (clip.duration || 0) + "s · điểm " + (clip.quality || 0)) + player;
+      });
+      box.hidden = false;
+      box.innerHTML =
+        "<p><b>" + esc(data.name || row.name) + "</b> · " + esc(data.status || row.status) + (row.sizeLabel ? " · " + esc(row.sizeLabel) : "") + "</p>" +
+        "<p class=\"muted\">" + esc(row.what || "") + "</p>" +
+        "<audio controls preload=\"none\" src=\"/v1/pc/audio/" + encodeURIComponent(row.name) + "\"></audio>" +
+        "<h3>Đánh giá cuộc gọi</h3>" +
+        "<div class=\"stats\">" +
+          stat("Điểm cuộc gọi", intel.score || 0) +
+          stat("Điểm chất lượng", (data.quality || {}).score || 0) +
+          stat("Kết quả", data.outcome || "—") +
+          stat("Cảm xúc", intel.sentiment || "—") +
+          stat("Đường dây", intel.amdLabel || "—") +
+          stat("NV nói", convo.talkRatioAgent || 0) +
+          stat("Khách nói", convo.talkRatioCustomer || 0) +
+          stat("Lượt NV / khách", (convo.agentTurns || 0) + " / " + (convo.customerTurns || 0)) +
+          stat("Tỷ lệ nói", silence.speechRatio || 0) +
+          stat("Im lặng dài nhất", silence.longestSilenceSec || 0) +
+          stat("SNR (dB)", audio.snrDb || 0) +
+          stat("Cao độ (Hz)", audio.pitchHz || 0) +
+          stat("Jitter", audio.jitter || 0) +
+          stat("Shimmer", audio.shimmer || 0) +
+          stat("Chen lời", (data.diarization || {}).bargeInCount || 0) +
+          stat("Chồng tiếng (giây)", (data.diarization || {}).overlapSec || 0) +
+        "</div>" +
+        "<p>Phản đối: " + esc((intel.objectionTopics || []).join(", ") || "không") + "</p>" +
+        "<p>Tín hiệu mua: " + esc((intel.buyingSignals || []).join(", ") || "không") + "</p>" +
+        "<h3>Tái tạo giọng từ file này</h3>" +
+        "<div class=\"stats\">" +
+          stat("Điểm tái tạo", clone.score || 0) +
+          stat("Mức", clone.tier || "—") +
+          stat("Giây NV sạch", clone.cleanAgentSec || 0) +
+          stat("HNR (dB)", clone.hnrDb || 0) +
+          stat("F1 / F2", (clone.formantF1Hz || 0) + " / " + (clone.formantF2Hz || 0)) +
+          stat("Biên độ cao độ", clone.pitchRangeHz || 0) +
+          stat("Clip giữ / loại", (profile.clipCount || 0) + " / " + (profile.rejectedClips || 0)) +
+          stat("Tốc độ nói", profile.speakingRateCharsPerSec || 0) +
+        "</div>" +
+        (blockers ? "<p class=\"muted\">Chưa đủ để tái tạo: " + esc(blockers) + "</p>" : "<p>File này đủ điều kiện đưa vào kho giọng.</p>") +
+        "<button type=\"button\" class=\"primary\" id=\"recreateFromFile\">Tái tạo câu bằng giọng file này</button>" +
+        "<h3>Lời thoại</h3>" +
+        "<pre>" + esc(data.transcript || "Chưa có lời thoại.") + "</pre>" +
+        "<h3>Lượt nói</h3>" + listLines(turns, "Chưa tách được lượt nói.") +
+        "<h3>Bài học</h3>" + listLines(lessons, "Chưa rút được bài học.") +
+        "<h3>Clip giọng nhân viên</h3>" + listLines(clips, "Chưa cắt được clip nhân viên.");
+      const btn = $("recreateFromFile");
+      if (btn) {
+        btn.addEventListener("click", () => {
+          setTab("intel");
+          if ($("recreateFile")) $("recreateFile").value = row.name;
+          if ($("recreateText") && !$("recreateText").value && clone.bestClipText) $("recreateText").value = clone.bestClipText;
+          $("recreateText").focus();
+        });
+      }
+    }
+
+    async function showDetail(row) {
       selectedName = row.name;
       const box = $("fileDetail");
       box.hidden = false;
-      const canPlay = /\.(wav|mp3|m4a|ogg|aac|flac|webm)$/i.test(row.name);
-      const blockers = (row.cloneBlockers || []).join(", ");
-      box.innerHTML =
-        "<p><b>" + esc(row.name) + "</b> · " + esc(row.status) + (row.sizeLabel ? " · " + esc(row.sizeLabel) : "") + "</p>" +
-        "<p class=\"muted\">" + esc(row.what || "") + "</p>" +
-        "<div class=\"stats\">" +
-          stat("Điểm tái tạo giọng", row.cloneScore == null ? "—" : row.cloneScore) +
-          stat("Mức tái tạo", row.cloneTier || "—") +
-          stat("Giây NV sạch", row.cleanAgentSec == null ? "—" : row.cleanAgentSec) +
-          stat("HNR (dB)", row.hnrDb == null ? "—" : row.hnrDb) +
-          stat("F1 / F2 (Hz)", (row.formantF1Hz || "—") + " / " + (row.formantF2Hz || "—")) +
-          stat("Biên độ cao độ (Hz)", row.pitchRangeHz == null ? "—" : row.pitchRangeHz) +
-          stat("Thanh điệu", row.toneKinds == null ? "—" : row.toneKinds + "/6") +
-          stat("Từ đệm", row.fillerRate == null ? "—" : row.fillerRate) +
-          stat("Nghỉ sau câu NV (giây)", row.pauseAfterAgentSec == null ? "—" : row.pauseAfterAgentSec) +
-        "</div>" +
-        (row.bestClipText ? "<p>Clip mẫu: " + esc(row.bestClipText) + "</p>" : "") +
-        (blockers ? "<p class=\"muted\">Chưa đủ để tái tạo: " + esc(blockers) + "</p>" : "") +
-        (canPlay ? "<audio controls preload=\"none\" src=\"/v1/pc/audio/" + encodeURIComponent(row.name) + "\"></audio>" : "");
+      box.innerHTML = "<p class=\"muted\">Đang mở nghiên cứu của " + esc(row.name) + "…</p>";
+      try {
+        const data = await api("/v1/pc/files/" + encodeURIComponent(row.name) + "/research");
+        renderResearch(data, row);
+      } catch (err) {
+        box.innerHTML = "<p><b>" + esc(row.name) + "</b></p><p class=\"muted\">" + esc(err.message || "Chưa có nghiên cứu cho file này.") + "</p>";
+      }
     }
 
     function renderFiles(status) {
@@ -557,6 +633,12 @@
         ].join("");
       }
       if ($("cloneTierChips")) $("cloneTierChips").innerHTML = chips(lab.cloneTiers);
+      if ($("researchList")) {
+        const rows = (lab.recent || []).slice(0, 30);
+        $("researchList").innerHTML = rows.length
+          ? rows.map((row) => "<li><span>✓</span><span><button type=\"button\" class=\"linkish\" data-research=\"" + esc(row.name) + "\">" + esc(row.name) + "</button> — điểm gọi " + esc(row.callScore || 0) + ", tái tạo " + esc(row.cloneTier || "chua_du") + " " + esc(row.cloneScore || 0) + "</span></li>").join("")
+          : "<li>Chưa có file đã phân tích.</li>";
+      }
       const features = [
         "Chép lời tiếng Việt và độ tin",
         "Tách lượt nhân viên / khách",
@@ -675,6 +757,34 @@
       } catch (err) {
         $("connectStatus").textContent = "Chưa lưu được: " + (err && err.message ? err.message : err);
       }
+    });
+    $("recreateForm").addEventListener("submit", async (ev) => {
+      ev.preventDefault();
+      $("recreateStatus").textContent = "Đang tái tạo giọng từ ghi âm đã phân tích…";
+      $("recreatePlayer").innerHTML = "";
+      try {
+        const done = await api("/v1/pc/voice/recreate", {
+          method: "POST",
+          body: JSON.stringify({ text: $("recreateText").value, fileName: $("recreateFile").value }),
+        });
+        if (!done.ok) {
+          $("recreateStatus").textContent = done.reason || "Chưa tái tạo được.";
+          return;
+        }
+        $("recreateStatus").textContent = (done.note ? done.note + " " : "") + "Đã tái tạo bằng " + (done.engine || "clip") + " · khớp " + Math.round(100 * (done.coverage || 0)) + "% · " + (done.clipCount || 0) + " clip nhân viên.";
+        $("recreatePlayer").innerHTML = "<audio controls autoplay src=\"" + esc(done.audioUrl) + "\"></audio>";
+      } catch (err) {
+        $("recreateStatus").textContent = err.message;
+      }
+    });
+    $("researchList").addEventListener("click", (ev) => {
+      const btn = ev.target.closest("[data-research]");
+      if (!btn) return;
+      const name = btn.getAttribute("data-research");
+      const found = mergedFiles(lastStatus).find((item) => item.name === name) || { name: name, status: "đã phân tích" };
+      setTab("files");
+      showDetail(found);
+      renderFiles(lastStatus);
     });
     $("fileRows").addEventListener("click", (ev) => {
       const row = ev.target.closest("tr[data-name]");

@@ -27,6 +27,7 @@ from control_plane.pc_software import (
     save_connect_settings,
     software_jobs,
 )
+from control_plane.pc_file_research import recreate_from_recordings, research_payload
 from control_plane.pc_voice_lab import probe_pc
 
 STATIC_DIR = Path(__file__).resolve().parent / "static"
@@ -70,6 +71,11 @@ app.add_middleware(
 
 class UpdateBody(BaseModel):
     force: bool = Field(default=True)
+
+
+class RecreateBody(BaseModel):
+    text: str = ""
+    fileName: str = ""
 
 
 class ConnectBody(BaseModel):
@@ -165,6 +171,61 @@ def connect_pc(body: ConnectBody) -> dict[str, Any]:
         soft.set_job("hub", ok=bool(soft.hub.get("ok")), detail="đã nối hub" if soft.hub.get("ok") else str(soft.hub.get("reason") or "hub lỗi"))
     started = soft.ingest_now(background=True)
     return {"ok": True, "download": started, "status": soft.snapshot()}
+
+
+def _output_dir() -> Path:
+    soft = engine()
+    cfg = soft.cfg or ensure_config(soft.root)
+    return Path(str(cfg.get("_outputDir") or ""))
+
+
+def _safe_child(folder: Path, name: str) -> Path:
+    safe = Path(name).name
+    if not safe or safe != name:
+        raise HTTPException(status_code=404, detail="file missing")
+    path = folder / safe
+    try:
+        root = folder.resolve()
+        resolved = path.resolve()
+    except OSError as exc:
+        raise HTTPException(status_code=404, detail="file missing") from exc
+    if not resolved.is_file() or not resolved.is_relative_to(root):
+        raise HTTPException(status_code=404, detail="file missing")
+    return resolved
+
+
+@app.get("/v1/pc/files/{name}/research")
+def file_research(name: str) -> dict[str, Any]:
+    payload = research_payload(_output_dir(), name)
+    if not payload.get("ok"):
+        raise HTTPException(status_code=404, detail=str(payload.get("reason") or "chua_phan_tich"))
+    return payload
+
+
+@app.post("/v1/pc/voice/recreate")
+def voice_recreate(body: RecreateBody) -> dict[str, Any]:
+    soft = engine()
+    cfg = soft.cfg or ensure_config(soft.root)
+    recordings = Path(str(cfg.get("_recordingsDir") or ""))
+    return recreate_from_recordings(
+        _output_dir(),
+        body.text,
+        file_name=body.fileName,
+        recordings_dir=recordings,
+        cfg=cfg,
+    )
+
+
+@app.get("/v1/pc/voice/renders/{name}")
+def voice_render_file(name: str) -> FileResponse:
+    path = _safe_child(_output_dir() / "renders", name)
+    return FileResponse(path, media_type="audio/wav", filename=path.name)
+
+
+@app.get("/v1/pc/voice/clips/{name}")
+def voice_clip_file(name: str) -> FileResponse:
+    path = _safe_child(_output_dir() / "call-audio" / "voice", name)
+    return FileResponse(path, media_type="audio/wav", filename=path.name)
 
 
 @app.get("/v1/pc/audio/{name}")
