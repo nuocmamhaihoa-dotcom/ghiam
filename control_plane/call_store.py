@@ -616,12 +616,19 @@ def get_recording(db_path: Path, recording_id: str) -> dict[str, Any] | None:
     return _recording(row)
 
 
-def list_recordings(db_path: Path, limit: int = 200) -> list[dict[str, Any]]:
+def count_recordings(db_path: Path) -> int:
+    init_db(db_path)
+    with connect(db_path) as conn:
+        row = conn.execute("SELECT COUNT(*) AS n FROM call_recordings").fetchone()
+    return int(row["n"] if row is not None else 0)
+
+
+def list_recordings(db_path: Path, limit: int = 200, offset: int = 0) -> list[dict[str, Any]]:
     init_db(db_path)
     with connect(db_path) as conn:
         rows = conn.execute(
-            "SELECT * FROM call_recordings ORDER BY created_at DESC LIMIT ?",
-            (max(1, int(limit)),),
+            "SELECT * FROM call_recordings ORDER BY created_at DESC LIMIT ? OFFSET ?",
+            (max(1, int(limit)), max(0, int(offset))),
         ).fetchall()
     return [_recording(row) for row in rows]
 

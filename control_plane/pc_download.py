@@ -19,9 +19,9 @@ router = APIRouter()
 def _version() -> str:
     path = ROOT / "VERSION"
     if not path.is_file():
-        return "0.6.9"
+        return "0.6.10"
     first = path.read_text(encoding="utf-8").splitlines()
-    return (first[0] if first else "").strip() or "0.6.9"
+    return (first[0] if first else "").strip() or "0.6.10"
 
 
 def _send(path: Path, filename: str, media_type: str) -> FileResponse:

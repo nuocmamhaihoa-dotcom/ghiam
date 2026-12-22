@@ -1,12 +1,12 @@
-Bộ cài Windows — phần mềm PC ghi âm chốt đơn (bản 0.6.9)
+Bộ cài Windows — phần mềm PC ghi âm chốt đơn (bản 0.6.10)
 
 Tải trên VPS:
 http://14.225.198.188:8088/tai/pc.exe
 http://14.225.198.188:8088/tai
 http://14.225.198.188:8088/tai-pc
 
-Cách cập nhật không mất dữ liệu:
-1. Mở phần mềm đang cài.
-2. Bấm Cập nhật phiên bản mới nhất.
-3. Phần mềm tự mở lại. Giữ data, báo cáo, pc-call-lab.json và .env.
-4. Nếu đang cài bằng bộ cài cũ và gặp lỗi ghi file, hủy bộ cài đó rồi chạy bản 0.6.9.
+Cách lấy đủ ghi âm hai tài khoản ITY:
+1. Cài hoặc cập nhật lên bản 0.6.10.
+2. Mở phần mềm, bấm Tải ghi âm ngay.
+3. Phần mềm kéo hết kho VPS theo từng trang, gồm cả hai tài khoản.
+4. Tab Kết nối có thể lưu cả hai tài khoản ITY để PC tự tải thêm file mới.

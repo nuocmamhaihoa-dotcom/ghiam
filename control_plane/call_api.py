@@ -64,6 +64,7 @@ from control_plane.call_store import (
     latest_outcomes,
     list_dnc,
     list_playbook,
+    count_recordings,
     list_recordings,
     on_dnc,
     overview_counts,
@@ -428,11 +429,12 @@ def calls_recording_audio(recording_id: str, authorization: str | None = Header(
 def calls_recordings(
     authorization: str | None = Header(default=None),
     limit: int = Query(default=200, ge=1, le=20000),
+    offset: int = Query(default=0, ge=0, le=200000),
 ) -> dict[str, Any]:
     _auth(authorization)
     _ready()
-    items = list_recordings(settings.call_db_path, limit=limit)
-    return {"count": len(items), "items": items}
+    items = list_recordings(settings.call_db_path, limit=limit, offset=offset)
+    return {"count": len(items), "total": count_recordings(settings.call_db_path), "offset": offset, "items": items}
 
 
 @router.post("/v1/calls/recordings")

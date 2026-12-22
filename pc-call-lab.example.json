@@ -29,7 +29,7 @@
   "autoDownload": true,
   "watchIntervalSec": 8,
   "downloadIntervalSec": 300,
-  "hubPullLimit": 8000,
+  "hubPullLimit": 20000,
   "pcPort": 8103,
   "openBrowser": true
 }

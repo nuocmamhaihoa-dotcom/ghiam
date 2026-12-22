@@ -476,7 +476,7 @@ def download_from_hub(
     hub_url: str,
     token: str = "",
     *,
-    limit: int = 8000,
+    limit: int = 20000,
     progress: ProgressCb | None = None,
 ) -> dict[str, Any]:
     hub = collapse(hub_url).rstrip("/")
@@ -507,19 +507,43 @@ def download_from_hub(
     timeout = httpx.Timeout(120.0, connect=20.0)
     try:
         with httpx.Client(timeout=timeout, follow_redirects=True) as client:
-            cap = max(1, min(int(limit or 8000), 20000))
-            resp = client.get(f"{hub}/v1/calls/recordings", params={"limit": cap}, headers=headers)
-            if resp.status_code == 401:
-                raise RuntimeError("VPS từ chối vì thiếu mã hubToken — mở tab Kết nối để dán mã")
-            resp.raise_for_status()
-            try:
-                payload = resp.json()
-            except Exception:  # noqa: BLE001
-                payload = {}
-            if not isinstance(payload, dict):
-                payload = {}
-            items = list(payload.get("items") or [])
-            listed = int(payload.get("count") or len(items))
+            cap = max(1, min(int(limit or 20000), 20000))
+            page_size = min(500, cap)
+            items: list[dict[str, Any]] = []
+            seen_ids: set[str] = set()
+            offset = 0
+            total = 0
+            while len(items) < cap:
+                resp = client.get(
+                    f"{hub}/v1/calls/recordings",
+                    params={"limit": page_size, "offset": offset},
+                    headers=headers,
+                )
+                if resp.status_code == 401:
+                    raise RuntimeError("VPS từ chối vì thiếu mã hubToken — mở tab Kết nối để dán mã")
+                resp.raise_for_status()
+                try:
+                    payload = resp.json()
+                except Exception:  # noqa: BLE001
+                    payload = {}
+                if not isinstance(payload, dict):
+                    payload = {}
+                batch = [item for item in list(payload.get("items") or []) if isinstance(item, dict)]
+                total = int(payload.get("total") or payload.get("count") or total or 0)
+                fresh = []
+                for item in batch:
+                    rec_id = collapse(item.get("id") or "")
+                    if not rec_id or rec_id in seen_ids:
+                        continue
+                    seen_ids.add(rec_id)
+                    fresh.append(item)
+                if not fresh:
+                    break
+                items.extend(fresh)
+                if len(batch) < page_size:
+                    break
+                offset += len(batch)
+            listed = total or len(items)
             emit(phase="listing")
             for item in items:
                 rec_id = collapse(item.get("id") or "")
@@ -847,7 +871,7 @@ def ingest_recordings(
             recordings_dir,
             hub,
             token,
-            limit=int(cfg.get("hubPullLimit") or 8000),
+            limit=int(cfg.get("hubPullLimit") or 20000),
             progress=hub_progress,
         )
         _merge_source(state["hub"], pulled)
