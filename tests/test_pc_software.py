@@ -6,6 +6,8 @@ import json
 import os
 import subprocess
 import tempfile
+import threading
+import time
 import unittest
 import zipfile
 from pathlib import Path
@@ -200,6 +202,49 @@ class PcSoftwareTests(unittest.TestCase):
             bad = apply_zip_update(root, pack, expected_version="9.9.9")
             self.assertFalse(bad.get("ok"))
             self.assertEqual(read_version(root), "0.4.0")
+
+    def test_analysis_continues_while_download_is_running(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "pc-call-lab.example.json").write_text(
+                (ROOT / "pc-call-lab.example.json").read_text(encoding="utf-8"),
+                encoding="utf-8",
+            )
+            (root / "VERSION").write_text("0.2.0\n", encoding="utf-8")
+            incoming = root / "data" / "recordings-in"
+            incoming.mkdir(parents=True)
+            wav = incoming / "song-song.wav"
+            subprocess.run(
+                ["ffmpeg", "-y", "-f", "lavfi", "-i", "sine=frequency=180:duration=1.2", "-ac", "1", "-ar", "16000", str(wav)],
+                check=True,
+                capture_output=True,
+            )
+            old = wav.stat().st_mtime - 5
+            os.utime(wav, (old, old))
+            soft = PcSoftware(root=root)
+            soft.cfg = ensure_config(root)
+            started = threading.Event()
+            release = threading.Event()
+
+            def fake_ingest(*_args, **_kwargs):
+                started.set()
+                release.wait(12)
+                return {"ok": True, "downloaded": 0, "skipped": 1, "failed": 0, "listed": 1, "bytes": 0, "sources": ["disk"], "ity": {}, "hub": {}}
+
+            with patch("control_plane.pc_software.ingest_recordings", side_effect=fake_ingest):
+                soft.start_background()
+                self.assertTrue(started.wait(4))
+                deadline = time.time() + 25
+                saw_parallel = False
+                while time.time() < deadline:
+                    lab = soft.refresh_lab()
+                    if soft.downloading and int(lab.get("filesAnalyzed") or 0) >= 1:
+                        saw_parallel = True
+                        break
+                    time.sleep(0.2)
+                soft.stop_watch()
+                release.set()
+            self.assertTrue(saw_parallel)
 
     def test_run_cycle_probes_ffmpeg_without_boot(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:

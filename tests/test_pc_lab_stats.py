@@ -169,6 +169,13 @@ class PcLabStatsTests(unittest.TestCase):
         self.assertEqual(ready["state"], "ready")
         self.assertTrue(ready["downloaded"])
         self.assertTrue(ready["analyzed"])
+        parallel = software_verdict(
+            lab={"filesOnDisk": 4, "filesAnalyzed": 1, "filesPending": 3},
+            download={"running": True, "source": "hub", "current": "a.wav"},
+            busy=True,
+        )
+        self.assertEqual(parallel["state"], "parallel")
+        self.assertIn("song song", parallel["title"])
         blocked = software_verdict(
             lab={"filesOnDisk": 4, "filesAnalyzed": 0, "filesPending": 4},
             pc={"ffmpeg": False},
@@ -186,7 +193,7 @@ class PcLabStatsTests(unittest.TestCase):
             )
             cfg = ensure_config(root)
             self.assertTrue(cfg.get("autoDownload"))
-            self.assertEqual(int(cfg.get("downloadIntervalSec") or 0), 60)
+            self.assertEqual(int(cfg.get("downloadIntervalSec") or 0), 8)
             self.assertEqual(str(cfg.get("ityDirection") or ""), "all")
 
     def test_resolve_hub_token_reads_desk_page(self) -> None:

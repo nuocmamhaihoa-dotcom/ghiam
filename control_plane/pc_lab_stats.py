@@ -761,12 +761,32 @@ def software_verdict(
     next_action = "refresh"
     next_label = "Làm mới"
 
+    if bool(dl.get("running")) and busy:
+        current = collapse(dl.get("current") or "")
+        source = collapse(dl.get("source") or "")
+        detail = "Đang tải và phân tích cùng lúc"
+        if source:
+            detail += f" · tải từ {source}"
+        if current:
+            detail += f" · {current}"
+        detail += f" · đã phân tích {analyzed} · chờ {pending}"
+        return {
+            "state": "parallel",
+            "tone": "warn",
+            "title": "Đang tải và phân tích song song",
+            "detail": detail,
+            "downloaded": True,
+            "analyzed": analyzed > 0,
+            "nextAction": "refresh",
+            "nextLabel": "Đang chạy liên tục",
+        }
     if bool(dl.get("running")):
         current = collapse(dl.get("current") or "")
         source = collapse(dl.get("source") or "")
         detail = "Đang tải về ổ đĩa" + (f" từ {source}" if source else "")
         if current:
             detail += f" · {current}"
+        detail += ". Phân tích vẫn chạy với file đã có trên đĩa."
         return {
             "state": "downloading",
             "tone": "warn",
@@ -774,8 +794,8 @@ def software_verdict(
             "detail": detail,
             "downloaded": True,
             "analyzed": analyzed > 0,
-            "nextAction": "wait",
-            "nextLabel": "Đợi tải xong",
+            "nextAction": "refresh",
+            "nextLabel": "Phân tích song song",
         }
     if busy:
         return {

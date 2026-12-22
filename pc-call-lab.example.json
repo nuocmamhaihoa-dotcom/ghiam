@@ -30,7 +30,8 @@
   "autoUpdate": true,
   "autoDownload": true,
   "watchIntervalSec": 8,
-  "downloadIntervalSec": 60,
+  "downloadIntervalSec": 8,
+  "analyzeBatch": 8,
   "hubPullLimit": 20000,
   "pcPort": 8103,
   "openBrowser": true

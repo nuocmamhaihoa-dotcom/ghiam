@@ -132,9 +132,10 @@ def update(body: UpdateBody | None = None) -> dict[str, Any]:
 
 @app.post("/v1/pc/run-now")
 def run_now() -> dict[str, Any]:
-    engine().ingest_now(background=True)
-    done = engine().run_cycle()
-    return {"ok": bool(done.get("ok")), **done, "status": engine().snapshot()}
+    soft = engine()
+    soft.start_background()
+    started = soft.ingest_now(background=True)
+    return {"ok": True, "download": started, "status": soft.snapshot()}
 
 
 @app.post("/v1/pc/download-now")

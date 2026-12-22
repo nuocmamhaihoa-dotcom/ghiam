@@ -5,6 +5,7 @@ from __future__ import annotations
 import hashlib
 import json
 import os
+import time
 import shutil
 import subprocess
 import uuid
@@ -810,6 +811,7 @@ def run_lab(
     recordings_dir: Path,
     output_dir: Path,
     on_progress: Any = None,
+    batch_limit: int = 0,
 ) -> dict[str, Any]:
     pc = probe_pc()
     if not pc["ffmpeg"] or not pc["ffprobe"]:
@@ -830,6 +832,12 @@ def run_lab(
     jobs: list[tuple[Path, str, str, str, str]] = []
     skipped = 0
     for path in files:
+        try:
+            stat = path.stat()
+        except OSError:
+            continue
+        if stat.st_size < 100 or time.time() - stat.st_mtime < 1.0:
+            continue
         digest = file_sha256(path)
         if digest in seen:
             skipped += 1
@@ -837,6 +845,8 @@ def run_lab(
         meta = sidecar_meta(path)
         transcript = sidecar_transcript(path) or meta.get("transcript") or ""
         jobs.append((path, transcript, meta.get("outcome") or "", meta.get("phone") or "", meta.get("agentId") or agent_id_from_meta(meta, path.name)))
+        if batch_limit and len(jobs) >= batch_limit:
+            break
         if limit and len(jobs) >= limit:
             break
 

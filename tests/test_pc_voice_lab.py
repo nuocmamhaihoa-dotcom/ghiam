@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import os
 import subprocess
 import tempfile
 import unittest
@@ -122,6 +123,8 @@ class PcVoiceLabTests(unittest.TestCase):
             incoming.mkdir()
             wav = incoming / "ity-1.wav"
             _tone_wav(wav)
+            old = wav.stat().st_mtime - 5
+            os.utime(wav, (old, old))
             (incoming / "ity-1.vtt").write_text(VTT, encoding="utf-8")
             (incoming / "ity-1.json").write_text(
                 json.dumps({"phone": "0901234567", "outcome": "interested"}),

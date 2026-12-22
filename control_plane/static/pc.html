@@ -455,7 +455,7 @@
       const listed = n(dl.listed);
       const got = n(dl.downloaded) + n(dl.skipped);
       let line = running
-        ? ("Đang tải về ổ đĩa PC" + (dl.source ? " (" + dl.source + ")" : "") + (dl.current ? " · " + dl.current : "") + "…")
+        ? ("Đang tải về ổ đĩa PC" + (dl.source ? " (" + dl.source + ")" : "") + (dl.current ? " · " + dl.current : "") + " · phân tích chạy song song, không chờ tải xong…")
         : ("Ổ đĩa: " + (lab.filesOnDisk || 0) + " file · " + (lab.bytesOnDiskLabel || "0 B"));
       if (dl.error) line += " · " + dl.error;
       $("downloadLine").textContent = line;

@@ -923,7 +923,13 @@ class PcSoftware:
                         self.set_job("analyze", ok=True, detail=f"đang phân tích {done}/{total} · {name}")
                         self.refresh_lab()
 
-                summary = run_lab(cfg, recordings_dir=recordings, output_dir=output, on_progress=_progress)
+                summary = run_lab(
+                    cfg,
+                    recordings_dir=recordings,
+                    output_dir=output,
+                    on_progress=_progress,
+                    batch_limit=int(cfg.get("analyzeBatch") or 8),
+                )
                 upgraded = backfill_clone_reports(recordings, output, limit=40)
                 if upgraded:
                     self.note(f"Đã đo thêm chỉ số tái tạo giọng cho {upgraded} file cũ.")
@@ -963,49 +969,55 @@ class PcSoftware:
                 pass
             self.busy = False
 
-    def watch_loop(self, interval: float = 8.0) -> None:
-        self.watching = True
-        cfg = self.cfg or ensure_config(self.root)
-        self.cfg = cfg
-        recordings = Path(str(cfg["_recordingsDir"]))
-        seen = load_state(Path(str(cfg["_outputDir"])) / "state.json")
-        self.note("Theo dõi thư mục ghi âm mới.")
-        if cfg.get("autoDownload", True):
-            self.ingest_now(background=True)
-        self.note("Bắt đầu phân tích ngay, không chờ tải xong.")
-        self.run_cycle()
-        seen = load_state(Path(str(cfg["_outputDir"])) / "state.json")
-        last_ingest = time.time()
+    def download_loop(self) -> None:
+        self.note("Luồng tải ghi âm chạy liên tục, không chờ phân tích.")
         while not self.stop.is_set():
             try:
                 cfg = self.cfg or ensure_config(self.root)
-                download_every = min(60.0, max(30.0, float(cfg.get("downloadIntervalSec") or 60)))
-                if (
-                    cfg.get("autoDownload", True)
-                    and not self.downloading
-                    and time.time() - last_ingest >= download_every
-                ):
-                    self.ingest_now(background=True)
-                    last_ingest = time.time()
+                self.cfg = cfg
+                if cfg.get("autoDownload", True) and not self.downloading:
+                    self.ingest_now(background=False)
+            except Exception as exc:  # noqa: BLE001
+                self.note(f"Luồng tải lỗi: {exc}")
+            pause = min(15.0, max(3.0, float((self.cfg or {}).get("downloadIntervalSec") or 8)))
+            self.stop.wait(pause)
+
+    def analyze_loop(self) -> None:
+        self.watching = True
+        self.note("Luồng phân tích chạy liên tục, không chờ tải xong.")
+        while not self.stop.is_set():
+            try:
+                cfg = self.cfg or ensure_config(self.root)
+                self.cfg = cfg
+                recordings = Path(str(cfg["_recordingsDir"]))
+                seen = load_state(Path(str(cfg["_outputDir"])) / "state.json")
                 fresh = scan_new_recordings(recordings, seen)
                 lab = self.refresh_lab()
                 pending = int(lab.get("filesPending") or 0)
                 clone_pending = int(lab.get("clonePending") or 0)
-                if fresh or pending or clone_pending:
+                if fresh or pending or clone_pending or not self.last_summary:
                     if fresh:
-                        self.note(f"Có {len(fresh)} file mới trên đĩa.")
+                        self.note(f"Có {len(fresh)} file mới trên đĩa — phân tích ngay, tải vẫn chạy.")
                     self.run_cycle()
-                    seen = load_state(Path(str(cfg["_outputDir"])) / "state.json")
-                else:
-                    self.refresh_lab()
+                    analyzed_now = int((self.last_summary or {}).get("newRecordings") or 0)
+                    if analyzed_now <= 0:
+                        self.stop.wait(1.0)
+                    continue
+                self.refresh_lab()
             except Exception as exc:  # noqa: BLE001
-                self.note(f"Watcher lỗi: {exc}")
-            self.stop.wait(max(2.0, float(cfg.get("watchIntervalSec") or interval)))
+                self.note(f"Luồng phân tích lỗi: {exc}")
+            self.stop.wait(max(1.0, float((self.cfg or {}).get("watchIntervalSec") or 2)))
         self.watching = False
 
+    def watch_loop(self, interval: float = 8.0) -> None:
+        """Giữ tên cũ: chạy phân tích liên tục. Tải nằm ở luồng riêng."""
+        self.analyze_loop()
+
     def start_background(self) -> None:
-        thread = threading.Thread(target=self.watch_loop, name="pc-watch", daemon=True)
-        thread.start()
+        if self.watching:
+            return
+        threading.Thread(target=self.download_loop, name="pc-download", daemon=True).start()
+        threading.Thread(target=self.analyze_loop, name="pc-analyze", daemon=True).start()
 
     def update_now(self, *, force: bool = True) -> dict[str, Any]:
         cfg = self.cfg or ensure_config(self.root)

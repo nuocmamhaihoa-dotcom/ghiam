@@ -1,4 +1,4 @@
-Bộ cài Windows — phần mềm PC ghi âm chốt đơn (bản 0.6.13)
+Bộ cài Windows — phần mềm PC ghi âm chốt đơn (bản 0.6.14)
 
 Tải trên VPS:
 http://14.225.198.188:8088/tai/pc.exe
