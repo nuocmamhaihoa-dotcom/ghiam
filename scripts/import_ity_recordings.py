@@ -18,12 +18,17 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import ssl
 import sys
 import time
 from pathlib import Path
 from typing import Any
 
 import httpx
+
+# recordingfile.ity.vn không gửi chứng chỉ trung gian, và file chỉ trả WAV khi có header của trang báo cáo.
+ITY_RECORDING_API_KEY = os.environ.get("ITY_RECORDING_API_KEY") or "a687e5de-e579-4da7-9823-4a562bf8d43d"
+ITY_RECORDING_REFERER = "https://cms-report.ity.vn/"
 
 ITY_API = os.environ.get("ITY_API_BASE", "https://be-report.ity.vn/api/v1")
 ITY_LOGIN = f"{ITY_API}/auth/login"
@@ -133,15 +138,32 @@ def hub_upload(
     return resp.json()
 
 
+def ity_ssl_context() -> ssl.SSLContext:
+    ctx = ssl.create_default_context()
+    extra = Path(__file__).resolve().with_name("ity-recording-ca.pem")
+    if extra.is_file():
+        ctx.load_verify_locations(cafile=str(extra))
+    return ctx
+
+
+def ity_client() -> httpx.Client:
+    timeout = httpx.Timeout(120.0, connect=60.0)
+    return httpx.Client(timeout=timeout, follow_redirects=True, verify=ity_ssl_context())
+
+
 def download_audio(client: httpx.Client, url: str, *, retries: int = 4) -> bytes:
     last_exc: Exception | None = None
+    headers = {
+        "x-api-key": ITY_RECORDING_API_KEY,
+        "referer": ITY_RECORDING_REFERER,
+    }
     for attempt in range(max(1, retries)):
         try:
-            resp = client.get(url, timeout=120.0)
+            resp = client.get(url, headers=headers, timeout=120.0)
             resp.raise_for_status()
             data = resp.content
-            if len(data) < 100:
-                raise RuntimeError("file ghi âm quá nhỏ")
+            if len(data) < 100 or data[:4] != b"RIFF":
+                raise RuntimeError("file ghi âm không phải WAV")
             return data
         except Exception as exc:  # noqa: BLE001
             last_exc = exc
@@ -237,7 +259,7 @@ def download_ity_to_folder(
         }
         progress(payload)
 
-    with httpx.Client(timeout=timeout, follow_redirects=True) as client:
+    with ity_client() as client:
         for username, password in accounts:
             token = ity_login(client, username, password)
             page = 1
@@ -531,7 +553,7 @@ def main() -> int:
     timeout = httpx.Timeout(120.0, connect=60.0)
     total_imported = total_skipped = total_failed = 0
 
-    with httpx.Client(timeout=timeout, follow_redirects=True) as client:
+    with ity_client() as client:
         if args.export_manifest:
             for user, pwd in accounts:
                 export_manifest(client, user, pwd, args.export_manifest, args=args)

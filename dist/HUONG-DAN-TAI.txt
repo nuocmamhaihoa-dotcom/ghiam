@@ -1,22 +1,12 @@
-Bộ cài Windows — phần mềm PC ghi âm chốt đơn (bản 0.6.4)
+Bộ cài Windows — phần mềm PC ghi âm chốt đơn (bản 0.6.5)
 
-Tải trên VPS (bấm nút, trang không trắng):
+Tải trên VPS:
 http://14.225.198.188:8088/tai/pc.exe
 http://14.225.198.188:8088/tai
 http://14.225.198.188:8088/tai-pc
 
-Mở trang GitHub này rồi bấm nút mũi tên tải:
-https://github.com/nuocmamhaihoa-dotcom/ghiam/blob/cursor/ai-goi-chot-don-ad8d/dist/ghiam-phan-mem-pc-setup.exe
-
-Cùng file, tên có số bản:
-https://github.com/nuocmamhaihoa-dotcom/ghiam/blob/cursor/ai-goi-chot-don-ad8d/dist/ghiam-phan-mem-pc-setup-0.6.4.exe
-
-Không mở link .exe/.zip raw trên tab — trình duyệt sẽ trắng.
-
 Cách cài:
-1. Chạy ghiam-phan-mem-pc-setup.exe (không cần Administrator). Windows SmartScreen: Keep / Run anyway.
-2. Để tick «Mo phan mem ngay», hoặc mở shortcut «Phan mem PC ghi am» trên Desktop.
-3. Phần mềm mở cửa sổ ứng dụng. Giao diện: http://127.0.0.1:8103/
-4. Tab Kết nối: lưu tài khoản ITY và mã hub, rồi tải ghi âm.
-5. hubUrl mặc định http://14.225.198.188:8088
-6. Nếu không mở được: hộp thoại sẽ hiện các dòng cuối của logs\start-calldesk.log.
+1. Chạy ghiam-phan-mem-pc-setup.exe. SmartScreen: Keep / Run anyway.
+2. Mở shortcut Phan mem PC ghi am.
+3. Tab Kết nối: lưu hai tài khoản ITY rồi bấm Tải ghi âm ngay.
+4. File WAV lưu vào data\recordings-in rồi được phân tích trên PC.
