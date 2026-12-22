@@ -248,8 +248,12 @@
       </div>
       <h3>Câu nhân viên mẫu</h3>
       <ul id="sampleLines"></ul>
+      <h3>Tái tạo giọng nhân viên</h3>
+      <p class="muted">Các chỉ số này chọn file và clip đủ sạch để phát lại hoặc clone giọng sale khi gọi khách sau. Giọng khách không đưa vào kho.</p>
+      <div class="stats" id="cloneStats"></div>
+      <p class="chips" id="cloneTierChips"></p>
       <h3>Tính năng phân tích đã gắn</h3>
-      <p class="muted">Tổng hợp từ các phần mềm phân tích cuộc gọi: chép lời, tách người nói, chấm điểm, phản đối, tín hiệu mua, chất lượng âm, hộp thư, bài học.</p>
+      <p class="muted">Tổng hợp từ các phần mềm phân tích cuộc gọi, cộng các phép đo dùng để tái tạo giọng nhân viên.</p>
       <ul id="featureList" class="jobs"></ul>
     </section>
 
@@ -369,6 +373,19 @@
           outcome: report.outcome || "",
           clips: report.clips,
           lessons: report.lessons,
+          cloneScore: report.cloneScore,
+          cloneTier: report.cloneTier || "",
+          cloneReady: !!report.cloneReady,
+          hnrDb: report.hnrDb,
+          cleanAgentSec: report.cleanAgentSec,
+          formantF1Hz: report.formantF1Hz,
+          formantF2Hz: report.formantF2Hz,
+          pitchRangeHz: report.pitchRangeHz,
+          fillerRate: report.fillerRate,
+          pauseAfterAgentSec: report.pauseAfterAgentSec,
+          toneKinds: report.toneKinds,
+          bestClipText: report.bestClipText || "",
+          cloneBlockers: report.cloneBlockers || [],
           what: report.what || (analyzed ? "đã đo audio" : "chưa phân tích"),
           status: analyzed ? (report.status || "đã phân tích") : "chưa phân tích",
         });
@@ -382,9 +399,23 @@
       const box = $("fileDetail");
       box.hidden = false;
       const canPlay = /\.(wav|mp3|m4a|ogg|aac|flac|webm)$/i.test(row.name);
+      const blockers = (row.cloneBlockers || []).join(", ");
       box.innerHTML =
         "<p><b>" + esc(row.name) + "</b> · " + esc(row.status) + (row.sizeLabel ? " · " + esc(row.sizeLabel) : "") + "</p>" +
         "<p class=\"muted\">" + esc(row.what || "") + "</p>" +
+        "<div class=\"stats\">" +
+          stat("Điểm tái tạo giọng", row.cloneScore == null ? "—" : row.cloneScore) +
+          stat("Mức tái tạo", row.cloneTier || "—") +
+          stat("Giây NV sạch", row.cleanAgentSec == null ? "—" : row.cleanAgentSec) +
+          stat("HNR (dB)", row.hnrDb == null ? "—" : row.hnrDb) +
+          stat("F1 / F2 (Hz)", (row.formantF1Hz || "—") + " / " + (row.formantF2Hz || "—")) +
+          stat("Biên độ cao độ (Hz)", row.pitchRangeHz == null ? "—" : row.pitchRangeHz) +
+          stat("Thanh điệu", row.toneKinds == null ? "—" : row.toneKinds + "/6") +
+          stat("Từ đệm", row.fillerRate == null ? "—" : row.fillerRate) +
+          stat("Nghỉ sau câu NV (giây)", row.pauseAfterAgentSec == null ? "—" : row.pauseAfterAgentSec) +
+        "</div>" +
+        (row.bestClipText ? "<p>Clip mẫu: " + esc(row.bestClipText) + "</p>" : "") +
+        (blockers ? "<p class=\"muted\">Chưa đủ để tái tạo: " + esc(blockers) + "</p>" : "") +
         (canPlay ? "<audio controls preload=\"none\" src=\"/v1/pc/audio/" + encodeURIComponent(row.name) + "\"></audio>" : "");
     }
 
@@ -488,6 +519,13 @@
         stat("Chen lời", lab.bargeInTotal || 0),
         stat("Chồng tiếng (giây)", lab.overlapSecTotal || 0),
         stat("Độ tin chép lời", lab.avgSttConfidence || 0),
+        stat("Điểm tái tạo giọng TB", lab.avgCloneScore || 0),
+        stat("File đủ tái tạo", lab.cloneReadyFiles || 0),
+        stat("Giây NV sạch", lab.cleanAgentSec || 0),
+        stat("HNR TB (dB)", lab.avgHnrDb || 0),
+        stat("Biên độ cao độ TB", lab.avgPitchRangeHz || 0),
+        stat("File băng điện thoại", lab.telephonyFiles || 0),
+        stat("Chờ đo tái tạo", lab.clonePending || 0),
       ].join("");
       const pc = status.pc || {};
       $("machineStats").innerHTML = [
@@ -507,6 +545,18 @@
       $("objChips").innerHTML = chips(lab.objections);
       $("amdChips").innerHTML = chips(lab.amd);
       $("sentimentChips").innerHTML = chips(lab.sentiment);
+      if ($("cloneStats")) {
+        $("cloneStats").innerHTML = [
+          stat("Điểm tái tạo TB", lab.avgCloneScore || 0),
+          stat("File sẵn sàng", lab.cloneReadyFiles || 0),
+          stat("Giây NV sạch", lab.cleanAgentSec || 0),
+          stat("HNR TB (dB)", lab.avgHnrDb || 0),
+          stat("Biên độ cao độ TB (Hz)", lab.avgPitchRangeHz || 0),
+          stat("Băng điện thoại", lab.telephonyFiles || 0),
+          stat("Còn chờ đo", lab.clonePending || 0),
+        ].join("");
+      }
+      if ($("cloneTierChips")) $("cloneTierChips").innerHTML = chips(lab.cloneTiers);
       const features = [
         "Chép lời tiếng Việt và độ tin",
         "Tách lượt nhân viên / khách",
@@ -520,6 +570,12 @@
         "Cắt clip giọng nhân viên, không lấy giọng khách",
         "Che số điện thoại trước khi lưu bài học",
         "Chặn câu tự giảm giá",
+        "HNR, formant F1/F2, biên độ cao độ",
+        "Độ nghiêng phổ, băng thông dùng được, đuôi vang",
+        "Giây giọng nhân viên sạch và clip mẫu tốt nhất",
+        "Đủ 6 thanh tiếng Việt trong câu nhân viên",
+        "Từ đệm, nhịp nghỉ sau câu nhân viên",
+        "Điểm và mức tái tạo: chưa đủ, instant, studio",
       ];
       if ($("featureList")) {
         $("featureList").innerHTML = features.map((line) => "<li><span>✓</span><span>" + esc(line) + "</span></li>").join("");

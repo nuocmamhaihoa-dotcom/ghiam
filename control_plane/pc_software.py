@@ -31,6 +31,7 @@ from control_plane.pc_voice_lab import (
     load_config,
     load_state,
     probe_pc,
+    backfill_clone_reports,
     run_lab,
     sync_reports_to_hub,
 )
@@ -923,6 +924,9 @@ class PcSoftware:
                         self.refresh_lab()
 
                 summary = run_lab(cfg, recordings_dir=recordings, output_dir=output, on_progress=_progress)
+                upgraded = backfill_clone_reports(recordings, output, limit=40)
+                if upgraded:
+                    self.note(f"Đã đo thêm chỉ số tái tạo giọng cho {upgraded} file cũ.")
                 self.last_summary = summary
                 self.refresh_lab()
                 lab = self.lab or {}
@@ -986,7 +990,8 @@ class PcSoftware:
                 fresh = scan_new_recordings(recordings, seen)
                 lab = self.refresh_lab()
                 pending = int(lab.get("filesPending") or 0)
-                if fresh or pending:
+                clone_pending = int(lab.get("clonePending") or 0)
+                if fresh or pending or clone_pending:
                     if fresh:
                         self.note(f"Có {len(fresh)} file mới trên đĩa.")
                     self.run_cycle()

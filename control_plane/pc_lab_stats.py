@@ -14,6 +14,7 @@ import httpx
 
 from control_plane.call_close import AUDIO_SUFFIXES
 from control_plane.customers import collapse
+from control_plane.pc_voice_clone import clone_profile
 from control_plane.pc_voice_lab import collect_audio_files, load_saved_reports, load_state
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -240,6 +241,9 @@ def _what_learned(report: dict[str, Any]) -> str:
     signals = intel.get("buyingSignals") or []
     if signals:
         parts.append(f"{len(signals)} tín hiệu mua")
+    clone = report.get("voiceClone") if isinstance(report.get("voiceClone"), dict) else {}
+    if clone:
+        parts.append("tái tạo " + str(clone.get("tier") or "chua_du") + " · điểm " + str(clone.get("score") or 0))
     return " · ".join(parts) or "đã đo audio"
 
 
@@ -251,6 +255,9 @@ def _file_row(report: dict[str, Any]) -> dict[str, Any]:
     intel = report.get("intel") if isinstance(report.get("intel"), dict) else {}
     quality = report.get("quality") if isinstance(report.get("quality"), dict) else {}
     profile = report.get("voiceProfile") if isinstance(report.get("voiceProfile"), dict) else {}
+    clone = report.get("voiceClone") if isinstance(report.get("voiceClone"), dict) else {}
+    if not clone:
+        clone = clone_profile(report)
     lessons = list(report.get("lessons") or [])
     clips = list(report.get("clips") or [])
     duration = float(file_info.get("durationSec") or 0)
@@ -276,7 +283,20 @@ def _file_row(report: dict[str, Any]) -> dict[str, Any]:
         "speechRatio": round(float(silence.get("speechRatio") or 0), 3),
         "agentTurns": int(convo.get("agentTurns") or 0),
         "customerTurns": int(convo.get("customerTurns") or 0),
-        "what": _what_learned(report),
+        "cloneScore": int(clone.get("score") or 0),
+        "cloneTier": clone.get("tier") or "",
+        "cloneReady": bool(clone.get("ready")),
+        "hnrDb": clone.get("hnrDb") or 0,
+        "cleanAgentSec": clone.get("cleanAgentSec") or 0,
+        "formantF1Hz": clone.get("formantF1Hz") or 0,
+        "formantF2Hz": clone.get("formantF2Hz") or 0,
+        "pitchRangeHz": clone.get("pitchRangeHz") or 0,
+        "fillerRate": clone.get("fillerRate") or 0,
+        "pauseAfterAgentSec": clone.get("pauseAfterAgentSec") or 0,
+        "toneKinds": clone.get("toneKinds") or 0,
+        "bestClipText": clone.get("bestClipText") or "",
+        "cloneBlockers": list(clone.get("blockers") or []),
+        "what": _what_learned({**report, "voiceClone": clone}),
     }
 
 
@@ -285,7 +305,7 @@ def lab_dashboard(
     output_dir: Path,
     *,
     download: dict[str, Any] | None = None,
-    recent_limit: int = 40,
+    recent_limit: int = 200,
 ) -> dict[str, Any]:
     reports = load_saved_reports(output_dir)
     inventory = inventory_disk(recordings_dir, output_dir, reports=reports)
@@ -336,6 +356,14 @@ def lab_dashboard(
     buying = 0
     unanswered = 0
     ready = 0
+    clone_scores: list[float] = []
+    hnr_values: list[float] = []
+    pitch_ranges: list[float] = []
+    clean_agent_sec = 0.0
+    clone_ready = 0
+    clone_pending = 0
+    telephony_files = 0
+    clone_tiers: dict[str, int] = {}
     for report in reports:
         if report.get("status") == "ready":
             ready += 1
@@ -362,6 +390,22 @@ def lab_dashboard(
             if line and line not in seen_lines and len(sample_lines) < 8:
                 seen_lines.add(line)
                 sample_lines.append(line[:180])
+        clone = report.get("voiceClone") if isinstance(report.get("voiceClone"), dict) else {}
+        if not clone.get("measured"):
+            clone_pending += 1
+            if not clone:
+                clone = clone_profile(report)
+        clone_scores.append(float(clone.get("score") or 0))
+        if clone.get("hnrDb"):
+            hnr_values.append(float(clone.get("hnrDb") or 0))
+        if clone.get("pitchRangeHz"):
+            pitch_ranges.append(float(clone.get("pitchRangeHz") or 0))
+        clean_agent_sec += float(clone.get("cleanAgentSec") or 0)
+        if clone.get("ready"):
+            clone_ready += 1
+        if clone.get("telephonyBand"):
+            telephony_files += 1
+        _bump(clone_tiers, str(clone.get("tier") or "chua_du"))
     files_analyzed = int(inventory.get("filesAnalyzedOnDisk") or 0)
     files_pending = int(inventory.get("filesPending") or 0)
     reports_count = len(reports)
@@ -413,6 +457,14 @@ def lab_dashboard(
         "transcriptFiles": with_transcript,
         "buyingSignals": buying,
         "unansweredQuestions": unanswered,
+        "avgCloneScore": _avg(clone_scores),
+        "avgHnrDb": _avg(hnr_values),
+        "avgPitchRangeHz": _avg(pitch_ranges),
+        "cleanAgentSec": round(clean_agent_sec, 1),
+        "cloneReadyFiles": clone_ready,
+        "clonePending": clone_pending,
+        "telephonyFiles": telephony_files,
+        "cloneTiers": dict(sorted(clone_tiers.items(), key=lambda item: (-item[1], item[0]))),
         "outcomes": dict(sorted(outcomes.items(), key=lambda item: (-item[1], item[0]))),
         "objections": dict(sorted(objections.items(), key=lambda item: (-item[1], item[0]))),
         "lessonKinds": dict(sorted(lesson_kinds.items(), key=lambda item: (-item[1], item[0]))),

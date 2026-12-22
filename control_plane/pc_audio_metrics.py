@@ -429,6 +429,206 @@ def stereo_profile(path: Path, sample_rate: int = SAMPLE_RATE) -> dict[str, Any]
     return profile
 
 
+def _levinson(autocorr: np.ndarray, order: int) -> np.ndarray:
+    coeffs = np.zeros(order + 1, dtype=np.float64)
+    coeffs[0] = 1.0
+    error = float(autocorr[0]) if autocorr.size else 0.0
+    if error <= 1e-12:
+        return coeffs
+    for index in range(1, order + 1):
+        acc = float(autocorr[index])
+        for lag in range(1, index):
+            acc += float(coeffs[lag]) * float(autocorr[index - lag])
+        reflection = -acc / error
+        updated = coeffs.copy()
+        for lag in range(1, index):
+            updated[lag] = coeffs[lag] + reflection * coeffs[index - lag]
+        updated[index] = reflection
+        coeffs = updated
+        error *= 1.0 - reflection * reflection
+        if error <= 1e-12:
+            break
+    return coeffs
+
+
+def estimate_formants(samples: np.ndarray, sample_rate: int = SAMPLE_RATE) -> dict[str, float]:
+    """Ước lượng F1/F2 bằng LPC trên đoạn hữu thanh giữa file."""
+    mono = mono_mix(samples)
+    empty = {"formantF1Hz": 0.0, "formantF2Hz": 0.0}
+    if mono.size < sample_rate // 5:
+        return empty
+    frame = min(mono.size, int(0.045 * sample_rate))
+    start = max(0, (mono.size - frame) // 2)
+    chunk = mono[start : start + frame].astype(np.float64)
+    if float(np.sqrt(np.mean(np.square(chunk)))) < 0.015:
+        return empty
+    chunk = np.append(chunk[0], chunk[1:] - 0.97 * chunk[:-1])
+    chunk = chunk * np.hanning(chunk.size)
+    order = min(18, max(8, sample_rate // 1000 + 2))
+    autocorr = np.correlate(chunk, chunk, mode="full")[chunk.size - 1 : chunk.size + order]
+    if autocorr.size < order + 1 or autocorr[0] <= 1e-9:
+        return empty
+    coeffs = _levinson(autocorr, order)
+    roots = np.roots(coeffs)
+    freqs: list[float] = []
+    for root in roots:
+        if np.imag(root) <= 0.01:
+            continue
+        hz = float(np.angle(root) * sample_rate / (2.0 * np.pi))
+        if 90.0 <= hz <= min(5000.0, sample_rate / 2.0 - 50.0):
+            freqs.append(hz)
+    freqs.sort()
+    picked: list[float] = []
+    for hz in freqs:
+        if hz < 250:
+            continue
+        if picked and hz - picked[-1] < 250:
+            continue
+        picked.append(hz)
+        if len(picked) == 2:
+            break
+    return {
+        "formantF1Hz": round(picked[0], 1) if picked else 0.0,
+        "formantF2Hz": round(picked[1], 1) if len(picked) > 1 else 0.0,
+    }
+
+
+def hnr_db(samples: np.ndarray, sample_rate: int = SAMPLE_RATE) -> float:
+    """Tỷ lệ hài trên nhiễu. Giọng rõ cho điểm cao hơn giọng rè."""
+    mono = mono_mix(samples)
+    if mono.size < sample_rate // 5:
+        return 0.0
+    frame = int(0.04 * sample_rate)
+    hop = int(0.02 * sample_rate)
+    min_lag = max(2, int(sample_rate / 400))
+    max_lag = min(frame - 2, int(sample_rate / 70))
+    scores: list[float] = []
+    for start in range(0, max(1, mono.size - frame), hop):
+        window = mono[start : start + frame]
+        if window.size < frame:
+            break
+        if float(np.sqrt(np.mean(np.square(window)))) < 0.02:
+            continue
+        window = window - float(np.mean(window))
+        corr = np.correlate(window, window, mode="full")[frame - 1 :]
+        if corr[0] <= 1e-9:
+            continue
+        region = corr[min_lag:max_lag]
+        if region.size == 0:
+            continue
+        peak = float(np.max(region)) / float(corr[0])
+        peak = min(0.999, max(0.0, peak))
+        if peak < 0.3:
+            continue
+        scores.append(10.0 * float(np.log10(peak / (1.0 - peak))))
+    if not scores:
+        return 0.0
+    return round(float(np.median(scores)), 2)
+
+
+def pitch_range_stats(samples: np.ndarray, sample_rate: int = SAMPLE_RATE) -> dict[str, float]:
+    track = pitch_track(samples, sample_rate)
+    if len(track) < 3:
+        return {"pitchMinHz": 0.0, "pitchMaxHz": 0.0, "pitchRangeHz": 0.0}
+    arr = np.array(track, dtype=np.float64)
+    low = float(np.percentile(arr, 10))
+    high = float(np.percentile(arr, 90))
+    return {
+        "pitchMinHz": round(low, 1),
+        "pitchMaxHz": round(high, 1),
+        "pitchRangeHz": round(max(0.0, high - low), 1),
+    }
+
+
+def spectral_tilt_db(samples: np.ndarray, sample_rate: int = SAMPLE_RATE) -> float:
+    mono = mono_mix(samples)
+    if mono.size < 512:
+        return 0.0
+    frame = 512
+    window = np.hanning(frame)
+    freqs = np.fft.rfftfreq(frame, 1.0 / sample_rate)
+    tilts: list[float] = []
+    for start in range(0, mono.size - frame, 256):
+        chunk = mono[start : start + frame] * window
+        if float(np.sqrt(np.mean(np.square(chunk)))) < 0.015:
+            continue
+        mag = np.abs(np.fft.rfft(chunk)) + 1e-9
+        low = mag[(freqs >= 300) & (freqs <= 1000)]
+        high = mag[(freqs >= 2000) & (freqs <= 4000)]
+        if low.size == 0 or high.size == 0:
+            continue
+        tilts.append(20.0 * float(np.log10(float(np.mean(low)) / float(np.mean(high)))))
+    if not tilts:
+        return 0.0
+    return round(float(np.median(tilts)), 2)
+
+
+def usable_bandwidth_hz(samples: np.ndarray, sample_rate: int = SAMPLE_RATE) -> float:
+    mono = mono_mix(samples)
+    if mono.size < 512:
+        return 0.0
+    frame = 512
+    window = np.hanning(frame)
+    freqs = np.fft.rfftfreq(frame, 1.0 / sample_rate)
+    edges: list[float] = []
+    for start in range(0, mono.size - frame, 256):
+        chunk = mono[start : start + frame] * window
+        if float(np.sqrt(np.mean(np.square(chunk)))) < 0.015:
+            continue
+        mag = np.abs(np.fft.rfft(chunk))
+        total = float(np.sum(mag)) + 1e-9
+        cumsum = np.cumsum(mag)
+        idx = int(np.searchsorted(cumsum, 0.95 * total))
+        edges.append(float(freqs[min(idx, freqs.size - 1)]))
+    if not edges:
+        return 0.0
+    return round(float(np.median(edges)), 1)
+
+
+def reverb_tail_sec(
+    samples: np.ndarray,
+    segments: list[tuple[float, float]],
+    sample_rate: int = SAMPLE_RATE,
+) -> float:
+    """Giây để năng lượng giảm sau đoạn nói cuối. Vang dài làm clone bị đục."""
+    mono = mono_mix(samples)
+    if mono.size == 0 or not segments:
+        return 0.0
+    end = max(item[1] for item in segments)
+    start_i = min(mono.size - 1, max(0, int(end * sample_rate)))
+    tail = mono[start_i:]
+    if tail.size < sample_rate // 20:
+        return 0.0
+    rms = frame_rms(tail, sample_rate, 20, 10)
+    if rms.size < 3:
+        return 0.0
+    peak = float(np.max(rms[: max(1, rms.size // 4)])) + 1e-9
+    target = peak * 0.1
+    for index, value in enumerate(rms):
+        if float(value) <= target:
+            return round(index * 0.01, 3)
+    return round(rms.size * 0.01, 3)
+
+
+def voice_timbre_metrics(
+    samples: np.ndarray,
+    segments: list[tuple[float, float]] | None = None,
+    sample_rate: int = SAMPLE_RATE,
+) -> dict[str, float]:
+    formants = estimate_formants(samples, sample_rate)
+    pitch = pitch_range_stats(samples, sample_rate)
+    bandwidth = usable_bandwidth_hz(samples, sample_rate)
+    return {
+        "hnrDb": hnr_db(samples, sample_rate),
+        **formants,
+        **pitch,
+        "spectralTiltDb": spectral_tilt_db(samples, sample_rate),
+        "usableBandwidthHz": bandwidth,
+        "telephonyBand": 1.0 if 0 < bandwidth <= 4200 else 0.0,
+        "reverbTailSec": reverb_tail_sec(samples, segments or [], sample_rate),
+    }
+
+
 def clip_quality(metrics: dict[str, Any], duration: float, text: str) -> int:
     score = 0
     if 0.55 <= duration <= 8.5:

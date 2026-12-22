@@ -29,6 +29,7 @@ Nhóm tham khảo:
 | Kho giọng | Clip nhân viên đạt SNR, loại clip kém, không cắt giọng khách |
 | Che dữ liệu | Che số điện thoại trước khi lưu bài học |
 | Tự phân tích 100% file mới | File trên đĩa được phân tích, không lấy mẫu |
+| Tái tạo giọng nhân viên | HNR, F1/F2, biên độ cao độ, nghiêng phổ, băng thông, đuôi vang, giây NV sạch, thanh điệu, từ đệm, nhịp nghỉ, điểm và mức instant/studio |
 
 ## Cần model hoặc duyệt thêm
 

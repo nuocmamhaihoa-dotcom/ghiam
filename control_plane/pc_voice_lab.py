@@ -48,6 +48,7 @@ from control_plane.pc_audio_metrics import (
 )
 from control_plane.pc_call_intel import score_call
 from control_plane.pc_report import write_html_report
+from control_plane.pc_voice_clone import clone_profile
 from control_plane.voice_bank import agent_id_from_meta, normalize_clip, write_voice_bank
 from control_plane.voice_clean import clean_audio
 from control_plane.voice_diarize import assign_roles_from_diarization, diarize_file
@@ -609,9 +610,39 @@ def analyze_one(
     }
     report["intel"] = score_call(report)
     report = enrich_report(report, audio_path=audio_path, cfg=cfg, voice_dir=voice_dir)
+    report["voiceClone"] = clone_profile(report, audio_path)
     if cleaned.is_file():
         cleaned.unlink(missing_ok=True)
     return report
+
+
+def backfill_clone_reports(recordings_dir: Path, output_dir: Path, *, limit: int = 40) -> int:
+    """Đo thêm chỉ số tái tạo giọng cho báo cáo cũ, không chép lời lại."""
+    reports_dir = output_dir / "reports"
+    if not reports_dir.is_dir():
+        return 0
+    files = {path.name: path for path in collect_audio_files(recordings_dir)}
+    done = 0
+    for path in sorted(reports_dir.glob("*.json")):
+        if done >= max(1, limit):
+            break
+        try:
+            report = json.loads(path.read_text(encoding="utf-8"))
+        except json.JSONDecodeError:
+            continue
+        if not isinstance(report, dict):
+            continue
+        current = report.get("voiceClone") if isinstance(report.get("voiceClone"), dict) else {}
+        if current.get("measured"):
+            continue
+        name = str((report.get("file") or {}).get("originalName") or "")
+        audio = files.get(name)
+        if audio is None:
+            continue
+        report["voiceClone"] = clone_profile(report, audio)
+        path.write_text(json.dumps(report, ensure_ascii=False, indent=2), encoding="utf-8")
+        done += 1
+    return done
 
 
 def collect_audio_files(folder: Path) -> list[Path]:

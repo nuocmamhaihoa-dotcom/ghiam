@@ -149,6 +149,22 @@ Khi khách nói giá cao / đắt / mắc, bài học gắn `kind = objection`. 
 
 Giọng khách không được cắt vào kho phát lại.
 
+### 1.8b Chỉ số để tái tạo giọng gọi lại
+
+| Thông số | Ý nghĩa | Dùng khi gọi |
+| --- | --- | --- |
+| `hnrDb` | Hài trên nhiễu | Giọng rõ mới đưa vào mẫu clone |
+| `formantF1Hz` / `formantF2Hz` | Cộng hưởng nguyên âm | Giữ chất giọng khi ghép câu |
+| `pitchRangeHz` | Biên độ cao độ | Chỉnh ngữ điệu TTS theo nhân viên |
+| `spectralTiltDb` | Độ sáng / tối của giọng | Chọn clip cùng màu âm |
+| `usableBandwidthHz` | Băng thông còn năng lượng | File tổng đài thường hẹp, xuất 8 kHz |
+| `reverbTailSec` | Đuôi vang sau câu | Loại phòng vang |
+| `cleanAgentSec` | Giây clip nhân viên đã giữ | Dưới 3 giây thì chưa clone |
+| `toneKinds` | Số thanh điệu có trong câu NV | Thiếu thanh thì giọng đọc sai tiếng Việt |
+| `fillerRate` | Tỷ lệ từ đệm | Bỏ câu nhiều à, ừ khi làm mẫu |
+| `pauseAfterAgentSec` | Nghỉ sau câu nhân viên | Chỉnh nhịp chờ khách |
+| `voiceClone.score` / `tier` | Điểm và mức `chua_du` / `instant` / `studio` | Chỉ dùng file `ready` để tái tạo |
+
 ### 1.9 Kết quả cuộc gọi và tín hiệu đường dây
 
 Mã outcome đang dùng: `interested`, `ordered`, `confirmed`, `declined`, `callback`, `no_answer`, `voicemail`, `busy`, `stopped`, `handoff`.
