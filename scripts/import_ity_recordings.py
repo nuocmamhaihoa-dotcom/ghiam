@@ -151,6 +151,10 @@ def ity_client() -> httpx.Client:
     return httpx.Client(timeout=timeout, follow_redirects=True, verify=ity_ssl_context())
 
 
+class EmptyRecording(RuntimeError):
+    """ITY trả WAV 44 byte, chỉ có header, không có mẫu âm thanh."""
+
+
 def download_audio(client: httpx.Client, url: str, *, retries: int = 4) -> bytes:
     last_exc: Exception | None = None
     headers = {
@@ -162,9 +166,13 @@ def download_audio(client: httpx.Client, url: str, *, retries: int = 4) -> bytes
             resp = client.get(url, headers=headers, timeout=120.0)
             resp.raise_for_status()
             data = resp.content
+            if data[:4] == b"RIFF" and len(data) <= 44:
+                raise EmptyRecording("ITY trả file ghi âm trống, không có tiếng")
             if len(data) < 100 or data[:4] != b"RIFF":
                 raise RuntimeError("file ghi âm không phải WAV")
             return data
+        except EmptyRecording:
+            raise
         except Exception as exc:  # noqa: BLE001
             last_exc = exc
             time.sleep(min(30, 2**attempt))
@@ -236,7 +244,7 @@ def download_ity_to_folder(
     folder.mkdir(parents=True, exist_ok=True)
     state_path = folder / "ity_download_state.json"
     state = load_state(state_path)
-    imported = skipped = failed = 0
+    imported = skipped = failed = empty = 0
     listed = 0
     total_bytes = 0
     timeout = httpx.Timeout(120.0, connect=60.0)
@@ -253,6 +261,7 @@ def download_ity_to_folder(
             "imported": imported,
             "skipped": skipped,
             "failed": failed,
+            "empty": empty,
             "bytes": total_bytes,
             "current": current,
             "total": listed or total,
@@ -296,6 +305,7 @@ def download_ity_to_folder(
                             "downloaded": imported,
                             "skipped": skipped,
                             "failed": failed,
+                            "empty": empty,
                             "total": listed or total,
                             "listed": listed or total,
                             "bytes": total_bytes,
@@ -323,6 +333,11 @@ def download_ity_to_folder(
                         imported += 1
                         print(f"[{username}] lưu {dest.name} ({len(audio)} bytes)", flush=True)
                         emit(current=dest.name, total=total)
+                    except EmptyRecording:
+                        empty += 1
+                        state.add(uid)
+                        print(f"[{username}] bỏ qua {uid}: ghi âm trống", flush=True)
+                        emit(current=uid, total=total)
                     except Exception as exc:  # noqa: BLE001
                         failed += 1
                         print(f"[{username}] ! {uid}: {exc}", file=sys.stderr, flush=True)
@@ -339,6 +354,7 @@ def download_ity_to_folder(
         "downloaded": imported,
         "skipped": skipped,
         "failed": failed,
+        "empty": empty,
         "total": listed,
         "listed": listed,
         "bytes": total_bytes,
@@ -407,6 +423,10 @@ def import_account(
                         headers=_hub_headers(),
                         timeout=120,
                     )
+            except EmptyRecording:
+                skipped += 1
+                state.add(uid)
+                print(f"[{username}] bỏ qua {uid}: ghi âm trống", flush=True)
             except Exception as exc:  # noqa: BLE001 — log và tiếp tục batch
                 failed += 1
                 print(f"[{username}] ! {uid}: {exc}", file=sys.stderr, flush=True)
@@ -506,6 +526,10 @@ def import_from_manifest(client: httpx.Client, manifest: Path, state: set[str], 
             imported += 1
             rid = rec.get("id") or ""
             print(f"manifest + {uid} -> {rid} ({len(audio)} bytes)", flush=True)
+        except EmptyRecording:
+            skipped += 1
+            state.add(uid)
+            print(f"manifest bỏ qua {uid}: ghi âm trống", flush=True)
         except Exception as exc:  # noqa: BLE001
             failed += 1
             print(f"manifest ! {uid}: {exc}", file=sys.stderr, flush=True)

@@ -17,6 +17,8 @@ load_state = _mod.load_state
 parse_accounts_file = _mod.parse_accounts_file
 save_state = _mod.save_state
 accounts_from_env = _mod.accounts_from_env
+EmptyRecording = _mod.EmptyRecording
+download_audio = _mod.download_audio
 
 
 class ImportItyHelpers(unittest.TestCase):
@@ -63,6 +65,27 @@ class ImportItyHelpers(unittest.TestCase):
                     os.environ.pop(key, None)
                 else:
                     os.environ[key] = value
+
+    def test_empty_wav_is_not_retried(self) -> None:
+        class FakeResponse:
+            status_code = 200
+            content = b"RIFF" + b"\x00" * 40
+
+            def raise_for_status(self) -> None:
+                return None
+
+        class FakeClient:
+            def __init__(self) -> None:
+                self.calls = 0
+
+            def get(self, url: str, headers: dict | None = None, timeout: float = 0) -> FakeResponse:
+                self.calls += 1
+                return FakeResponse()
+
+        client = FakeClient()
+        with self.assertRaises(EmptyRecording):
+            download_audio(client, "https://recordingfile.ity.vn/records/", retries=4)  # type: ignore[arg-type]
+        self.assertEqual(client.calls, 1)
 
 
 if __name__ == "__main__":
