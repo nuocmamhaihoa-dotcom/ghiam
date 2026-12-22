@@ -282,17 +282,36 @@ def connect_hub(hub_url: str, token: str = "") -> dict[str, Any]:
     if not hub:
         return {"ok": False, "reason": "no_hub", "version": ""}
     headers = {"Authorization": f"Bearer {token}"} if token else {}
+    version = ""
+    status = 0
+    reason = ""
     try:
         resp = httpx.get(f"{hub}/health", headers=headers, timeout=8.0)
+        status = resp.status_code
         body = resp.json() if resp.headers.get("content-type", "").startswith("application/json") else {}
-        return {
-            "ok": resp.status_code < 400,
-            "status": resp.status_code,
-            "version": str(body.get("softwareVersion") or body.get("version") or ""),
-            "desk": hub + "/",
-        }
+        version = str(body.get("softwareVersion") or body.get("version") or "")
+        if resp.status_code >= 400:
+            reason = f"health_{resp.status_code}"
     except Exception as exc:  # noqa: BLE001
-        return {"ok": False, "reason": str(exc)[:200], "version": ""}
+        reason = str(exc)[:200]
+    if not version:
+        try:
+            info = httpx.get(f"{hub}/v1/pc/software", headers=headers, timeout=8.0)
+            if info.status_code < 400:
+                payload = info.json() if info.headers.get("content-type", "").startswith("application/json") else {}
+                version = str(payload.get("version") or "")
+                status = info.status_code
+                reason = ""
+        except Exception as exc:  # noqa: BLE001
+            if not reason:
+                reason = str(exc)[:200]
+    return {
+        "ok": bool(version) or (status and status < 400),
+        "status": status,
+        "version": version,
+        "desk": hub + "/",
+        "reason": reason,
+    }
 
 
 def check_update(
@@ -363,6 +382,7 @@ def check_update(
     except Exception as exc:  # noqa: BLE001
         if not result["reason"]:
             result["reason"] = str(exc)[:160]
+    hub_url = collapse(hub_url) or DEFAULT_HUB_URL
     hub = connect_hub(hub_url, token) if hub_url else {"ok": False}
     remote_ver = str(hub.get("version") or "")
     if remote_ver and version_ahead(remote_ver, local):
@@ -610,42 +630,73 @@ def apply_update(
     check = check_update(base, hub_url=hub_url, token=token, skip_cache=True)
     if not check.get("available"):
         return {"ok": True, "updated": False, "reason": "already_latest", "check": check}
+    hub_url = collapse(hub_url) or DEFAULT_HUB_URL
+    git_error = ""
     if check.get("source") == "git" and git_info(base).get("ok"):
-        if not check.get("clean") and not force:
-            return {"ok": False, "updated": False, "reason": "working_tree_dirty", "check": check}
-        pulled = apply_git_update(base)
-        return {**pulled, "updated": bool(pulled.get("ok")), "check": check}
-    package_url = str(((check.get("manifest") or {}).get("packageUrl")) or "")
+        if check.get("clean") or force:
+            pulled = apply_git_update(base)
+            if pulled.get("ok"):
+                return {**pulled, "updated": True, "check": check}
+            git_error = str(pulled.get("reason") or "git_pull_failed")
+        else:
+            git_error = "working_tree_dirty"
+    urls = _update_urls(hub_url, check)
+    headers = {"Authorization": f"Bearer {token}"} if token else {}
+    last_error = git_error or "no_update_source"
+    expected = str(check.get("remoteVersion") or "")
+    for url in urls:
+        for attempt in range(3):
+            dest = Path(tempfile.mkdtemp(prefix="ghiam-pkg-")) / "package.zip"
+            try:
+                _download_zip(url, dest, headers=headers)
+                if dest.stat().st_size < 1000 or not zipfile.is_zipfile(dest):
+                    last_error = "zip_invalid"
+                    continue
+                zipped = apply_zip_update(base, dest, expected_version=expected)
+                if zipped.get("ok"):
+                    return {**zipped, "updated": True, "check": check, "packageUrl": url, "attempt": attempt + 1}
+                last_error = str(zipped.get("reason") or "zip_apply_failed")
+            except Exception as exc:  # noqa: BLE001
+                last_error = str(exc)[:200]
+            finally:
+                shutil.rmtree(dest.parent, ignore_errors=True)
+            time.sleep(1.0 + attempt)
+    return {"ok": False, "updated": False, "reason": last_error, "check": check}
+
+
+def _update_urls(hub_url: str, check: dict[str, Any]) -> list[str]:
     urls: list[str] = []
+    hub = collapse(hub_url).rstrip("/")
+    if hub:
+        urls.append(hub + "/tai/pc.zip")
+        urls.append(hub + "/tai/phan-mem-pc.zip")
+    package_url = str(((check.get("manifest") or {}).get("packageUrl")) or "")
     if package_url.startswith("http"):
         urls.append(package_url)
-    elif package_url.startswith("/") and hub_url:
-        urls.append(hub_url.rstrip("/") + package_url)
-    elif hub_url:
-        urls.append(hub_url.rstrip("/") + "/tai/pc.zip")
+    elif package_url.startswith("/") and hub:
+        urls.append(hub + package_url)
     if GITHUB_PC_ZIP_RAW not in urls:
         urls.append(GITHUB_PC_ZIP_RAW)
-    headers = {"Authorization": f"Bearer {token}"} if token else {}
-    last_error = "no_update_source"
+    seen: set[str] = set()
+    ordered: list[str] = []
     for url in urls:
-        dest = Path(tempfile.mkdtemp(prefix="ghiam-pkg-")) / "package.zip"
-        try:
-            with httpx.stream("GET", url, headers=headers, timeout=120.0, follow_redirects=True) as resp:
-                resp.raise_for_status()
-                with dest.open("wb") as handle:
-                    for chunk in resp.iter_bytes():
-                        handle.write(chunk)
-            if dest.stat().st_size < 1000:
-                last_error = "zip_too_small"
-                continue
-            expected = str(check.get("remoteVersion") or "")
-            zipped = apply_zip_update(base, dest, expected_version=expected)
-            return {**zipped, "updated": bool(zipped.get("ok")), "check": check, "packageUrl": url}
-        except Exception as exc:  # noqa: BLE001
-            last_error = str(exc)[:200]
-        finally:
-            shutil.rmtree(dest.parent, ignore_errors=True)
-    return {"ok": False, "updated": False, "reason": last_error, "check": check}
+        if url and url not in seen:
+            seen.add(url)
+            ordered.append(url)
+    return ordered
+
+
+def _download_zip(url: str, dest: Path, *, headers: dict[str, str]) -> None:
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    with httpx.stream("GET", url, headers=headers, timeout=300.0, follow_redirects=True) as resp:
+        resp.raise_for_status()
+        with dest.open("wb") as handle:
+            for chunk in resp.iter_bytes():
+                handle.write(chunk)
+    with dest.open("rb") as handle:
+        magic = handle.read(2)
+    if magic != b"PK":
+        raise RuntimeError("tai_ve_khong_phai_zip")
 
 
 def maybe_import_ity(recordings_dir: Path, cfg: dict[str, Any]) -> dict[str, Any]:

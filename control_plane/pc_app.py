@@ -27,6 +27,7 @@ from control_plane.pc_software import (
     save_connect_settings,
     software_jobs,
 )
+from control_plane.pc_call_rebuild import method_catalog, rebuild_call
 from control_plane.pc_file_research import recreate_from_recordings, research_payload
 from control_plane.pc_voice_lab import probe_pc
 
@@ -76,6 +77,11 @@ class UpdateBody(BaseModel):
 class RecreateBody(BaseModel):
     text: str = ""
     fileName: str = ""
+
+
+class RebuildBody(BaseModel):
+    fileName: str = ""
+    mode: str = "cuoc_goi"
 
 
 class ConnectBody(BaseModel):
@@ -173,6 +179,10 @@ def connect_pc(body: ConnectBody) -> dict[str, Any]:
     return {"ok": True, "download": started, "status": soft.snapshot()}
 
 
+def _recordings_dir(path: Path) -> Path:
+    return path
+
+
 def _output_dir() -> Path:
     soft = engine()
     cfg = soft.cfg or ensure_config(soft.root)
@@ -200,6 +210,19 @@ def file_research(name: str) -> dict[str, Any]:
     if not payload.get("ok"):
         raise HTTPException(status_code=404, detail=str(payload.get("reason") or "chua_phan_tich"))
     return payload
+
+
+@app.get("/v1/pc/voice/methods")
+def voice_methods() -> dict[str, Any]:
+    return {"ok": True, "methods": method_catalog()}
+
+
+@app.post("/v1/pc/calls/rebuild")
+def call_rebuild(body: RebuildBody) -> dict[str, Any]:
+    soft = engine()
+    cfg = soft.cfg or ensure_config(soft.root)
+    recordings = Path(str(cfg.get("_recordingsDir") or ""))
+    return rebuild_call(_recordings_dir(recordings), _output_dir(), body.fileName, collapse(body.mode) or "cuoc_goi")
 
 
 @app.post("/v1/pc/voice/recreate")

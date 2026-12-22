@@ -253,6 +253,24 @@
       <p class="muted">Các chỉ số này chọn file và clip đủ sạch để phát lại hoặc clone giọng sale khi gọi khách sau. Giọng khách không đưa vào kho.</p>
       <div class="stats" id="cloneStats"></div>
       <p class="chips" id="cloneTierChips"></p>
+      <h3>Tái tạo cuộc gọi và âm thanh từ file đã lưu</h3>
+      <p class="muted">Mỗi cách dùng file ghi âm đã tải về máy. Phần khách chỉ để nghe lại và đối chiếu.</p>
+      <ul id="methodList" class="jobs"></ul>
+      <form class="form" id="rebuildForm">
+        <label>File ghi âm đã lưu <input id="rebuildFile" placeholder="tên file wav" /></label>
+        <label>Cách tái tạo
+          <select id="rebuildMode">
+            <option value="goc">Phát lại nguyên file</option>
+            <option value="cuoc_goi">Tái tạo cuộc gọi theo từng lượt</option>
+            <option value="nhan_vien">Tái tạo phần nhân viên</option>
+            <option value="khach">Tái tạo phần khách</option>
+            <option value="lam_sach">Làm sạch âm thanh</option>
+          </select>
+        </label>
+        <button type="submit" class="primary">Tái tạo cuộc gọi</button>
+      </form>
+      <p class="status" id="rebuildStatus"></p>
+      <div id="rebuildPlayer"></div>
       <h3>Tái tạo câu từ ghi âm đã phân tích</h3>
       <p class="muted">Nhập câu nhân viên. Phần mềm ghép clip giọng đã cắt từ các file ghi âm. Nếu chưa khớp clip thì đọc bằng giọng local và chỉnh cao độ theo hồ sơ nhân viên.</p>
       <form class="form" id="recreateForm">
@@ -633,6 +651,13 @@
         ].join("");
       }
       if ($("cloneTierChips")) $("cloneTierChips").innerHTML = chips(lab.cloneTiers);
+      if ($("methodList") && !$("methodList").dataset.ready) {
+        api("/v1/pc/voice/methods").then((data) => {
+          const methods = data.methods || [];
+          $("methodList").innerHTML = methods.map((item) => "<li><span>✓</span><span><b>" + esc(item.name) + "</b> — " + esc(item.detail) + "</span></li>").join("");
+          $("methodList").dataset.ready = "1";
+        }).catch(() => {});
+      }
       if ($("researchList")) {
         const rows = (lab.recent || []).slice(0, 30);
         $("researchList").innerHTML = rows.length
@@ -758,6 +783,25 @@
         $("connectStatus").textContent = "Chưa lưu được: " + (err && err.message ? err.message : err);
       }
     });
+    $("rebuildForm").addEventListener("submit", async (ev) => {
+      ev.preventDefault();
+      $("rebuildStatus").textContent = "Đang tái tạo từ file ghi âm đã lưu…";
+      $("rebuildPlayer").innerHTML = "";
+      try {
+        const done = await api("/v1/pc/calls/rebuild", {
+          method: "POST",
+          body: JSON.stringify({ fileName: $("rebuildFile").value, mode: $("rebuildMode").value }),
+        });
+        if (!done.ok) {
+          $("rebuildStatus").textContent = done.reason || "Chưa tái tạo được.";
+          return;
+        }
+        $("rebuildStatus").textContent = (done.detail || "Đã tái tạo.") + (done.turns ? " · " + done.turns + " lượt" : "");
+        $("rebuildPlayer").innerHTML = "<audio controls autoplay src=\"" + esc(done.audioUrl) + "\"></audio>";
+      } catch (err) {
+        $("rebuildStatus").textContent = err.message;
+      }
+    });
     $("recreateForm").addEventListener("submit", async (ev) => {
       ev.preventDefault();
       $("recreateStatus").textContent = "Đang tái tạo giọng từ ghi âm đã phân tích…";
@@ -799,13 +843,27 @@
       $("updateBtn").disabled = true;
       $("updateStatus").textContent = "Đang tải phiên bản mới nhất…";
       try {
-        const done = await api("/v1/pc/update", { method: "POST", body: JSON.stringify({ force: true }) });
-        if (done.updated) {
+        let done = null;
+        let lastError = "";
+        for (let attempt = 1; attempt <= 3; attempt += 1) {
+          $("updateStatus").textContent = "Đang tải phiên bản mới nhất, lần " + attempt + "/3…";
+          try {
+            done = await api("/v1/pc/update", { method: "POST", body: JSON.stringify({ force: true }) });
+            if (done.ok) break;
+            lastError = done.reason || "lỗi";
+          } catch (err) {
+            lastError = err.message || "mất kết nối";
+            done = null;
+          }
+        }
+        if (done && done.updated) {
           $("updateStatus").textContent = "Đã cập nhật lên " + ((done.check && done.check.remoteVersion) || done.version || "bản mới") + ". Đang tự mở lại. Dữ liệu cũ được giữ.";
-        } else if (done.ok) {
-          $("updateStatus").textContent = "Đang dùng phiên bản mới nhất.";
+          return;
+        }
+        if (done && done.ok) {
+          $("updateStatus").textContent = "Đang dùng bản mới nhất.";
         } else {
-          $("updateStatus").textContent = "Chưa cập nhật được: " + (done.reason || "lỗi");
+          $("updateStatus").textContent = "Chưa cập nhật được: " + (lastError || "lỗi");
         }
         await refresh();
       } catch (err) {
