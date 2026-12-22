@@ -1,17 +1,22 @@
-Bộ cài Windows — phần mềm PC ghi âm chốt đơn (bản 0.6.0)
+Bộ cài Windows — phần mềm PC ghi âm chốt đơn (bản 0.6.1)
+
+Tải trên VPS (bấm nút, trang không trắng):
+http://14.225.198.188:8088/tai/pc.exe
+http://14.225.198.188:8088/tai
+http://14.225.198.188:8088/tai-pc
 
 Mở trang GitHub này rồi bấm nút mũi tên tải (Download raw file):
 https://github.com/nuocmamhaihoa-dotcom/ghiam/blob/cursor/ai-goi-chot-don-ad8d/dist/ghiam-phan-mem-pc-setup.exe
 
 Cùng file, tên có số bản:
-https://github.com/nuocmamhaihoa-dotcom/ghiam/blob/cursor/ai-goi-chot-don-ad8d/dist/ghiam-phan-mem-pc-setup-0.6.0.exe
+https://github.com/nuocmamhaihoa-dotcom/ghiam/blob/cursor/ai-goi-chot-don-ad8d/dist/ghiam-phan-mem-pc-setup-0.6.1.exe
 
 Không mở link .exe/.zip raw trên tab — trình duyệt sẽ trắng.
 
 Cách cài:
-1. Chạy ghiam-phan-mem-pc-setup.exe (không cần Administrator).
-2. Mở shortcut "Phan mem PC ghi am" trên Desktop.
+1. Chạy ghiam-phan-mem-pc-setup.exe (không cần Administrator). Windows SmartScreen: Keep / Run anyway.
+2. Để tick «Mo phan mem ngay», hoặc mở shortcut «Phan mem PC ghi am» trên Desktop.
 3. Giao diện: http://127.0.0.1:8103/
-4. hubUrl mặc định http://14.225.198.188:8088
-
-Windows SmartScreen có thể hỏi vì file chưa ký số — chọn Keep / Run anyway.
+4. Tab Kết nối: lưu tài khoản ITY và mã hub, rồi tải ghi âm.
+5. hubUrl mặc định http://14.225.198.188:8088
+6. Nếu cửa sổ tắt ngay: mở logs\start-calldesk.log trong thư mục cài.

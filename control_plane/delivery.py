@@ -114,11 +114,11 @@ GITHUB_PC_ZIP = (
 )
 GITHUB_PC_ZIP_VERSIONED = (
     "https://github.com/nuocmamhaihoa-dotcom/ghiam/blob/"
-    "cursor/ai-goi-chot-don-ad8d/dist/ghiam-phan-mem-pc-0.6.0.zip"
+    "cursor/ai-goi-chot-don-ad8d/dist/ghiam-phan-mem-pc-0.6.1.zip"
 )
 GITHUB_PC_RAW = (
     "https://raw.githubusercontent.com/nuocmamhaihoa-dotcom/ghiam/"
-    "cursor/ai-goi-chot-don-ad8d/dist/ghiam-phan-mem-pc-0.6.0.zip"
+    "cursor/ai-goi-chot-don-ad8d/dist/ghiam-phan-mem-pc-0.6.1.zip"
 )
 GITHUB_PC_ZIP_RAW = (
     "https://raw.githubusercontent.com/nuocmamhaihoa-dotcom/ghiam/"
@@ -143,7 +143,7 @@ GITHUB_PC_EXE = (
 )
 GITHUB_PC_EXE_VERSIONED = (
     "https://github.com/nuocmamhaihoa-dotcom/ghiam/blob/"
-    "cursor/ai-goi-chot-don-ad8d/dist/ghiam-phan-mem-pc-setup-0.6.0.exe"
+    "cursor/ai-goi-chot-don-ad8d/dist/ghiam-phan-mem-pc-setup-0.6.1.exe"
 )
 GITHUB_PC_EXE_RAW = (
     "https://raw.githubusercontent.com/nuocmamhaihoa-dotcom/ghiam/"
@@ -209,14 +209,14 @@ _PC_SKIP_FILE = {
     "configure_pc.sh",
 }
 _PC_SKIP_SUFFIX = {".pyc", ".pyo", ".db", ".log", ".part"}
-_PC_GUIDE = """Phần mềm PC ghi âm — chốt đơn
+_PC_GUIDE = r"""Phần mềm PC ghi âm — chốt đơn
 
 Bộ cài Windows (.exe) — mở trang GitHub rồi bấm mũi tên tải:
 https://github.com/nuocmamhaihoa-dotcom/ghiam/blob/cursor/ai-goi-chot-don-ad8d/dist/ghiam-phan-mem-pc-setup.exe
 Không mở file .zip/.exe raw trên tab: trình duyệt sẽ trắng.
 
 Tải zip (nếu không dùng bộ cài):
-https://github.com/nuocmamhaihoa-dotcom/ghiam/blob/cursor/ai-goi-chot-don-ad8d/dist/ghiam-phan-mem-pc-0.6.0.zip
+https://github.com/nuocmamhaihoa-dotcom/ghiam/blob/cursor/ai-goi-chot-don-ad8d/dist/ghiam-phan-mem-pc-0.6.1.zip
 Trang tự tải (HTML):
 https://htmlpreview.github.io/?https://github.com/nuocmamhaihoa-dotcom/ghiam/blob/cursor/ai-goi-chot-don-ad8d/dist/tai.html
 Tải cả mã nguồn (trình duyệt tự lưu file):
@@ -233,10 +233,10 @@ Cài trên Windows 10/11:
 
 1. Chạy file cài ghiam-phan-mem-pc-setup.exe (không cần Administrator). Bộ cài kèm Python.
    Hoặc giải nén zip, mở thư mục ghiam-pc, cài Python 3.11+ (tick Add python.exe to PATH).
-2. Cài ffmpeg và thêm vào PATH (phần mềm vẫn mở nếu chưa có ffmpeg; phân tích ghi âm cần ffmpeg).
-3. Mở shortcut Desktop «Phan mem PC ghi am» hoặc double-click MO-PHAN-MEM-PC.bat.
-4. Lần đầu máy tạo pc-call-lab.json từ mẫu nếu chưa có. hubUrl mặc định của bộ cài: http://14.225.198.188:8088
-5. Giao diện phần mềm: http://127.0.0.1:8103/
+2. Mở shortcut Desktop «Phan mem PC ghi am» hoặc double-click MO-PHAN-MEM-PC.bat. Bộ cài kèm Python và ffmpeg.
+3. Lần đầu máy tạo pc-call-lab.json từ mẫu nếu chưa có. hubUrl mặc định: http://14.225.198.188:8088
+4. Giao diện phần mềm: http://127.0.0.1:8103/ — tab Kết nối để lưu tài khoản ITY và mã hub.
+5. Nếu cửa sổ tắt ngay, mở logs\start-calldesk.log.
 
 Khi mở, máy tự tải ghi âm về ổ đĩa, phân tích, theo dõi file mới, đồng bộ kho giọng và kiểm tra bản mới.
 

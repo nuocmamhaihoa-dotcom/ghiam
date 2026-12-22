@@ -38,6 +38,7 @@ from control_plane.voice_ops import scan_new_recordings
 
 ROOT = Path(__file__).resolve().parents[1]
 VERSION_FILE = ROOT / "VERSION"
+DEFAULT_HUB_URL = "http://14.225.198.188:8088"
 PRESERVE_RELATIVE = (
     "pc-call-lab.json",
     "data",
@@ -139,8 +140,101 @@ def git_info(root: Path) -> dict[str, Any]:
     }
 
 
+def load_local_env(root: Path | None = None) -> None:
+    """Nạp .env cạnh phần mềm. Không ghi đè biến Windows đã có."""
+    path = (root or ROOT) / ".env"
+    if not path.is_file():
+        return
+    try:
+        from dotenv import load_dotenv
+
+        load_dotenv(path, override=False)
+        return
+    except Exception:  # noqa: BLE001
+        pass
+    try:
+        lines = path.read_text(encoding="utf-8").splitlines()
+    except OSError:
+        return
+    for raw in lines:
+        line = raw.strip()
+        if not line or line.startswith("#") or "=" not in line:
+            continue
+        key, value = line.split("=", 1)
+        key = key.strip()
+        if not key or key in os.environ:
+            continue
+        os.environ[key] = value.strip().strip('"').strip("'")
+
+
+def _write_env_values(path: Path, updates: dict[str, str]) -> None:
+    existing: dict[str, str] = {}
+    order: list[str] = []
+    if path.is_file():
+        for raw in path.read_text(encoding="utf-8").splitlines():
+            if not raw.strip() or raw.strip().startswith("#") or "=" not in raw:
+                continue
+            key, value = raw.split("=", 1)
+            key = key.strip()
+            if key and key not in existing:
+                order.append(key)
+            existing[key] = value
+    for key, value in updates.items():
+        if key not in existing:
+            order.append(key)
+        existing[key] = value
+        os.environ[key] = value
+    path.write_text("".join(f"{key}={existing[key]}\n" for key in order), encoding="utf-8")
+
+
+def save_connect_settings(
+    root: Path | None = None,
+    *,
+    hub_url: str = "",
+    hub_token: str = "",
+    ity_username: str = "",
+    ity_password: str = "",
+    ity_username_2: str = "",
+    ity_password_2: str = "",
+) -> dict[str, Any]:
+    """Lưu kết nối trên máy. Mật khẩu ITY chỉ vào .env, không vào JSON."""
+    base = root or ROOT
+    cfg = ensure_config(base)
+    target = Path(str(cfg.get("_configPath") or (base / "pc-call-lab.json")))
+    saved: dict[str, Any] = {}
+    if target.is_file():
+        try:
+            saved = json.loads(target.read_text(encoding="utf-8"))
+        except json.JSONDecodeError:
+            saved = {}
+    hub = collapse(hub_url) or collapse(saved.get("hubUrl") or "") or DEFAULT_HUB_URL
+    saved["hubUrl"] = hub
+    token = collapse(hub_token)
+    if token:
+        saved["hubToken"] = token
+    target.write_text(json.dumps(saved, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+    env_updates: dict[str, str] = {}
+    if collapse(ity_username) and ity_password:
+        env_updates["ITY_USERNAME"] = collapse(ity_username)
+        env_updates["ITY_PASSWORD"] = ity_password
+    if collapse(ity_username_2) and ity_password_2:
+        env_updates["ITY_USERNAME_2"] = collapse(ity_username_2)
+        env_updates["ITY_PASSWORD_2"] = ity_password_2
+    if env_updates:
+        _write_env_values(base / ".env", env_updates)
+    load_local_env(base)
+    return ensure_config(base)
+
+
 def ensure_config(root: Path | None = None) -> dict[str, Any]:
     base = root or ROOT
+    load_local_env(base)
+    try:
+        from control_plane.pc_voice_lab import ensure_ffmpeg_on_path
+
+        ensure_ffmpeg_on_path()
+    except Exception:  # noqa: BLE001
+        pass
     target = base / "pc-call-lab.json"
     example = base / "pc-call-lab.example.json"
     if not target.is_file() and example.is_file():
@@ -154,6 +248,15 @@ def ensure_config(root: Path | None = None) -> dict[str, Any]:
     cfg.setdefault("pcPort", 8103)
     cfg.setdefault("openBrowser", True)
     cfg.setdefault("syncToHub", True)
+    if not collapse(cfg.get("hubUrl") or ""):
+        cfg["hubUrl"] = DEFAULT_HUB_URL
+        if target.is_file():
+            try:
+                saved = json.loads(target.read_text(encoding="utf-8"))
+            except json.JSONDecodeError:
+                saved = {}
+            saved["hubUrl"] = DEFAULT_HUB_URL
+            target.write_text(json.dumps(saved, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
     recordings = Path(str(cfg.get("recordingsDir") or "data/recordings-in"))
     output = Path(str(cfg.get("outputDir") or "data/pc-voice-lab"))
     if not recordings.is_absolute():
@@ -547,6 +650,7 @@ class PcSoftware:
             "recordingsDir": cfg.get("_recordingsDir") or "",
             "outputDir": cfg.get("_outputDir") or "",
             "hubUrl": collapse(cfg.get("hubUrl") or os.environ.get("GHIAM_HUB_URL") or ""),
+            "hubTokenSet": bool(collapse(cfg.get("hubToken") or os.environ.get("GHIAM_TOKEN") or os.environ.get("CONTROL_TOKEN") or "")),
             "deskUrl": str(self.hub.get("desk") or ""),
             "port": int(cfg.get("pcPort") or 8103),
         }
@@ -604,7 +708,7 @@ class PcSoftware:
         self.set_job("config", ok=True, detail=str(self.cfg.get("_configPath") or ""))
         self.set_job("venv", ok=True, detail="venv sẵn sàng khi mở bằng file .bat")
         self.pc = probe_pc()
-        self.set_job("ffmpeg", ok=bool(self.pc.get("ffmpeg")), detail="ffmpeg OK" if self.pc.get("ffmpeg") else "Chưa thấy ffmpeg trong PATH")
+        self.set_job("ffmpeg", ok=bool(self.pc.get("ffmpeg")), detail="ffmpeg OK" if self.pc.get("ffmpeg") else "Chưa thấy ffmpeg — phần mềm sẽ tự tải bản Windows nếu máy có mạng")
         hub_url = collapse(self.cfg.get("hubUrl") or os.environ.get("GHIAM_HUB_URL") or "")
         token = collapse(self.cfg.get("hubToken") or os.environ.get("GHIAM_TOKEN") or os.environ.get("CONTROL_TOKEN") or "")
         if apply_updates and self.cfg.get("autoUpdate", True):

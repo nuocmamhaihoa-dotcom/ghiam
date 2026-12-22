@@ -53,13 +53,15 @@
       <li>Cài xong, mở shortcut <b>Phan mem PC ghi am</b> trên Desktop.</li>
       <li>Lần đầu máy tự cài thư viện từ gói đi kèm. Giao diện: <b>http://127.0.0.1:8103/</b></li>
       <li><code>hubUrl</code> mặc định <b>http://14.225.198.188:8088</b></li>
+      <li>Tab <b>Kết nối</b>: lưu tài khoản ITY và mã hub rồi bấm Tải ghi âm.</li>
+      <li>Nếu cửa sổ tắt ngay, mở <code>logs\start-calldesk.log</code> trong thư mục cài.</li>
     </ol>
     <p class="meta">Gói không chứa mật khẩu, token hay file ghi âm. Windows SmartScreen có thể hỏi — chọn Keep / Run anyway vì file chưa ký số.</p>
     <a class="btn ghost" href="/">Mở bàn gọi chốt đơn</a>
   </main>
   <script>
-    const EXE_NAME = "ghiam-phan-mem-pc-setup-0.6.0.exe";
-    const ZIP_NAME = "ghiam-phan-mem-pc-0.6.0.zip";
+    const EXE_NAME = "ghiam-phan-mem-pc-setup-0.6.1.exe";
+    const ZIP_NAME = "ghiam-phan-mem-pc-0.6.1.zip";
     const blobExe = "https://github.com/nuocmamhaihoa-dotcom/ghiam/blob/cursor/ai-goi-chot-don-ad8d/dist/ghiam-phan-mem-pc-setup.exe";
     const exeSources = [
       "/tai/pc.exe",
@@ -67,7 +69,7 @@
     ];
     const zipSources = [
       "/tai/pc.zip",
-      "https://raw.githubusercontent.com/nuocmamhaihoa-dotcom/ghiam/cursor/ai-goi-chot-don-ad8d/dist/ghiam-phan-mem-pc-0.6.0.zip"
+      "https://raw.githubusercontent.com/nuocmamhaihoa-dotcom/ghiam/cursor/ai-goi-chot-don-ad8d/dist/ghiam-phan-mem-pc-0.6.1.zip"
     ];
     const metaLine = document.getElementById("metaLine");
     document.getElementById("exeUrl").textContent = blobExe;

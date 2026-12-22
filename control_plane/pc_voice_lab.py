@@ -124,11 +124,50 @@ def probe_pc() -> dict[str, Any]:
         "ramGb": ram_gb,
         "gpuName": gpu_name,
         "gpuMemMb": gpu_mem,
-        "ffmpeg": bool(shutil.which("ffmpeg")),
-        "ffprobe": bool(shutil.which("ffprobe")),
+        "ffmpeg": bool(ffmpeg_executable()),
+        "ffprobe": bool(ffprobe_executable()),
         "workers": workers,
-        "hostname": os.environ.get("COMPUTERNAME") or os.uname().nodename,
+        "hostname": _hostname(),
     }
+
+
+def _hostname() -> str:
+    name = os.environ.get("COMPUTERNAME") or os.environ.get("HOSTNAME") or ""
+    if name:
+        return name
+    uname = getattr(os, "uname", None)
+    if callable(uname):
+        try:
+            return str(uname().nodename or "")
+        except OSError:
+            return ""
+    return ""
+
+
+def _bundled_tool(name: str) -> str:
+    exe = f"{name}.exe" if os.name == "nt" else name
+    path = ROOT / "runtime" / "ffmpeg" / "bin" / exe
+    return str(path) if path.is_file() else ""
+
+
+def ffmpeg_executable() -> str:
+    return shutil.which("ffmpeg") or _bundled_tool("ffmpeg")
+
+
+def ffprobe_executable() -> str:
+    return shutil.which("ffprobe") or _bundled_tool("ffprobe")
+
+
+def ensure_ffmpeg_on_path() -> str:
+    found = ffmpeg_executable()
+    if not found:
+        return ""
+    folder = str(Path(found).resolve().parent)
+    current = os.environ.get("PATH") or ""
+    parts = current.split(os.pathsep) if current else []
+    if folder not in parts:
+        os.environ["PATH"] = folder + (os.pathsep + current if current else "")
+    return found
 
 
 def _ram_gb() -> float:
@@ -180,11 +219,12 @@ def probe_media(path: Path) -> dict[str, Any]:
         "codec": "",
         "bitrate": 0,
     }
-    if shutil.which("ffprobe") is None or not path.is_file():
+    ffprobe = ffprobe_executable()
+    if not ffprobe or not path.is_file():
         return info
     done = subprocess.run(
         [
-            "ffprobe",
+            ffprobe,
             "-v",
             "error",
             "-select_streams",
@@ -230,10 +270,11 @@ def probe_media(path: Path) -> dict[str, Any]:
 
 def volume_stats(path: Path) -> dict[str, float]:
     stats = {"meanVolumeDb": 0.0, "maxVolumeDb": 0.0}
-    if shutil.which("ffmpeg") is None or not path.is_file():
+    ffmpeg = ffmpeg_executable()
+    if not ffmpeg or not path.is_file():
         return stats
     done = subprocess.run(
-        ["ffmpeg", "-i", str(path), "-af", "volumedetect", "-f", "null", "-"],
+        [ffmpeg, "-i", str(path), "-af", "volumedetect", "-f", "null", "-"],
         capture_output=True,
         text=True,
         timeout=60,

@@ -22,7 +22,9 @@ from control_plane.customers import collapse
 from control_plane.pc_software import (
     check_update,
     ensure_config,
+    load_local_env,
     read_version,
+    save_connect_settings,
     software_jobs,
 )
 from control_plane.pc_voice_lab import probe_pc
@@ -68,6 +70,15 @@ app.add_middleware(
 
 class UpdateBody(BaseModel):
     force: bool = Field(default=True)
+
+
+class ConnectBody(BaseModel):
+    hubUrl: str = ""
+    hubToken: str = ""
+    ityUsername: str = ""
+    ityPassword: str = ""
+    ityUsername2: str = ""
+    ityPassword2: str = ""
 
 
 @app.get("/", response_class=HTMLResponse)
@@ -132,6 +143,29 @@ def download_now() -> dict[str, Any]:
     return {"ok": True, **started, "status": engine().snapshot()}
 
 
+@app.post("/v1/pc/connect")
+def connect_pc(body: ConnectBody) -> dict[str, Any]:
+    """Lưu hubToken và tài khoản ITY trên máy. Không trả mật khẩu."""
+    soft = engine()
+    save_connect_settings(
+        soft.root,
+        hub_url=body.hubUrl,
+        hub_token=body.hubToken,
+        ity_username=body.ityUsername,
+        ity_password=body.ityPassword,
+        ity_username_2=body.ityUsername2,
+        ity_password_2=body.ityPassword2,
+    )
+    soft.cfg = ensure_config(soft.root)
+    hub_url = collapse(soft.cfg.get("hubUrl") or "")
+    token = collapse(soft.cfg.get("hubToken") or os.environ.get("GHIAM_TOKEN") or os.environ.get("CONTROL_TOKEN") or "")
+    if hub_url:
+        soft.hub = pc_soft.connect_hub(hub_url, token)
+        soft.set_job("hub", ok=bool(soft.hub.get("ok")), detail="đã nối hub" if soft.hub.get("ok") else str(soft.hub.get("reason") or "hub lỗi"))
+    started = soft.ingest_now(background=True)
+    return {"ok": True, "download": started, "status": soft.snapshot()}
+
+
 @app.get("/v1/pc/audio/{name}")
 def audio_file(name: str) -> FileResponse:
     """Nghe file ghi âm đã tải về ổ đĩa PC. Chỉ phục vụ file trong thư mục recordings."""
@@ -189,6 +223,7 @@ def port_in_use(port: int, host: str = "127.0.0.1") -> bool:
 
 def main() -> None:
     os.environ.setdefault("PC_SOFTWARE_AUTOSTART", "1")
+    load_local_env()
     cfg = ensure_config()
     port = int(os.environ.get("GHIAM_PC_PORT") or cfg.get("pcPort") or DEFAULT_PORT)
     url = f"http://127.0.0.1:{port}/"

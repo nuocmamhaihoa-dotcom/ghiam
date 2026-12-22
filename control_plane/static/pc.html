@@ -127,6 +127,12 @@
       margin-top: 0.8rem; padding: 0.8rem; border: 1px dashed var(--line); border-radius: 12px; background: #f8fbff;
     }
     .jobs { list-style: none; margin: 0; padding: 0; }
+    .form { display: grid; gap: 0.55rem; max-width: 520px; margin: 0.8rem 0 1rem; }
+    .form label { display: grid; gap: 0.2rem; font-size: 0.9rem; }
+    .form input {
+      min-height: 42px; border: 1px solid var(--line); border-radius: 10px;
+      padding: 0.45rem 0.7rem; font: inherit;
+    }
     .jobs li {
       display: grid; grid-template-columns: 18px 1fr; gap: 0.45rem;
       padding: 0.45rem 0; border-bottom: 1px solid var(--line);
@@ -230,6 +236,18 @@
       <h3>Tự chạy khi mở</h3>
       <p id="hubLine" class="muted">Đang kiểm tra kết nối…</p>
       <p class="path" id="pathLine"></p>
+      <h3>Tài khoản để tải ghi âm</h3>
+      <p class="muted">ITY tải file về ổ đĩa PC. Mã hub lấy trên VPS nếu cần kéo kho. Không ghi mật khẩu vào JSON.</p>
+      <form class="form" id="connectForm">
+        <label>hubUrl <input id="hubUrlInput" name="hubUrl" autocomplete="off" /></label>
+        <label>Mã hub (hubToken) <input id="hubTokenInput" name="hubToken" type="password" autocomplete="off" placeholder="để trống nếu đã lưu" /></label>
+        <label>ITY tài khoản 1 <input id="ityUserInput" name="ityUsername" autocomplete="username" /></label>
+        <label>ITY mật khẩu 1 <input id="ityPassInput" name="ityPassword" type="password" autocomplete="current-password" /></label>
+        <label>ITY tài khoản 2 (nếu có) <input id="ityUser2Input" name="ityUsername2" autocomplete="off" /></label>
+        <label>ITY mật khẩu 2 <input id="ityPass2Input" name="ityPassword2" type="password" autocomplete="off" /></label>
+        <button type="submit" class="primary">Lưu và tải ghi âm</button>
+      </form>
+      <p class="status" id="connectStatus"></p>
       <ul class="jobs" id="jobList"></ul>
     </section>
 
@@ -458,7 +476,8 @@
       $("verdictDetail").textContent = verdict.detail || "";
       $("hubLine").textContent = status.hub && status.hub.ok
         ? "Đã nối VPS. Bàn gọi: " + (status.deskUrl || "")
-        : (status.hubUrl ? "Chưa nối được VPS kho ghi âm — kiểm tra hubUrl trong pc-call-lab.json (VPS hiện tại có thể chưa có API ghi âm)." : "Chưa điền hubUrl. Phần mềm vẫn tải file sẵn có trên PC rồi phân tích.");
+        : (status.hubUrl ? "Chưa nối được VPS kho ghi âm — kiểm tra hubUrl và mã hub ở form dưới." : "Chưa điền hubUrl. Phần mềm vẫn tải file sẵn có trên PC rồi phân tích.");
+      if ($("hubUrlInput") && !$("hubUrlInput").value) $("hubUrlInput").value = status.hubUrl || "";
       $("pathLine").innerHTML = "Thư mục ghi âm: <span class=\"path\">" + esc(status.recordingsDir || "") + "</span><br>Báo cáo: <span class=\"path\">" + esc(status.outputDir || "") + "</span>";
       if (status.deskUrl) $("deskLink").href = status.deskUrl;
       const jobs = status.jobs || [];
@@ -510,6 +529,30 @@
         fileFilter = btn.getAttribute("data-filter") || "all";
         renderFiles(lastStatus);
       });
+    });
+    $("connectForm").addEventListener("submit", async (ev) => {
+      ev.preventDefault();
+      $("connectStatus").textContent = "Đang lưu kết nối…";
+      try {
+        const done = await api("/v1/pc/connect", {
+          method: "POST",
+          body: JSON.stringify({
+            hubUrl: $("hubUrlInput").value,
+            hubToken: $("hubTokenInput").value,
+            ityUsername: $("ityUserInput").value,
+            ityPassword: $("ityPassInput").value,
+            ityUsername2: $("ityUser2Input").value,
+            ityPassword2: $("ityPass2Input").value,
+          }),
+        });
+        $("hubTokenInput").value = "";
+        $("ityPassInput").value = "";
+        $("ityPass2Input").value = "";
+        $("connectStatus").textContent = "Đã lưu. Đang tải ghi âm về ổ đĩa PC.";
+        if (done.status) render(done.status);
+      } catch (err) {
+        $("connectStatus").textContent = "Chưa lưu được: " + (err && err.message ? err.message : err);
+      }
     });
     $("fileRows").addEventListener("click", (ev) => {
       const row = ev.target.closest("tr[data-name]");

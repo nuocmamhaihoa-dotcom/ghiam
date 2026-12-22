@@ -28,7 +28,7 @@ BrandingText "Ghiam PC ${VERSION}"
 !define MUI_FINISHPAGE_NOAUTOCLOSE
 !define MUI_FINISHPAGE_RUN "$INSTDIR\MO-PHAN-MEM-PC.bat"
 !define MUI_FINISHPAGE_RUN_TEXT "Mo phan mem ngay"
-!define MUI_FINISHPAGE_RUN_NOTCHECKED
+; Mặc định tick "Mo phan mem ngay" để cài xong là mở.
 
 !insertmacro MUI_PAGE_DIRECTORY
 !insertmacro MUI_PAGE_INSTFILES

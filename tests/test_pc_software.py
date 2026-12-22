@@ -102,6 +102,44 @@ class PcSoftwareTests(unittest.TestCase):
             self.assertTrue(cfg.get("autoDownload"))
             self.assertEqual(int(cfg.get("pcPort") or 0), 8103)
             self.assertTrue(Path(str(cfg["_recordingsDir"])).is_dir())
+            self.assertEqual(cfg.get("hubUrl"), "http://14.225.198.188:8088")
+
+    def test_ensure_config_fills_empty_hub_url(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "pc-call-lab.json").write_text('{"hubUrl":""}\n', encoding="utf-8")
+            cfg = ensure_config(root)
+            self.assertEqual(cfg.get("hubUrl"), "http://14.225.198.188:8088")
+            saved = json.loads((root / "pc-call-lab.json").read_text(encoding="utf-8"))
+            self.assertEqual(saved.get("hubUrl"), "http://14.225.198.188:8088")
+
+    def test_save_connect_keeps_ity_password_out_of_json(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "pc-call-lab.example.json").write_text(
+                (ROOT / "pc-call-lab.example.json").read_text(encoding="utf-8"),
+                encoding="utf-8",
+            )
+            pcs.save_connect_settings(
+                root,
+                hub_url="http://14.225.198.188:8088",
+                hub_token="tok-keep",
+                ity_username="shop-ity",
+                ity_password="secret-ity",
+            )
+            saved = json.loads((root / "pc-call-lab.json").read_text(encoding="utf-8"))
+            self.assertEqual(saved.get("hubToken"), "tok-keep")
+            self.assertNotIn("secret-ity", (root / "pc-call-lab.json").read_text(encoding="utf-8"))
+            env_text = (root / ".env").read_text(encoding="utf-8")
+            self.assertIn("ITY_USERNAME=shop-ity", env_text)
+            self.assertIn("ITY_PASSWORD=secret-ity", env_text)
+            from control_plane.pc_lab_stats import has_ity_credentials
+
+            try:
+                self.assertTrue(has_ity_credentials())
+            finally:
+                os.environ.pop("ITY_USERNAME", None)
+                os.environ.pop("ITY_PASSWORD", None)
 
     def test_git_update_preserves_lab_config(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
@@ -187,6 +225,8 @@ class PcSoftwareTests(unittest.TestCase):
                     self.assertIn("Tổng quan", page.text)
                     self.assertIn("Ghi âm", page.text)
                     self.assertIn('role="tablist"', page.text)
+                    self.assertIn("connectForm", page.text)
+                    self.assertIn("/v1/pc/connect", page.text)
                     status = client.get("/v1/pc/status")
                     self.assertEqual(status.status_code, 200)
                     body = status.json()
@@ -203,6 +243,20 @@ class PcSoftwareTests(unittest.TestCase):
                     self.assertIn("ity", jobs)
                     health = client.get("/health")
                     self.assertEqual(health.json().get("software"), "pc")
+                    connected = client.post(
+                        "/v1/pc/connect",
+                        json={
+                            "hubUrl": "http://14.225.198.188:8088",
+                            "hubToken": "tok-ui",
+                            "ityUsername": "ui-ity",
+                            "ityPassword": "ui-secret",
+                        },
+                    )
+                    self.assertEqual(connected.status_code, 200, connected.text)
+                    self.assertTrue(connected.json().get("ok"))
+                    self.assertNotIn("ui-secret", connected.text)
+                    os.environ.pop("ITY_USERNAME", None)
+                    os.environ.pop("ITY_PASSWORD", None)
                     lab = client.get("/v1/pc/lab")
                     self.assertEqual(lab.status_code, 200)
                     self.assertIn("filesOnDisk", lab.json().get("lab") or {})

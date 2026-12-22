@@ -466,6 +466,8 @@ def download_from_hub(
         with httpx.Client(timeout=timeout, follow_redirects=True) as client:
             cap = max(1, min(int(limit or 8000), 20000))
             resp = client.get(f"{hub}/v1/calls/recordings", params={"limit": cap}, headers=headers)
+            if resp.status_code == 401:
+                raise RuntimeError("VPS từ chối vì thiếu mã hubToken — mở tab Kết nối để dán mã")
             resp.raise_for_status()
             try:
                 payload = resp.json()
@@ -666,7 +668,7 @@ def software_verdict(
     if files == 0:
         bits: list[str] = ["Ổ đĩa chưa có file WAV."]
         if not ity_ok:
-            bits.append("Chưa đặt ITY_USERNAME / ITY_PASSWORD trên máy.")
+            bits.append("Chưa lưu tài khoản ITY — mở tab Kết nối để điền.")
             next_action = "ity"
             next_label = "Cần tài khoản ITY"
         if not hub_ok:
@@ -783,7 +785,7 @@ def ingest_recordings(
             state["ity"]["reason"] = state["error"]
         emit()
     else:
-        state["ity"]["reason"] = "Chưa đặt ITY_USERNAME / ITY_PASSWORD trên máy"
+        state["ity"]["reason"] = "Chưa lưu tài khoản ITY — mở tab Kết nối để điền"
 
     hub = collapse(hub_url)
     if hub:

@@ -1,7 +1,7 @@
 {
   "recordingsDir": "data/recordings-in",
   "outputDir": "data/pc-voice-lab",
-  "hubUrl": "",
+  "hubUrl": "http://14.225.198.188:8088",
   "hubToken": "",
   "syncToHub": true,
   "workers": 0,

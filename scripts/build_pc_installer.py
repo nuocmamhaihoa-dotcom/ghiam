@@ -27,6 +27,7 @@ from control_plane.pc_software import read_version  # noqa: E402
 
 PYTHON_EMBED_URL = "https://www.python.org/ftp/python/3.12.10/python-3.12.10-embed-amd64.zip"
 GET_PIP_URL = "https://bootstrap.pypa.io/get-pip.py"
+FFMPEG_WIN_URL = "https://www.gyan.dev/ffmpeg/builds/ffmpeg-release-essentials.zip"
 WIN_PACKAGES = (
     "fastapi",
     "uvicorn",
@@ -120,20 +121,40 @@ def _stage_python(staging: Path, cache: Path) -> None:
     )
 
 
+def _stage_ffmpeg(staging: Path, cache: Path) -> None:
+    archive = cache / "ffmpeg-release-essentials.zip"
+    _download(FFMPEG_WIN_URL, archive)
+    extract = cache / "ffmpeg-extract"
+    if extract.exists():
+        shutil.rmtree(extract)
+    extract.mkdir(parents=True)
+    with zipfile.ZipFile(archive) as zipped:
+        zipped.extractall(extract)
+    found = next(extract.rglob("ffmpeg.exe"), None)
+    probe = next(extract.rglob("ffprobe.exe"), None)
+    if found is None or probe is None:
+        raise SystemExit("Gói ffmpeg Windows thiếu ffmpeg.exe hoặc ffprobe.exe")
+    dest = staging / "runtime" / "ffmpeg" / "bin"
+    dest.mkdir(parents=True, exist_ok=True)
+    shutil.copy2(found, dest / "ffmpeg.exe")
+    shutil.copy2(probe, dest / "ffprobe.exe")
+
+
 def build(out_dir: Path, hub_url: str, cache: Path) -> Path:
     version = read_version()
     staging = cache / "staging"
     _stage_app(staging, hub_url)
     _stage_python(staging, cache)
+    _stage_ffmpeg(staging, cache)
     out_dir.mkdir(parents=True, exist_ok=True)
-    versioned = out_dir / pc_setup_filename(version)
-    stable = out_dir / "ghiam-phan-mem-pc-setup.exe"
+    versioned = (out_dir / pc_setup_filename(version)).resolve()
+    stable = (out_dir / "ghiam-phan-mem-pc-setup.exe").resolve()
     nsi = ROOT / "installer" / "ghiam-pc.nsi"
     _run(
         [
             "makensis",
             "-V2",
-            f"-DSTAGING={staging}",
+            f"-DSTAGING={staging.resolve()}",
             f"-DOUTFILE={versioned}",
             f"-DVERSION={version}",
             str(nsi),
