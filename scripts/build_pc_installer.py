@@ -118,7 +118,6 @@ def _preinstall_wheels(staging: Path) -> None:
         if not (site / name).exists():
             raise SystemExit(f"Chua cai san {name} vao Python di kem")
     (site / ".ghiam-ready").write_text("ok\n", encoding="utf-8")
-    shutil.rmtree(wheels)
 
 
 def _stage_python(staging: Path, cache: Path) -> None:

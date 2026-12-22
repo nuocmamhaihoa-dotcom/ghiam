@@ -23,27 +23,53 @@ function Write-Log([string]$Message) {
   Add-Content -Path $logFile -Value $line -Encoding ASCII
 }
 
+function Quote-Arg([string]$Value) {
+  if ($null -eq $Value) { return '""' }
+  if ($Value -notmatch '[\s"]') { return $Value }
+  return ('"' + ($Value -replace '"', '\"') + '"')
+}
+
 function Invoke-Native([string]$File, [string[]]$ArgumentList) {
-  $outFile = Join-Path $logDir "native-out.log"
-  $errFile = Join-Path $logDir "native-err.log"
-  $proc = Start-Process -FilePath $File -ArgumentList $ArgumentList -WorkingDirectory $Root -Wait -PassThru -NoNewWindow -RedirectStandardOutput $outFile -RedirectStandardError $errFile
-  if (Test-Path $outFile) { Get-Content $outFile -ErrorAction SilentlyContinue | Add-Content -Path $logFile -Encoding ASCII }
-  if (Test-Path $errFile) { Get-Content $errFile -ErrorAction SilentlyContinue | Add-Content -Path $logFile -Encoding ASCII }
-  if ($null -eq $proc) { return 1 }
+  $quoted = @()
+  foreach ($arg in $ArgumentList) { $quoted += (Quote-Arg $arg) }
+  $psi = New-Object System.Diagnostics.ProcessStartInfo
+  $psi.FileName = $File
+  $psi.Arguments = ($quoted -join " ")
+  $psi.WorkingDirectory = $Root
+  $psi.UseShellExecute = $false
+  $psi.RedirectStandardOutput = $true
+  $psi.RedirectStandardError = $true
+  $psi.CreateNoWindow = $true
+  $proc = [System.Diagnostics.Process]::Start($psi)
+  $stdout = $proc.StandardOutput.ReadToEnd()
+  $stderr = $proc.StandardError.ReadToEnd()
+  $proc.WaitForExit()
+  if ($stdout) { Add-Content -Path $logFile -Value $stdout.TrimEnd() -Encoding ASCII }
+  if ($stderr) { Add-Content -Path $logFile -Value $stderr.TrimEnd() -Encoding ASCII }
   return [int]$proc.ExitCode
 }
 
 function Test-Health([int]$ListenPort) {
   try {
-    $resp = Invoke-WebRequest -Uri ("http://127.0.0.1:{0}/health" -f $ListenPort) -UseBasicParsing -TimeoutSec 2
-    return ($resp.StatusCode -eq 200)
+    $req = [System.Net.HttpWebRequest]::Create(("http://127.0.0.1:{0}/health" -f $ListenPort))
+    $req.Timeout = 2000
+    $req.ReadWriteTimeout = 2000
+    $resp = $req.GetResponse()
+    $ok = ([int]$resp.StatusCode -eq 200)
+    $resp.Close()
+    return $ok
   } catch {
     return $false
   }
 }
 
 function Test-Imports([string]$PythonExe) {
-  $code = Invoke-Native $PythonExe @("-c", "import fastapi, uvicorn, httpx, numpy, pydantic")
+  $probe = Join-Path $PSScriptRoot "probe_imports.py"
+  if (-not (Test-Path $probe)) {
+    Write-Log "Thieu probe_imports.py"
+    return $false
+  }
+  $code = Invoke-Native $PythonExe @($probe)
   return ($code -eq 0)
 }
 
@@ -57,11 +83,19 @@ function Open-AppWindow([string]$Url) {
   )
   foreach ($exe in $candidates) {
     if ($exe -and (Test-Path $exe)) {
-      Start-Process -FilePath $exe -ArgumentList @("--app=$Url", "--new-window")
-      return
+      try {
+        Start-Process -FilePath $exe -ArgumentList @("--app=$Url", "--new-window")
+        return
+      } catch {
+        Write-Log ("Khong mo duoc cua so app: " + $_.Exception.Message)
+      }
     }
   }
-  Start-Process $Url
+  try {
+    Start-Process $Url
+  } catch {
+    Write-Log ("Khong mo duoc trinh duyet: " + $_.Exception.Message)
+  }
 }
 
 function Start-HiddenPython([string]$PythonExe) {
@@ -72,6 +106,23 @@ function Start-HiddenPython([string]$PythonExe) {
   $psi.UseShellExecute = $false
   $psi.CreateNoWindow = $true
   return [System.Diagnostics.Process]::Start($psi)
+}
+
+function Ensure-EmbedPath() {
+  $pth = Join-Path $Root "runtime\python\python312._pth"
+  if (-not (Test-Path $pth)) { return }
+  $text = Get-Content $pth -Raw -ErrorAction SilentlyContinue
+  if ($text -and ($text -notmatch [regex]::Escape("..\.."))) {
+    $lines = @(
+      "python312.zip",
+      ".",
+      "Lib\site-packages",
+      "..\..",
+      "import site"
+    )
+    Set-Content -Path $pth -Value $lines -Encoding ASCII
+    Write-Log "Da them thu muc cai vao python312._pth"
+  }
 }
 
 try {
@@ -99,11 +150,13 @@ try {
   $env:PYTHONPATH = $Root
 
   if (Test-Path $embedPy) {
+    Ensure-EmbedPath
     $venvPy = $embedPy
+    Write-Log "Dung Python di kem bo cai"
     if (-not (Test-Imports $venvPy)) {
       $wheels = Join-Path $Root "runtime\wheels"
       $getPip = Join-Path $Root "runtime\get-pip.py"
-      Write-Log "Dang cai thu vien vao Python di kem bo cai..."
+      Write-Log "Thu vien chua san sang, dang cai..."
       $pipDir = Join-Path $Root "runtime\python\Lib\site-packages\pip"
       if ((Test-Path $getPip) -and -not (Test-Path $pipDir)) {
         $pipArgs = @($getPip, "--no-warn-script-location")
@@ -122,6 +175,8 @@ try {
         $code = Invoke-Native $embedPy @("-m", "pip", "install", "-r", $req)
       }
       if ($code -ne 0) { throw "Cai thu vien that bai (ma $code)." }
+    } else {
+      Write-Log "Thu vien da san sang"
     }
   } elseif (-not (Test-Path $venvPy)) {
     Write-Log "Chua co .venv, dang tao va cai $req"
@@ -166,7 +221,8 @@ try {
     $env:GHIAM_PC_PORT = "$port"
     Write-Log "Dang mo phan mem, moi viec chay tu dong."
     $server = Start-HiddenPython $venvPy
-    $deadline = (Get-Date).AddSeconds(40)
+    if ($null -eq $server) { throw "Khong khoi dong duoc python.exe" }
+    $deadline = (Get-Date).AddSeconds(90)
     while ((Get-Date) -lt $deadline) {
       if (Test-Health $port) { break }
       if ($server.HasExited) { throw "Phan mem thoat som. Xem logs\pc-app.log" }
