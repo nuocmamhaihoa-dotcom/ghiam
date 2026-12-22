@@ -196,7 +196,11 @@ class PcSoftwareTests(unittest.TestCase):
             self.assertIn("MO-PHAN-MEM-PC.bat", desk.text)
             self.assertIn("pcUpdateBtn", desk.text)
             self.assertIn("pcDownloadBtn", desk.text)
+            self.assertIn("pcZipLink", desk.text)
+            self.assertIn("/tai/pc.zip", desk.text)
+            self.assertEqual(body.get("downloadPath"), "/tai/pc.zip")
             self.assertTrue(body.get("autoDownload"))
+            self.assertEqual(health.json().get("pcDownload"), "/tai/pc.zip")
 
 
 if __name__ == "__main__":

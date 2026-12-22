@@ -44,12 +44,14 @@ function Test-LocalPort([int]$ListenPort) {
 
 $venvPy = Join-Path $Root ".venv\Scripts\python.exe"
 if (-not (Test-Path $venvPy)) {
-  Write-Host "Chua co .venv — dang tao va cai requirements.txt"
+  $req = Join-Path $Root "requirements-pc.txt"
+  if (-not (Test-Path $req)) { $req = Join-Path $Root "requirements.txt" }
+  Write-Host "Chua co .venv — dang tao va cai $req"
   py -3 -m venv .venv
   if (-not (Test-Path $venvPy)) {
     python -m venv .venv
   }
-  & $venvPy -m pip install -r requirements.txt
+  & $venvPy -m pip install -r $req
 }
 
 if ($env:GHIAM_INSTALL_VOICE -eq "1" -and (Test-Path (Join-Path $Root "requirements-voice.txt"))) {

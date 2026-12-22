@@ -34,6 +34,12 @@
 </head>
 <body>
   <h1>Tải phần mềm</h1>
+  <h2>Phần mềm kết nối PC</h2>
+  <p>Gói zip đầy đủ cho Windows: mở là tự kết nối VPS, tải ghi âm về ổ đĩa và phân tích. Không cần git.</p>
+  <p class="url" id="pcZipUrl">/tai/pc.zip</p>
+  <a class="btn" id="pcZip" href="/tai/pc.zip">Tải phần mềm PC (zip đầy đủ)</a>
+  <a class="btn ghost" href="/tai-pc">Hướng dẫn cài trên Windows</a>
+  <h2>iPhone</h2>
   <p>Đường này mở app trên iPhone và tải gói giao diện. Không cần cài từ App Store.</p>
   <p class="url" id="appUrl">/iphone</p>
   <a class="btn" id="openApp" href="/iphone">Mở app</a>
@@ -64,6 +70,7 @@
     const appUrl = location.origin + "/iphone";
     const danhbaUrl = location.origin + "/danhba/";
     const khachUrl = location.origin + "/";
+    document.getElementById("pcZipUrl").textContent = location.origin + "/tai/pc.zip";
     document.getElementById("appUrl").textContent = appUrl;
     document.getElementById("danhbaUrl").textContent = danhbaUrl;
     document.getElementById("khachUrl").textContent = khachUrl;

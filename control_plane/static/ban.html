@@ -57,6 +57,20 @@
     }
     button.primary { background: var(--accent); color: #fff; border-color: var(--accent); }
     button.big { font-size: 1.05rem; padding: 0.7rem 1.15rem; }
+    a.btn {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      font: inherit;
+      padding: 0.5rem 0.9rem;
+      border-radius: 8px;
+      border: 1px solid var(--line);
+      background: #fff;
+      color: var(--text);
+      text-decoration: none;
+      cursor: pointer;
+    }
+    a.btn.primary { background: var(--accent); color: #fff; border-color: var(--accent); }
     button:disabled { opacity: 0.5; cursor: not-allowed; }
     table { width: 100%; border-collapse: collapse; font-size: 0.88rem; }
     th, td { border-bottom: 1px solid var(--line); padding: 0.45rem 0.35rem; text-align: left; vertical-align: top; }
@@ -188,12 +202,14 @@
 
     <section id="pcSoftwareBox">
       <h2>Phần mềm trên PC</h2>
-      <p class="muted" id="pcSoftStatus">Mở <b>MO-PHAN-MEM-PC.bat</b> trên máy Windows. Một lần mở là tự tải ghi âm về ổ đĩa, phân tích, theo dõi file mới, đồng bộ kho giọng và kiểm tra bản mới.</p>
+      <p class="muted" id="pcSoftStatus">Tải gói zip đầy đủ, giải nén, rồi double-click <b>MO-PHAN-MEM-PC.bat</b>. Một lần mở là tự tải ghi âm về ổ đĩa, phân tích, theo dõi file mới, đồng bộ kho giọng và kiểm tra bản mới.</p>
       <div class="row">
-        <button type="button" class="primary" id="pcUpdateBtn">Cập nhật phiên bản mới nhất</button>
+        <a class="btn primary" id="pcZipLink" href="/tai/pc.zip">Tải phần mềm PC (zip đầy đủ)</a>
+        <a class="btn" id="pcGuideLink" href="/tai-pc">Hướng dẫn cài</a>
+        <button type="button" id="pcUpdateBtn">Cập nhật phiên bản mới nhất</button>
         <button type="button" id="pcRunNowBtn">Phân tích ngay trên PC</button>
         <button type="button" id="pcDownloadBtn">Tải ghi âm về PC</button>
-        <a id="pcSoftLink" href="http://127.0.0.1:8103/" target="_blank" rel="noopener">Mở phần mềm PC</a>
+        <a class="btn" id="pcSoftLink" href="http://127.0.0.1:8103/" target="_blank" rel="noopener">Mở phần mềm PC</a>
       </div>
       <p class="status" id="pcSoftLog"></p>
     </section>
@@ -1656,7 +1672,7 @@
           ? "Đã cập nhật. Mở lại MO-PHAN-MEM-PC.bat."
           : ((data.log || []).slice(-1)[0] || "");
       } catch (_e) {
-        st.textContent = "Chưa thấy phần mềm trên máy này. Double-click MO-PHAN-MEM-PC.bat — mọi việc chạy tự động.";
+        st.textContent = "Chưa thấy phần mềm trên máy này. Tải zip đầy đủ rồi double-click MO-PHAN-MEM-PC.bat — mọi việc chạy tự động.";
       }
     }
     document.getElementById("pcUpdateBtn").addEventListener("click", async () => {

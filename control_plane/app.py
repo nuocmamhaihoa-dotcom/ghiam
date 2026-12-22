@@ -28,7 +28,18 @@ from starlette.formparsers import MultiPartException
 from starlette.middleware.base import BaseHTTPMiddleware
 
 from control_plane import db
-from control_plane.delivery import DANHBA_NAME, PACKAGE_NAME, ensure_danhba_package, ensure_package
+from control_plane.delivery import (
+    DANHBA_NAME,
+    PACKAGE_NAME,
+    PC_NAME,
+    PC_PAGE,
+    PC_PATH,
+    PC_PATH_VI,
+    ensure_danhba_package,
+    ensure_package,
+    ensure_pc_package,
+    pc_download_filename,
+)
 from control_plane.people import apply_novel, complete_rows
 from control_plane.version import DANHBA_BUILD, IPHONE_BUILD
 from control_plane.recordings import (
@@ -214,6 +225,8 @@ def health() -> dict[str, Any]:
         "callsLegacy": "/goi",
         "softwareVersion": read_version(),
         "pcSoftware": "/v1/pc/software",
+        "pcDownload": PC_PATH,
+        "pcDownloadPage": PC_PAGE,
     }
 
 
@@ -239,19 +252,33 @@ def _html(name: str) -> HTMLResponse:
 @app.get("/v1/pc/software")
 def pc_software_info() -> dict[str, Any]:
     """Mô tả phần mềm PC một cửa: mở là tự chạy, nút cập nhật bản mới."""
-    return {
+    version = read_version()
+    body: dict[str, Any] = {
         "ok": True,
         "name": "Phần mềm PC ghi âm — chốt đơn",
         "launcher": "MO-PHAN-MEM-PC.bat",
         "script": "pc_agent/windows/Start-CallDesk.ps1",
         "url": "http://127.0.0.1:8103/",
-        "version": read_version(),
+        "version": version,
         "jobs": software_jobs(),
         "oneClick": True,
         "autoOnOpen": True,
         "autoDownload": True,
         "labUrl": "http://127.0.0.1:8103/#lab",
+        "downloadPath": PC_PATH,
+        "downloadPathVi": PC_PATH_VI,
+        "downloadPage": PC_PAGE,
+        "downloadName": pc_download_filename(version),
     }
+    pkg = ensure_pc_package(ROOT, settings.data_dir)
+    if pkg.is_file():
+        body["package"] = {
+            "name": pc_download_filename(version),
+            "bytes": pkg.stat().st_size,
+            "sha256": _sha256(pkg),
+            "path": PC_PATH,
+        }
+    return body
 
 
 @app.get("/", response_class=HTMLResponse)
@@ -319,6 +346,17 @@ def delivery_info() -> dict[str, Any]:
             "sha256": _sha256(danhba),
             "path": "/tai/danhba.zip",
         }
+    pc_pkg = ensure_pc_package(ROOT, settings.data_dir)
+    if pc_pkg.is_file():
+        version = read_version()
+        body["pcSoftware"] = {
+            "name": pc_download_filename(version),
+            "bytes": pc_pkg.stat().st_size,
+            "sha256": _sha256(pc_pkg),
+            "path": PC_PATH,
+            "page": PC_PAGE,
+            "launcher": "MO-PHAN-MEM-PC.bat",
+        }
     return body
 
 
@@ -344,6 +382,26 @@ def danhba_package() -> FileResponse:
         pkg,
         media_type="application/zip",
         filename=pkg.name,
+        headers={"Cache-Control": "no-cache"},
+    )
+
+
+@app.get("/tai-pc", response_class=HTMLResponse)
+def pc_download_page() -> HTMLResponse:
+    """Trang tải phần mềm kết nối PC: zip đầy đủ, không cần git."""
+    return _html("tai-pc.html")
+
+
+@app.get("/tai/pc.zip")
+@app.get("/tai/phan-mem-pc.zip")
+def pc_software_package() -> FileResponse:
+    pkg = ensure_pc_package(ROOT, settings.data_dir)
+    if not pkg.is_file() or pkg.name != PC_NAME:
+        raise HTTPException(status_code=404, detail="package missing")
+    return FileResponse(
+        pkg,
+        media_type="application/zip",
+        filename=pc_download_filename(read_version()),
         headers={"Cache-Control": "no-cache"},
     )
 

@@ -237,6 +237,7 @@ def check_update(
         result["available"] = True
         result["remoteVersion"] = remote_ver
         result["source"] = "hub" if result["source"] == "none" else result["source"]
+        result["manifest"] = {"packageUrl": "/tai/pc.zip", "downloadPage": "/tai-pc"}
         return _store()
     if hub_url:
         try:
@@ -247,7 +248,8 @@ def check_update(
                 agent = str((data.get("agent") or {}).get("version") or "")
                 poller = str((data.get("poller") or {}).get("version") or "")
                 remote = poller or agent
-                result["manifest"] = {"agent": agent, "poller": poller, "packageUrl": (data.get("agent") or {}).get("package_url") or ""}
+                package_url = str((data.get("agent") or {}).get("package_url") or "/tai/pc.zip")
+                result["manifest"] = {"agent": agent, "poller": poller, "packageUrl": package_url}
                 if remote and (version_ahead(remote, local) or result.get("behind")):
                     result["available"] = True
                     result["remoteVersion"] = remote
@@ -255,6 +257,13 @@ def check_update(
         except Exception as exc:  # noqa: BLE001
             if not result["reason"]:
                 result["reason"] = str(exc)[:160]
+    if hub_url:
+        man = result.get("manifest")
+        if not isinstance(man, dict):
+            man = {}
+        man.setdefault("packageUrl", "/tai/pc.zip")
+        man.setdefault("downloadPage", "/tai-pc")
+        result["manifest"] = man
     return _store()
 
 
@@ -290,8 +299,12 @@ def _pip_install(root: Path) -> dict[str, Any]:
     py = root / ".venv" / "Scripts" / "python.exe"
     if not py.is_file():
         py = root / ".venv" / "bin" / "python"
-    exe = str(py) if py.is_file() else "python"
-    req = root / "requirements.txt"
+    if not py.is_file():
+        return {"ok": True, "skipped": True, "reason": "no_venv"}
+    exe = str(py)
+    req = root / "requirements-pc.txt"
+    if not req.is_file():
+        req = root / "requirements.txt"
     if not req.is_file():
         return {"ok": True, "skipped": True}
     needed = [
@@ -381,7 +394,7 @@ def apply_update(
             return {"ok": False, "updated": False, "reason": "working_tree_dirty", "check": check}
         pulled = apply_git_update(base)
         return {**pulled, "updated": bool(pulled.get("ok")), "check": check}
-    package_url = str(((check.get("manifest") or {}).get("packageUrl")) or "")
+    package_url = str(((check.get("manifest") or {}).get("packageUrl")) or "/tai/pc.zip")
     if package_url:
         url = package_url
         if url.startswith("/"):

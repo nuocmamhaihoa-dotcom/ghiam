@@ -1,0 +1,85 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+  <meta name="theme-color" content="#0b6bcb" />
+  <title>Tải phần mềm PC — ghi âm chốt đơn</title>
+  <style>
+    :root { --font: -apple-system, "Segoe UI", system-ui, sans-serif; --accent: #0b6bcb; }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0; font-family: var(--font); font-size: 16px; color: #111; background: #f4f6f8;
+      padding: calc(1rem + env(safe-area-inset-top)) max(1rem, env(safe-area-inset-right)) calc(1.4rem + env(safe-area-inset-bottom)) max(1rem, env(safe-area-inset-left));
+    }
+    main { max-width: 640px; margin: 0 auto; }
+    h1 { font-size: 1.4rem; margin: 0 0 0.35rem; }
+    h2 { font-size: 1.05rem; margin: 1.2rem 0 0.5rem; }
+    p { margin: 0 0 0.8rem; line-height: 1.45; color: #333; }
+    .url {
+      margin: 0 0 0.8rem; padding: 0.75rem 0.8rem; background: #fff; border-radius: 12px;
+      word-break: break-all; font-weight: 650; border: 1px solid #dde3ea;
+    }
+    a.btn, button {
+      display: flex; align-items: center; justify-content: center;
+      width: 100%; min-height: 48px; margin: 0 0 0.55rem;
+      border: 0; border-radius: 12px; font-size: 16px; font-weight: 700;
+      text-decoration: none; color: #fff; background: var(--accent); cursor: pointer; font-family: inherit;
+    }
+    button.ghost, a.ghost { background: #fff; color: #111; border: 1px solid #dde3ea; }
+    ol { margin: 0.2rem 0 1rem; padding-left: 1.2rem; }
+    li { margin: 0.4rem 0; }
+    .meta { color: #5c6570; font-size: 0.95rem; }
+    .card { background: #fff; border: 1px solid #dde3ea; border-radius: 12px; padding: 1rem 1.1rem; margin-bottom: 1rem; }
+  </style>
+</head>
+<body>
+  <main>
+    <h1>Tải phần mềm kết nối PC</h1>
+    <p>Gói zip đầy đủ cho Windows: mở là tự kết nối VPS, tải ghi âm về ổ đĩa, phân tích và cập nhật bản mới. Không cần git.</p>
+    <div class="card">
+      <p class="url" id="zipUrl">/tai/pc.zip</p>
+      <a class="btn" id="download" href="/tai/pc.zip">Tải phần mềm PC (zip đầy đủ)</a>
+      <button class="ghost" id="copyUrl" type="button">Sao chép link tải</button>
+      <p class="meta" id="metaLine">Đang lấy thông tin gói…</p>
+    </div>
+    <h2>Cài trên Windows</h2>
+    <ol>
+      <li>Giải nén zip, mở thư mục <b>ghiam-pc</b>.</li>
+      <li>Cài Python 3.11+ (tick Add python.exe to PATH) và ffmpeg.</li>
+      <li>Double-click <b>MO-PHAN-MEM-PC.bat</b>. Một lần mở là đủ.</li>
+      <li>Điền <b>hubUrl</b> trong <code>pc-call-lab.json</code> bằng địa chỉ VPS (trang bàn gọi).</li>
+      <li>Giao diện máy: <b>http://127.0.0.1:8103/</b></li>
+    </ol>
+    <p class="meta">Gói không chứa mật khẩu, token hay file ghi âm. Tài khoản ITY đặt biến môi trường trên máy Windows, không ghi vào JSON.</p>
+    <a class="btn ghost" href="/">Mở bàn gọi chốt đơn</a>
+  </main>
+  <script>
+    const zipPath = "/tai/pc.zip";
+    const zipUrl = location.origin + zipPath;
+    document.getElementById("zipUrl").textContent = zipUrl;
+    document.getElementById("download").href = zipPath;
+    document.getElementById("copyUrl").addEventListener("click", async () => {
+      const button = document.getElementById("copyUrl");
+      try {
+        await navigator.clipboard.writeText(zipUrl);
+        button.textContent = "Đã sao chép link tải";
+      } catch (_err) {
+        button.textContent = zipUrl;
+      }
+    });
+    fetch("/v1/pc/software").then((res) => res.json()).then((data) => {
+      const pkg = data.package || {};
+      const kb = pkg.bytes ? Math.max(1, Math.round(pkg.bytes / 1024)) : 0;
+      const sha = (pkg.sha256 || "").slice(0, 12);
+      document.getElementById("metaLine").textContent =
+        "Bản " + (data.version || "") +
+        (kb ? " · " + kb.toLocaleString("vi-VN") + " KB" : "") +
+        (sha ? " · SHA-256 " + sha + "…" : "") +
+        " · " + (pkg.name || "ghiam-phan-mem-pc.zip");
+    }).catch(() => {
+      document.getElementById("metaLine").textContent = "Bấm nút tải để lấy gói zip.";
+    });
+  </script>
+</body>
+</html>

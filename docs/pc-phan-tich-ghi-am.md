@@ -252,13 +252,17 @@ PC đã có pipeline: làm sạch audio, STT local kèm mốc từ, tách vai st
 
 ## 5. Chạy trên PC — một phần mềm, mở là tự chạy
 
-Yêu cầu: Windows 10/11, Python 3.11+, ffmpeg trong PATH, repo đã clone.
+Yêu cầu: Windows 10/11, Python 3.11+, ffmpeg trong PATH.
+
+**Tải gói đầy đủ từ hub:** mở `/tai-pc` trên VPS rồi bấm **Tải phần mềm PC**, hoặc vào thẳng `/tai/pc.zip`. Giải nén thư mục `ghiam-pc`, double-click `MO-PHAN-MEM-PC.bat`. Không cần git.
+
+Cách khác: clone repo rồi mở cùng file đó.
 
 **Chỉ cần double-click `MO-PHAN-MEM-PC.bat`.** Không cần chạy thêm file phân tích hay theo dõi.
 
 Lần đầu phần mềm:
 
-1. Tạo `.venv` và cài `requirements.txt` nếu chưa có.
+1. Tạo `.venv` và cài `requirements-pc.txt` (nếu không có thì `requirements.txt`) nếu chưa có.
 2. Tạo `pc-call-lab.json` từ file mẫu nếu chưa có. Sửa `recordingsDir` và `hubUrl` khi cần.
 3. Mở giao diện tại `http://127.0.0.1:8103/` với nút **Cập nhật phiên bản mới nhất**.
 4. Tự tải ghi âm về ổ đĩa PC (ITY nếu có tài khoản trên máy, kho trên VPS, file Zoiper sẵn có), hiện số file tải / đã phân tích / đang chờ, phân tích, đẩy clip/báo cáo lên VPS, theo dõi thư mục file mới.
