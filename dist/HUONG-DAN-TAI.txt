@@ -1,0 +1,11 @@
+Bộ cài Windows — phần mềm PC ghi âm chốt đơn (bản 0.6.16)
+
+Tải trên VPS:
+http://14.225.198.188:8088/tai/pc.exe
+http://14.225.198.188:8088/tai
+http://14.225.198.188:8088/tai-pc
+
+Khi mở phần mềm:
+1. Tải ghi âm chạy nền.
+2. Phân tích bắt đầu ngay với file đã có trên đĩa, không chờ tải xong.
+3. File mới tải về được phân tích tiếp cho đến hết.

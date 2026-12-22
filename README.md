@@ -165,6 +165,12 @@ docker compose up -d
 
 Hiện tại queue mặc định là **in-process** (1 process / máy). Multi-PC chia bài bằng cùng Postgres + `claim_due` (stamp `next_poll_at`). Redis queue sẽ bổ sung ở phase sau nếu cần.
 
+## Bàn gọi chốt đơn
+
+Mở `/` trên máy chủ. Dán bảng **SĐT · tên · sản phẩm · giá**, bấm **Lưu danh sách**, rồi **Gọi AI** (thử bằng chữ). Trang có chiến dịch, gọi lại, khung giờ, DNC, báo cáo, chuyển người, đơn COD nháp, tin SMS/Zalo nháp, chấm điểm, mô phỏng kịch bản và tự đưa khách mới vào hàng đợi. `/khach` và `/goi` chuyển về trang này. Gọi thật bằng Zoiper trên cùng máy đang mở trang: bấm **Gọi Zoiper** để mở `zoiper:` / `tel:` / `sip:`. AI vẫn hỗ trợ kịch bản trên bàn gọi. Zoiper PRO/Biz có thể gửi sự kiện về `/v1/desk/zoiper/event`.
+
+Cuộc gọi thoại thật chưa nối tổng đài. Cuộc gọi chào bán chỉ mở khi đã lưu đồng ý của khách, và vẫn bị chặn ngoài khung giờ cùng danh sách không gọi.
+
 ## Lưu ý
 
 - Chỉ thu thập nội dung **công khai với visitor chưa đăng nhập**.

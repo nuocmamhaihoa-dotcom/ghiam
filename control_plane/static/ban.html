@@ -1,0 +1,1729 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Bàn gọi chốt đơn</title>
+  <style>
+    :root {
+      --bg: #f4f6f8;
+      --card: #fff;
+      --line: #dde3ea;
+      --text: #1a1f26;
+      --muted: #5c6773;
+      --accent: #0b6bcb;
+      --ok: #0d7a45;
+      --warn: #b45309;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      font-family: system-ui, -apple-system, "Segoe UI", sans-serif;
+      background: var(--bg);
+      color: var(--text);
+      line-height: 1.45;
+    }
+    main { max-width: 1180px; margin: 0 auto; padding: 1rem 1rem 5.5rem; }
+    h1 { font-size: 1.35rem; margin: 0 0 0.25rem; font-weight: 650; }
+    h2 { font-size: 1.05rem; margin: 0 0 0.75rem; }
+    h3 { font-size: 0.95rem; margin: 0.8rem 0 0.4rem; }
+    .sub { color: var(--muted); font-size: 0.92rem; margin-bottom: 1.25rem; }
+    section {
+      background: var(--card);
+      border: 1px solid var(--line);
+      border-radius: 10px;
+      padding: 1rem 1.1rem;
+      margin-bottom: 1rem;
+    }
+    label { display: block; font-size: 0.85rem; color: var(--muted); margin-bottom: 0.35rem; }
+    input[type="text"], input[type="number"], select, textarea {
+      width: 100%;
+      font: inherit;
+      padding: 0.55rem 0.65rem;
+      border: 1px solid var(--line);
+      border-radius: 8px;
+    }
+    textarea { min-height: 120px; font-family: ui-monospace, monospace; font-size: 0.88rem; }
+    .row { display: flex; flex-wrap: wrap; gap: 0.6rem; align-items: end; margin-top: 0.65rem; }
+    .grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 0.6rem; }
+    @media (max-width: 800px) { .grid { grid-template-columns: 1fr 1fr; } }
+    button {
+      font: inherit;
+      padding: 0.5rem 0.9rem;
+      border-radius: 8px;
+      border: 1px solid var(--line);
+      background: #fff;
+      cursor: pointer;
+    }
+    button.primary { background: var(--accent); color: #fff; border-color: var(--accent); }
+    button.big { font-size: 1.05rem; padding: 0.7rem 1.15rem; }
+    a.btn {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      font: inherit;
+      padding: 0.5rem 0.9rem;
+      border-radius: 8px;
+      border: 1px solid var(--line);
+      background: #fff;
+      color: var(--text);
+      text-decoration: none;
+      cursor: pointer;
+    }
+    a.btn.primary { background: var(--accent); color: #fff; border-color: var(--accent); }
+    button:disabled { opacity: 0.5; cursor: not-allowed; }
+    table { width: 100%; border-collapse: collapse; font-size: 0.88rem; }
+    th, td { border-bottom: 1px solid var(--line); padding: 0.45rem 0.35rem; text-align: left; vertical-align: top; }
+    th { color: var(--muted); font-weight: 600; font-size: 0.78rem; }
+    .pill {
+      display: inline-block;
+      font-size: 0.75rem;
+      padding: 0.1rem 0.45rem;
+      border-radius: 999px;
+      background: #eef2f7;
+      color: var(--muted);
+    }
+    .pill.ok { background: #dff5ea; color: var(--ok); }
+    .pill.warn { background: #fff4e5; color: var(--warn); }
+    .stats { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 0.6rem; }
+    .stat { background: #f8fafc; border: 1px solid var(--line); border-radius: 8px; padding: 0.6rem 0.7rem; }
+    .stat b { display: block; font-size: 1.15rem; }
+    #callPanel, #split { display: grid; grid-template-columns: 1fr 1fr; gap: 1rem; }
+    @media (max-width: 800px) {
+      #callPanel, #split, .stats { grid-template-columns: 1fr; }
+    }
+    #transcript, #simOut, #handoffBox {
+      min-height: 160px;
+      max-height: 320px;
+      overflow: auto;
+      background: #fafbfc;
+      border: 1px solid var(--line);
+      border-radius: 8px;
+      padding: 0.65rem;
+      font-size: 0.88rem;
+      white-space: pre-wrap;
+    }
+    .turn { margin-bottom: 0.55rem; }
+    .turn b { color: var(--accent); }
+    .turn.kh b { color: #3d7a32; }
+    ul { padding-left: 1.1rem; }
+    li { margin-bottom: 0.3rem; }
+    .status { font-size: 0.85rem; color: var(--muted); margin-top: 0.5rem; }
+    .hidden { display: none; }
+    .muted { color: var(--muted); font-size: 0.82rem; }
+    .modes { display: flex; flex-wrap: wrap; gap: 0.5rem; margin: 0.4rem 0 0.2rem; }
+    .modes label {
+      display: flex;
+      align-items: center;
+      gap: 0.35rem;
+      margin: 0;
+      padding: 0.45rem 0.7rem;
+      border: 1px solid var(--line);
+      border-radius: 8px;
+      background: #f8fafc;
+      color: var(--text);
+      cursor: pointer;
+    }
+    .modes input { margin: 0; }
+    details.settingsBox { margin-bottom: 1rem; }
+    details.settingsBox > summary {
+      cursor: pointer;
+      font-weight: 650;
+      padding: 0.85rem 1.1rem;
+      background: var(--card);
+      border: 1px solid var(--line);
+      border-radius: 10px;
+    }
+    details.settingsBox[open] > summary { border-radius: 10px 10px 0 0; }
+    #scriptTable input, #scriptTable textarea, #scriptTable select { width: 100%; font-size: 0.82rem; box-sizing: border-box; }
+    #scriptTable textarea { min-height: 3rem; }
+    details.settingsBox > .inner {
+      background: var(--card);
+      border: 1px solid var(--line);
+      border-top: 0;
+      border-radius: 0 0 10px 10px;
+      padding: 1rem 1.1rem;
+    }
+    #autoDialHud {
+      position: sticky;
+      bottom: 0;
+      z-index: 20;
+      margin: 0.8rem -1.1rem -1rem;
+      padding: 0.85rem 1.1rem;
+      border-top: 2px solid var(--accent);
+      background: #e8f2fc;
+      border-radius: 0 0 10px 10px;
+    }
+    #autoDialHud.running { background: #dff5ea; border-top-color: var(--ok); }
+    #autoDialHud.paused { background: #fff4e5; border-top-color: var(--warn); }
+    tr.activeLead { background: #e8f2fc; }
+    .hudTitle { font-weight: 650; margin: 0 0 0.35rem; }
+    #voiceStatus { font-weight: 650; }
+  </style>
+</head>
+<body>
+  <main>
+    <h1>Bàn gọi chốt đơn</h1>
+    <p class="sub">Dán danh sách khách rồi bấm <b>Bắt đầu gọi điện</b>. Máy tự lưu hàng đợi, mở Zoiper và chạy lần lượt.</p>
+
+    <section>
+      <h2>Gọi điện</h2>
+      <label for="paste">Mỗi dòng: SĐT · Tên · Sản phẩm · Giá</label>
+      <textarea id="paste" placeholder="0912345678	Nguyễn Văn A	Nước mắm 500ml	85000"></textarea>
+      <p class="muted">Chế độ đang chọn hiện ngay dưới đây. Chi tiết nằm ở <b>Cài đặt chế độ gọi</b>.</p>
+      <div class="modes" id="modeBar">
+        <label><input type="radio" name="callModeQuick" value="ai_voice" /> AI gọi điện</label>
+        <label><input type="radio" name="callModeQuick" value="operator" /> Người nói trên Zoiper</label>
+        <label><input type="radio" name="callModeQuick" value="ai_text" /> AI luyện tập, không gọi thật</label>
+      </div>
+      <div class="row">
+        <button type="button" class="primary big" id="startCallBtn">Bắt đầu gọi điện</button>
+        <button type="button" id="autoDialPause" disabled>Tạm dừng</button>
+        <button type="button" id="autoDialStop" disabled>Dừng</button>
+        <button type="button" id="reloadBtn">Tải lại</button>
+      </div>
+      <p class="status" id="importStatus"></p>
+      <p class="status" id="windowNote"></p>
+      <div id="autoDialHud" class="hidden">
+        <p class="hudTitle" id="autoDialTitle">Đang gọi</p>
+        <p class="muted" id="autoDialDetail">Đang chờ…</p>
+        <p id="voiceStatus" class="muted"></p>
+        <p id="nextBestLine" class="muted"></p>
+        <h3>Kết thúc nhanh</h3>
+        <div class="row">
+          <button type="button" class="autoOutcome" data-event="no_answer">Không nghe máy</button>
+          <button type="button" class="autoOutcome" data-event="busy">Máy bận</button>
+          <button type="button" class="autoOutcome" data-event="voicemail">Hộp thư thoại</button>
+          <button type="button" class="autoOutcome" data-event="declined">Từ chối</button>
+          <button type="button" id="autoSkipWrap">Gọi khách tiếp ngay</button>
+        </div>
+      </div>
+    </section>
+
+    <section id="pcSoftwareBox">
+      <h2>Phần mềm trên PC</h2>
+      <p class="muted" id="pcSoftStatus">Tải bộ cài Windows <b>.exe</b>, chạy setup, rồi mở shortcut Desktop. Một lần mở là tự tải ghi âm về ổ đĩa, phân tích, theo dõi file mới, đồng bộ kho giọng và kiểm tra bản mới.</p>
+      <div class="row">
+        <a class="btn primary" id="pcExeLink" href="/tai/pc.exe">Tải bộ cài Windows (.exe)</a>
+        <a class="btn" id="pcZipLink" href="/tai/pc.zip">Tải zip</a>
+        <a class="btn" id="pcGithubZip" href="https://github.com/nuocmamhaihoa-dotcom/ghiam/blob/cursor/ai-goi-chot-don-ad8d/dist/ghiam-phan-mem-pc-setup.exe">Tải từ GitHub (mũi tên tải)</a>
+        <a class="btn" id="pcGuideLink" href="/tai-pc">Hướng dẫn cài</a>
+        <button type="button" id="pcUpdateBtn">Cập nhật phiên bản mới nhất</button>
+        <button type="button" id="pcRunNowBtn">Phân tích ngay trên PC</button>
+        <button type="button" id="pcDownloadBtn">Tải ghi âm về PC</button>
+        <a class="btn" id="pcSoftLink" href="http://127.0.0.1:8103/" target="_blank" rel="noopener">Mở phần mềm PC</a>
+      </div>
+      <p class="status" id="pcSoftLog"></p>
+    </section>
+
+    <section id="callSection" class="hidden">
+      <h2>Cuộc gọi — <span id="callTarget"></span></h2>
+      <div id="callPanel">
+        <div>
+          <div id="transcript"></div>
+          <div class="row">
+            <input type="text" id="replyText" placeholder="Lời khách (AI tự nghe, hoặc gõ tay)" style="flex:1" />
+            <button type="button" class="primary" id="sendReply">Gửi</button>
+            <button type="button" id="endCall">Đóng</button>
+          </div>
+          <div class="row">
+            <button type="button" data-event="no_answer" class="eventBtn">Không nghe máy</button>
+            <button type="button" data-event="voicemail" class="eventBtn">Hộp thư thoại</button>
+            <button type="button" data-event="busy" class="eventBtn">Máy bận</button>
+            <button type="button" id="bindVoicePack">Gắn giọng tái tạo cho đơn mới</button>
+          </div>
+          <div id="handoffBox" class="hidden"></div>
+        </div>
+        <div>
+          <h3>Đơn nháp / tin nháp</h3>
+          <ul id="sideList"></ul>
+        </div>
+      </div>
+    </section>
+
+    <section>
+      <h2>Danh sách gọi</h2>
+      <div style="overflow-x:auto">
+        <table>
+          <thead>
+            <tr>
+              <th>SĐT</th><th>Tên</th><th>Sản phẩm</th><th>Giá</th>
+              <th>Trạng thái</th><th>Lần gọi</th><th></th>
+            </tr>
+          </thead>
+          <tbody id="leadRows"></tbody>
+        </table>
+      </div>
+    </section>
+
+    <section>
+      <h2>Báo cáo chiến dịch</h2>
+      <div class="stats" id="reportStats"></div>
+    </section>
+
+    <details class="settingsBox" id="callSettings">
+      <summary>Cài đặt chế độ gọi</summary>
+      <div class="inner">
+        <div class="grid">
+          <div>
+            <label for="callMode">Chế độ gọi</label>
+            <select id="callMode">
+              <option value="ai_voice">AI gọi điện — Zoiper quay số, AI nói và nghe</option>
+              <option value="operator">Người nói trên Zoiper — AI hiện kịch bản</option>
+              <option value="ai_text">AI luyện tập — không mở Zoiper</option>
+            </select>
+          </div>
+          <div>
+            <label for="dialScheme">Cách mở Zoiper</label>
+            <select id="dialScheme">
+              <option value="zoiper">zoiper:</option>
+              <option value="tel">tel:</option>
+              <option value="callto">callto:</option>
+              <option value="sip">sip:</option>
+            </select>
+          </div>
+          <div>
+            <label for="dialPrefix">Tiền tố số gọi</label>
+            <input type="text" id="dialPrefix" placeholder="Để trống, hoặc +84" />
+          </div>
+          <div>
+            <label for="sipDomain">Tên miền SIP nếu dùng sip:</label>
+            <input type="text" id="sipDomain" placeholder="sip.nhacungcap.vn" />
+          </div>
+          <div>
+            <label for="hourStart">Giờ bắt đầu</label>
+            <input type="number" id="hourStart" min="0" max="23" />
+          </div>
+          <div>
+            <label for="hourEnd">Giờ kết thúc</label>
+            <input type="number" id="hourEnd" min="1" max="24" />
+          </div>
+          <div>
+            <label for="maxAttempts">Số lần gọi tối đa</label>
+            <input type="number" id="maxAttempts" min="1" max="8" />
+          </div>
+          <div>
+            <label for="retryMinutes">Phút chờ gọi lại</label>
+            <input type="number" id="retryMinutes" min="5" max="1440" />
+          </div>
+          <div>
+            <label for="wrapUpSeconds">Giây nghỉ giữa các cuộc gọi</label>
+            <input type="number" id="wrapUpSeconds" min="0" max="120" />
+          </div>
+          <div>
+            <label for="dialGapSeconds">Giây chờ trước khi quay số</label>
+            <input type="number" id="dialGapSeconds" min="0" max="60" />
+          </div>
+          <div>
+            <label for="answerWaitSeconds">Giây chờ khách bắt máy rồi AI mới nói</label>
+            <input type="number" id="answerWaitSeconds" min="0" max="30" />
+          </div>
+          <div>
+            <label for="silenceSeconds">Giây im lặng thì hỏi lại / không nghe</label>
+            <input type="number" id="silenceSeconds" min="4" max="30" />
+          </div>
+          <div>
+            <label for="voiceRegion">Giọng vùng miền</label>
+            <select id="voiceRegion">
+              <option value="bac">Bắc</option>
+              <option value="trung">Trung</option>
+              <option value="nam">Nam</option>
+            </select>
+          </div>
+          <div>
+            <label for="agentId">Mã nhân viên khóa giọng (một cuộc một NV)</label>
+            <input type="text" id="agentId" placeholder="Để trống = giọng chung / clip khớp" />
+          </div>
+          <div>
+            <label for="consentSpoken">NV đọc câu đồng ý dùng giọng (clone nặng)</label>
+            <textarea id="consentSpoken" rows="2" placeholder="Tôi đồng ý cho cửa hàng dùng giọng tôi để gọi chốt đơn mới..."></textarea>
+            <button type="button" id="saveConsent">Lưu đồng ý giọng NV</button>
+            <p class="muted" id="consentPhrase"></p>
+            <p class="status" id="consentStatus"></p>
+          </div>
+          <div>
+            <label for="followupChannel">Tin sau cuộc gọi</label>
+            <select id="followupChannel">
+              <option value="sms">SMS nháp</option>
+              <option value="zalo">Zalo nháp</option>
+            </select>
+          </div>
+          <div>
+            <label for="autoEnroll">Tự đưa khách mới vào hàng đợi</label>
+            <select id="autoEnroll">
+              <option value="1">Bật</option>
+              <option value="0">Tắt</option>
+            </select>
+          </div>
+          <div>
+            <label for="zoiperAutoAdvance">Tự chuyển khách khi Zoiper báo bận / nhỡ / cúp</label>
+            <select id="zoiperAutoAdvance">
+              <option value="1">Bật</option>
+              <option value="0">Tắt</option>
+            </select>
+          </div>
+          <div>
+            <label for="aiListen">AI nghe lời khách bằng micro máy</label>
+            <select id="aiListen">
+              <option value="1">Bật</option>
+              <option value="0">Tắt</option>
+            </select>
+          </div>
+        </div>
+        <div class="row">
+          <label><input type="checkbox" id="speakAloud" /> Đọc lời AI bằng giọng Việt trên máy</label>
+          <label><input type="checkbox" id="bargeIn" /> Cho khách cắt lời khi AI đang nói</label>
+          <button type="button" class="primary" id="saveCallSettings">Lưu chế độ gọi</button>
+        </div>
+        <p class="status" id="callSettingsStatus"></p>
+        <p class="muted">Mở trang này trên cùng máy Windows đã cài Zoiper. Vào Zoiper → Settings → Features → Automation, bật callto/sip/tel. Chế độ AI gọi điện: để loa ngoài hoặc tai nghe micro của máy tính gần điện thoại, vì Zoiper không đưa âm thanh cuộc gọi vào trình duyệt. Dùng Chrome hoặc Edge để AI nghe được tiếng Việt.</p>
+        <p class="muted" id="zoiperHook"></p>
+        <ul id="zoiperEvents"></ul>
+      </div>
+    </details>
+
+    <details class="settingsBox" id="scriptBuilder" open>
+      <summary>Xây kịch bản gọi (bảng lời AI và khách trả lời)</summary>
+      <div class="inner">
+        <p class="muted">Kịch bản đang bật sẽ dùng làm mở đầu cuộc gọi chốt đơn. Upload file ghi âm từ Zoiper (hoặc file .txt/.vtt lời thoại), nghe lại trên trình duyệt, rồi tách thành bảng để chỉnh.</p>
+        <div class="row" style="flex-wrap:wrap; gap:0.5rem; align-items:center">
+          <select id="scriptSelect" style="min-width:14rem; flex:1"></select>
+          <button type="button" id="scriptActivate" class="primary">Dùng kịch bản này</button>
+          <button type="button" id="scriptNewTpl">Mẫu thị trường</button>
+          <button type="button" id="scriptSaveRows">Lưu bảng</button>
+        </div>
+        <p class="status" id="scriptStatus"></p>
+        <div class="row" style="flex-wrap:wrap; gap:0.5rem; align-items:center">
+          <label for="recordingSelect">Ghi âm Zoiper</label>
+          <select id="recordingSelect" style="min-width:12rem; flex:1"></select>
+          <audio id="recordingAudio" controls preload="none" style="max-width:min(100%, 280px); vertical-align:middle"></audio>
+          <button type="button" id="recordingToScript">Tách kịch bản</button>
+        </div>
+        <table id="scriptTable">
+          <thead>
+            <tr>
+              <th style="width:2.5rem">#</th>
+              <th style="width:6rem">Giai đoạn</th>
+              <th>Lời AI / NV gọi</th>
+              <th>Mẫu khách trả lời (cách nhau bởi dấu phẩy)</th>
+              <th style="width:5rem">Tiếp</th>
+            </tr>
+          </thead>
+          <tbody id="scriptRows"></tbody>
+        </table>
+        <button type="button" id="scriptAddRow">+ Thêm dòng kịch bản</button>
+      </div>
+    </details>
+
+    <details class="settingsBox" id="shopSettings">
+      <summary>Cửa hàng và dữ liệu phụ</summary>
+      <div class="inner">
+        <label for="shopName">Tên cửa hàng</label>
+        <input type="text" id="shopName" placeholder="Nước mắm Hải Hòa" />
+        <div class="row">
+          <button type="button" class="primary" id="saveShop">Lưu tên cửa hàng</button>
+          <button type="button" id="simBtn">Mô phỏng kịch bản</button>
+        </div>
+        <p class="status" id="shopStatus"></p>
+        <div id="split">
+          <div>
+            <h3>Không gọi nữa</h3>
+            <div class="row">
+              <input type="text" id="dncPhone" placeholder="Số điện thoại" style="flex:1" />
+              <button type="button" id="dncBtn">Thêm DNC</button>
+            </div>
+            <ul id="dncList"></ul>
+          </div>
+          <div>
+            <h3>Mô phỏng trước khi đổi kịch bản</h3>
+            <div id="simOut">Bấm “Mô phỏng kịch bản” để chạy 7 tình huống mẫu, không gọi khách thật.</div>
+          </div>
+        </div>
+        <h3>Nghiên cứu AI</h3>
+        <p><span class="pill" id="statRecordings">0 ghi âm</span>
+           <span class="pill" id="statPlaybook">0 mẫu</span>
+           <span class="pill" id="statScore">chưa chấm</span></p>
+        <ul id="researchList"></ul>
+        <label for="recFile">Tải ghi âm hoặc lời thoại</label>
+        <input type="file" id="recFile" accept=".mp3,.wav,.m4a,.ogg,.txt,.vtt" />
+        <label for="recTranscript">Lời thoại để phân tích (NV: / Khách: hoặc file .vtt)</label>
+        <textarea id="recTranscript" rows="4" placeholder="NV: Dạ em gọi từ cửa hàng...&#10;Khách: Ừ em nói đi."></textarea>
+        <div class="row">
+          <button type="button" class="primary" id="analyzeAllBtn">Phân tích kho ghi âm</button>
+          <button type="button" id="approveLessonsBtn">Duyệt bài học của file đang chọn</button>
+        </div>
+        <p class="status" id="learnStatus"></p>
+        <p><span class="pill" id="statLessons">0 bài học</span>
+           <span class="pill" id="statVoice">0 đoạn giọng NV</span>
+           <span class="pill" id="statMarket">0 tính năng tái tạo</span></p>
+        <ul id="lessonList"></ul>
+      </div>
+    </details>
+  </main>
+  <script>
+    const TOKEN = __CONTROL_TOKEN__;
+    const headers = () => ({
+      "Content-Type": "application/json",
+      ...(TOKEN ? { Authorization: "Bearer " + TOKEN } : {}),
+    });
+    let sessionId = "";
+    let lastVoice = null;
+    let activeCustomerId = "";
+    let settings = {};
+    const autoDial = {
+      running: false,
+      paused: false,
+      waitingWrap: false,
+      activePhone: "",
+      zoiperSinceId: 0,
+      pollTimer: null,
+      wrapTimer: null,
+      gapTimer: null,
+      answerTimer: null,
+      answered: false,
+    };
+    const voice = {
+      rec: null,
+      listening: false,
+      silenceTimer: null,
+      prompted: false,
+      speaking: false,
+      audio: null,
+    };
+    const scriptUi = { rows: [], scriptId: "", recordings: [] };
+    const SCRIPT_PHASES = ["opening", "identity", "offer", "objection", "close", "callback", "voicemail", "handoff"];
+
+    async function api(path, opts = {}) {
+      const res = await fetch(path, { ...opts, headers: { ...headers(), ...(opts.headers || {}) } });
+      if (!res.ok) throw new Error(await res.text() || res.statusText);
+      return res.json();
+    }
+    function esc(s) {
+      return String(s || "").replace(/&/g,"&amp;").replace(/</g,"&lt;");
+    }
+    function currentMode() {
+      return settings.callMode || document.getElementById("callMode").value || "ai_voice";
+    }
+    function modeLabel(mode) {
+      if (mode === "operator") return "Người nói trên Zoiper";
+      if (mode === "ai_text") return "AI luyện tập";
+      return "AI gọi điện";
+    }
+    function shouldSpeak() {
+      const mode = currentMode();
+      return mode === "ai_voice" || mode === "ai_text" || !!settings.speakAloud;
+    }
+    function shouldListen() {
+      const mode = currentMode();
+      if (mode === "operator") return false;
+      return settings.aiListen !== false;
+    }
+    function setVoiceStatus(text) {
+      document.getElementById("voiceStatus").textContent = text || "";
+    }
+    function speak(text, voiceMeta) {
+      return new Promise(async (resolve) => {
+        if (!shouldSpeak() || !text) {
+          resolve();
+          return;
+        }
+        stopListen();
+        if (settings.bargeIn && window.speechSynthesis) window.speechSynthesis.cancel();
+        if (settings.bargeIn && voice.audio) {
+          try { voice.audio.pause(); } catch (_e) {}
+          voice.audio = null;
+        }
+        const clipId = voiceMeta && voiceMeta.clipId;
+        const renderId = voiceMeta && voiceMeta.renderId;
+        const playBlob = async (res) => {
+          const blob = await res.blob();
+          const url = URL.createObjectURL(blob);
+          const audio = new Audio(url);
+          voice.audio = audio;
+          voice.speaking = true;
+          audio.onended = () => { voice.speaking = false; voice.audio = null; URL.revokeObjectURL(url); resolve(); };
+          audio.onerror = () => { voice.speaking = false; voice.audio = null; URL.revokeObjectURL(url); resolve(); };
+          await audio.play();
+        };
+        if (renderId) {
+          try {
+            const res = await fetch("/v1/calls/voice/renders/" + renderId + "/audio", {
+              headers: TOKEN ? { Authorization: "Bearer " + TOKEN } : {},
+            });
+            if (res.ok) {
+              await playBlob(res);
+              return;
+            }
+          } catch (_e) {}
+        }
+        if (clipId) {
+          try {
+            const res = await fetch("/v1/calls/voice/clips/" + clipId + "/audio", {
+              headers: TOKEN ? { Authorization: "Bearer " + TOKEN } : {},
+            });
+            if (res.ok) {
+              await playBlob(res);
+              return;
+            }
+          } catch (_e) {}
+        }
+        if (voiceMeta && voiceMeta.ttsReady) {
+          try {
+            const res = await fetch("/v1/calls/tts", {
+              method: "POST",
+              headers: { "Content-Type": "application/json", ...(TOKEN ? { Authorization: "Bearer " + TOKEN } : {}) },
+              body: JSON.stringify({ text: (voiceMeta && voiceMeta.ttsText) || text, rate: Number((voiceMeta && voiceMeta.rate) || 1) }),
+            });
+            if (res.ok) {
+              await playBlob(res);
+              return;
+            }
+          } catch (_e) {}
+        }
+        if (!window.speechSynthesis) {
+          resolve();
+          return;
+        }
+        const utter = new SpeechSynthesisUtterance((voiceMeta && voiceMeta.ttsText) || text);
+        utter.lang = "vi-VN";
+        utter.rate = Math.max(0.8, Math.min(1.25, Number((voiceMeta && voiceMeta.rate) || 1)));
+        voice.speaking = true;
+        utter.onend = () => { voice.speaking = false; resolve(); };
+        utter.onerror = () => { voice.speaking = false; resolve(); };
+        window.speechSynthesis.speak(utter);
+      });
+    }
+    function stopListen() {
+      if (voice.silenceTimer) {
+        clearTimeout(voice.silenceTimer);
+        voice.silenceTimer = null;
+      }
+      if (voice.rec) {
+        try { voice.rec.onresult = null; voice.rec.onend = null; voice.rec.stop(); } catch (_e) {}
+        voice.rec = null;
+      }
+      voice.listening = false;
+    }
+    async function listenLocalOnce() {
+      if (!navigator.mediaDevices || !window.MediaRecorder) return false;
+      try {
+        const status = await api("/v1/calls/voice/status");
+        if (!status.stt || !status.stt.available) return false;
+        const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+        const rec = new MediaRecorder(stream);
+        const chunks = [];
+        rec.ondataavailable = (ev) => { if (ev.data && ev.data.size) chunks.push(ev.data); };
+        const stopped = new Promise((resolve) => { rec.onstop = resolve; });
+        rec.start();
+        voice.listening = true;
+        setVoiceStatus("AI đang nghe lời khách bằng STT local…");
+        await new Promise((resolve) => setTimeout(resolve, Math.max(2500, Number(settings.silenceSeconds || 8) * 400)));
+        rec.stop();
+        await stopped;
+        stream.getTracks().forEach((track) => track.stop());
+        voice.listening = false;
+        const blob = new Blob(chunks, { type: rec.mimeType || "audio/webm" });
+        const body = new FormData();
+        body.append("file", blob, "khach.webm");
+        const res = await fetch("/v1/calls/listen", {
+          method: "POST",
+          headers: TOKEN ? { Authorization: "Bearer " + TOKEN } : {},
+          body,
+        });
+        if (!res.ok) return false;
+        const data = await res.json();
+        const text = (data.text || "").trim();
+        if (!text) return true;
+        let meta = {};
+        try {
+          meta = await api("/v1/calls/voice/live-meta", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ text, silenceMs: 900, speaking: !!voice.speaking, agentPrompt: "" }),
+          });
+        } catch (_e) {}
+        if (meta.bargeIn && meta.bargeIn.bargeIn === false && meta.endOfTurn && meta.endOfTurn.backchannel) {
+          setVoiceStatus("Khách chỉ ừ/dạ — AI tiếp tục nghe.");
+          return true;
+        }
+        voice.prompted = false;
+        setVoiceStatus((data.needsConfirm ? "Cần xác nhận: " : "Khách: ") + text);
+        const nextEl = document.getElementById("nextBestLine");
+        if (nextEl) nextEl.textContent = meta.nextLine ? ("Gợi ý: " + meta.nextLine) : "";
+        document.getElementById("replyText").value = text;
+        if (!data.needsConfirm) await sendReply();
+        return true;
+      } catch (_e) {
+        voice.listening = false;
+        return false;
+      }
+    }
+    function startListen() {
+      if (!shouldListen() || !sessionId) return;
+      listenLocalOnce().then((used) => { if (!used) startBrowserListen(); });
+    }
+    function startBrowserListen() {
+      if (!shouldListen() || !sessionId) return;
+      const Ctor = window.SpeechRecognition || window.webkitSpeechRecognition;
+      if (!Ctor) {
+        setVoiceStatus("Trình duyệt chưa nghe được giọng. Dùng Chrome/Edge hoặc gõ lời khách.");
+        return;
+      }
+      stopListen();
+      const rec = new Ctor();
+      rec.lang = "vi-VN";
+      rec.interimResults = false;
+      rec.continuous = false;
+      rec.onresult = async (ev) => {
+        const text = (ev.results[0] && ev.results[0][0] && ev.results[0][0].transcript) || "";
+        if (!text.trim()) return;
+        voice.prompted = false;
+        setVoiceStatus("Khách: " + text);
+        document.getElementById("replyText").value = text;
+        await sendReply();
+      };
+      rec.onerror = () => { voice.listening = false; };
+      rec.onend = () => { voice.listening = false; };
+      voice.rec = rec;
+      try {
+        rec.start();
+        voice.listening = true;
+        setVoiceStatus("AI đang nghe lời khách…");
+        armSilence();
+      } catch (_e) {
+        setVoiceStatus("Không mở được micro. Cho phép micro trên trình duyệt.");
+      }
+    }
+    function armSilence() {
+      if (voice.silenceTimer) clearTimeout(voice.silenceTimer);
+      const sec = Math.max(4, Number(settings.silenceSeconds || 8));
+      voice.silenceTimer = setTimeout(async () => {
+        if (!sessionId || voice.speaking || autoDial.paused) return;
+        const box = document.getElementById("replyText");
+        if ((box.value || "").trim() || document.activeElement === box) {
+          armSilence();
+          return;
+        }
+        if (!voice.prompted) {
+          voice.prompted = true;
+          await speak("Anh chị còn nghe máy không ạ?");
+          startListen();
+          return;
+        }
+        document.getElementById("replyText").value = "không nghe máy";
+        await sendReply();
+      }, sec * 1000);
+    }
+
+    function fillSettingsForm() {
+      document.getElementById("hourStart").value = settings.hourStart;
+      document.getElementById("hourEnd").value = settings.hourEnd;
+      document.getElementById("maxAttempts").value = settings.maxAttempts;
+      document.getElementById("retryMinutes").value = settings.retryMinutes;
+      document.getElementById("voiceRegion").value = settings.voiceRegion || "bac";
+      document.getElementById("agentId").value = settings.agentId || "";
+      document.getElementById("followupChannel").value = settings.followupChannel || "sms";
+      document.getElementById("autoEnroll").value = settings.autoEnroll ? "1" : "0";
+      document.getElementById("dialScheme").value = settings.dialScheme || "zoiper";
+      document.getElementById("dialPrefix").value = settings.dialPrefix || "";
+      document.getElementById("sipDomain").value = settings.sipDomain || "";
+      document.getElementById("wrapUpSeconds").value = settings.wrapUpSeconds ?? 8;
+      document.getElementById("dialGapSeconds").value = settings.dialGapSeconds ?? 3;
+      document.getElementById("answerWaitSeconds").value = settings.answerWaitSeconds ?? 6;
+      document.getElementById("silenceSeconds").value = settings.silenceSeconds ?? 8;
+      document.getElementById("zoiperAutoAdvance").value = settings.zoiperAutoAdvance === false ? "0" : "1";
+      document.getElementById("aiListen").value = settings.aiListen === false ? "0" : "1";
+      document.getElementById("callMode").value = settings.callMode || "ai_voice";
+      document.getElementById("speakAloud").checked = settings.speakAloud !== false;
+      document.getElementById("bargeIn").checked = settings.bargeIn !== false;
+      document.querySelectorAll("input[name=callModeQuick]").forEach((el) => {
+        el.checked = el.value === (settings.callMode || "ai_voice");
+      });
+    }
+
+    async function loadSettings() {
+      settings = await api("/v1/desk/settings");
+      const research = await api("/v1/desk/research");
+      document.getElementById("shopName").value = (research.shop && research.shop.name) || "";
+      fillSettingsForm();
+      const hook = location.origin + "/v1/desk/zoiper/event?phone={phone}&state=answered&token=" + encodeURIComponent(TOKEN || "");
+      document.getElementById("zoiperHook").textContent =
+        "URL sự kiện Zoiper khi nghe máy: " + hook +
+        " — đổi state=answered thành hangup, busy hoặc missed cho từng quy tắc.";
+      document.getElementById("windowNote").textContent =
+        "Khung gọi " + String(settings.hourStart).padStart(2,"0") + ":00–" +
+        String(settings.hourEnd).padStart(2,"0") + ":00 giờ Việt Nam. Chế độ: " + modeLabel(currentMode()) + ".";
+      try {
+        const market = await api("/v1/calls/voice/market");
+        if (market.consentChallenge) {
+          document.getElementById("consentPhrase").textContent = "Câu NV phải đọc: " + market.consentChallenge;
+        }
+      } catch (_e) {}
+    }
+
+    function settingsPayload() {
+      return {
+        hourStart: Number(document.getElementById("hourStart").value),
+        hourEnd: Number(document.getElementById("hourEnd").value),
+        maxAttempts: Number(document.getElementById("maxAttempts").value),
+        retryMinutes: Number(document.getElementById("retryMinutes").value),
+        voiceRegion: document.getElementById("voiceRegion").value,
+        agentId: document.getElementById("agentId").value.trim(),
+        followupChannel: document.getElementById("followupChannel").value,
+        autoEnroll: document.getElementById("autoEnroll").value === "1",
+        dialScheme: document.getElementById("dialScheme").value,
+        dialPrefix: document.getElementById("dialPrefix").value.trim(),
+        sipDomain: document.getElementById("sipDomain").value.trim(),
+        wrapUpSeconds: Number(document.getElementById("wrapUpSeconds").value),
+        dialGapSeconds: Number(document.getElementById("dialGapSeconds").value),
+        answerWaitSeconds: Number(document.getElementById("answerWaitSeconds").value),
+        silenceSeconds: Number(document.getElementById("silenceSeconds").value),
+        zoiperAutoAdvance: document.getElementById("zoiperAutoAdvance").value === "1",
+        aiListen: document.getElementById("aiListen").value === "1",
+        callMode: document.getElementById("callMode").value,
+        speakAloud: document.getElementById("speakAloud").checked,
+        bargeIn: document.getElementById("bargeIn").checked,
+      };
+    }
+
+    async function saveCallSettings() {
+      const st = document.getElementById("callSettingsStatus");
+      try {
+        settings = await api("/v1/desk/settings", {
+          method: "PUT",
+          body: JSON.stringify(settingsPayload()),
+        });
+        fillSettingsForm();
+        st.textContent = "Đã lưu chế độ gọi.";
+        document.getElementById("windowNote").textContent =
+          "Khung gọi " + String(settings.hourStart).padStart(2,"0") + ":00–" +
+          String(settings.hourEnd).padStart(2,"0") + ":00 giờ Việt Nam. Chế độ: " + modeLabel(currentMode()) + ".";
+      } catch (e) {
+        st.textContent = "Lỗi: " + e.message;
+      }
+    }
+
+    async function saveShop() {
+      const st = document.getElementById("shopStatus");
+      try {
+        await api("/v1/calls/shop", {
+          method: "PUT",
+          body: JSON.stringify({ name: document.getElementById("shopName").value.trim(), address: "" }),
+        });
+        st.textContent = "Đã lưu tên cửa hàng.";
+      } catch (e) {
+        st.textContent = "Lỗi: " + e.message;
+      }
+    }
+
+    async function persistQuickMode(mode) {
+      document.getElementById("callMode").value = mode;
+      settings = await api("/v1/desk/settings", {
+        method: "PUT",
+        body: JSON.stringify({ callMode: mode }),
+      });
+      fillSettingsForm();
+      document.getElementById("windowNote").textContent =
+        "Khung gọi " + String(settings.hourStart).padStart(2,"0") + ":00–" +
+        String(settings.hourEnd).padStart(2,"0") + ":00 giờ Việt Nam. Chế độ: " + modeLabel(currentMode()) + ".";
+    }
+
+    async function loadReport() {
+      const data = await api("/v1/desk/report");
+      const r = data.report || {};
+      const cells = [
+        ["Khách", r.total],
+        ["Đã gọi", r.called],
+        ["Nghe máy", r.connected],
+        ["Muốn đặt", r.interested],
+        ["Cần gọi lại", r.retry],
+        ["Từ chối", r.declined],
+        ["Chuyển người", r.handoff],
+        ["Tỷ lệ muốn đặt", (r.conversionRate || 0) + "%"],
+      ];
+      document.getElementById("reportStats").innerHTML = cells.map(([k,v]) =>
+        `<div class="stat"><span class="muted">${esc(k)}</span><b>${esc(v)}</b></div>`
+      ).join("");
+    }
+
+    function renderLeads(items) {
+      const body = document.getElementById("leadRows");
+      if (!items.length) {
+        body.innerHTML = "<tr><td colspan=\"7\">Chưa có khách. Dán bảng rồi bấm Bắt đầu gọi điện.</td></tr>";
+        return;
+      }
+      body.innerHTML = items.map((row) => {
+        const miss = (row.missing || []).length;
+        const pill = miss
+          ? `<span class="pill warn">Thiếu ${esc(row.missing.join(", "))}</span>`
+          : `<span class="pill ${row.canCall ? "" : "ok"}">${esc(row.statusLabel || "Chưa gọi")}</span>`;
+        const disabled = row.canCall ? "" : "disabled";
+        const why = row.blockReason ? `<div class="muted">${esc(row.blockReason)}</div>` : "";
+        const rowClass = row.id === activeCustomerId && autoDial.running ? " class=\"activeLead\"" : "";
+        return `<tr${rowClass}>
+          <td>${esc(row.phone)}</td>
+          <td>${esc(row.name)}</td>
+          <td>${esc(row.product)}</td>
+          <td>${esc(row.price)}</td>
+          <td>${pill}${why}</td>
+          <td>${esc(row.attempts || 0)}</td>
+          <td>
+            <button type="button" class="zoiperBtn" data-id="${esc(row.id)}" data-label="${esc(row.name || row.phone)}" ${disabled}>Gọi Zoiper</button>
+            <button type="button" class="eventLead" data-id="${esc(row.id)}" data-event="no_answer">Không nghe</button>
+          </td>
+        </tr>`;
+      }).join("");
+      body.querySelectorAll(".zoiperBtn").forEach((btn) => {
+        btn.addEventListener("click", () => callOne(btn.dataset.id, btn.dataset.label));
+      });
+      body.querySelectorAll(".eventLead").forEach((btn) => {
+        btn.addEventListener("click", () => markEvent(btn.dataset.id, btn.dataset.event));
+      });
+    }
+
+    async function loadLeads() {
+      const data = await api("/v1/desk/leads");
+      renderLeads(data.items || []);
+    }
+
+    function clearAutoTimers() {
+      ["pollTimer", "wrapTimer", "gapTimer", "answerTimer"].forEach((key) => {
+        if (autoDial[key]) {
+          if (key === "pollTimer") clearInterval(autoDial[key]);
+          else clearTimeout(autoDial[key]);
+          autoDial[key] = null;
+        }
+      });
+    }
+
+    function updateAutoHud() {
+      const hud = document.getElementById("autoDialHud");
+      const title = document.getElementById("autoDialTitle");
+      const detail = document.getElementById("autoDialDetail");
+      if (!autoDial.running) {
+        hud.classList.add("hidden");
+        hud.classList.remove("running", "paused");
+        document.getElementById("startCallBtn").disabled = false;
+        document.getElementById("autoDialPause").disabled = true;
+        document.getElementById("autoDialStop").disabled = true;
+        setVoiceStatus("");
+        return;
+      }
+      hud.classList.remove("hidden");
+      hud.classList.toggle("running", !autoDial.paused && !autoDial.waitingWrap);
+      hud.classList.toggle("paused", autoDial.paused || autoDial.waitingWrap);
+      title.textContent = autoDial.paused
+        ? "Đã tạm dừng"
+        : autoDial.waitingWrap
+          ? "Đang nghỉ trước khách tiếp theo"
+          : "Đang gọi — " + modeLabel(currentMode());
+      detail.textContent = autoDial.activePhone
+        ? "Số hiện tại: " + autoDial.activePhone
+        : "Đang tìm khách đến hạn trong danh sách…";
+      document.getElementById("startCallBtn").disabled = true;
+      document.getElementById("autoDialPause").disabled = false;
+      document.getElementById("autoDialStop").disabled = false;
+      document.querySelectorAll(".autoOutcome").forEach((btn) => {
+        btn.disabled = autoDial.paused || autoDial.waitingWrap;
+      });
+    }
+
+    function scheduleWrapThenNext(reason) {
+      if (!autoDial.running || autoDial.paused) return;
+      stopListen();
+      if (window.speechSynthesis) window.speechSynthesis.cancel();
+      autoDial.waitingWrap = true;
+      updateAutoHud();
+      const sec = Math.max(0, Number(settings.wrapUpSeconds ?? 8));
+      document.getElementById("importStatus").textContent =
+        reason + (sec ? " — gọi khách tiếp sau " + sec + " giây." : " — chuyển khách tiếp theo.");
+      clearAutoTimers();
+      autoDial.wrapTimer = setTimeout(() => {
+        autoDial.waitingWrap = false;
+        if (autoDial.running && !autoDial.paused) dialNextInQueue();
+        else updateAutoHud();
+      }, sec * 1000);
+    }
+
+    async function pollZoiperForAdvance() {
+      if (!autoDial.running || autoDial.paused || autoDial.waitingWrap || !autoDial.activePhone) return;
+      try {
+        const data = await api(
+          "/v1/desk/zoiper/events?phone=" +
+            encodeURIComponent(autoDial.activePhone) +
+            "&since_id=" +
+            autoDial.zoiperSinceId +
+            "&limit=20"
+        );
+        const items = data.items || [];
+        for (const ev of items) {
+          autoDial.zoiperSinceId = Math.max(autoDial.zoiperSinceId, ev.id || 0);
+          const st = String(ev.state || "").toLowerCase();
+          if (st === "answered") {
+            autoDial.answered = true;
+            if (autoDial.answerTimer) {
+              clearTimeout(autoDial.answerTimer);
+              autoDial.answerTimer = null;
+              beginAiTalk();
+            }
+          }
+          if (!settings.zoiperAutoAdvance) continue;
+          if (st === "busy" || st === "missed" || st === "rejected") {
+            await refreshAll();
+            scheduleWrapThenNext("Zoiper báo " + st + ".");
+            return;
+          }
+          if (st === "hangup") {
+            await refreshAll();
+            scheduleWrapThenNext("Zoiper báo cúp máy.");
+            return;
+          }
+        }
+      } catch (_e) {}
+    }
+
+    function startZoiperPoll() {
+      if (autoDial.pollTimer) clearInterval(autoDial.pollTimer);
+      autoDial.pollTimer = setInterval(pollZoiperForAdvance, 2000);
+    }
+
+    async function beginAiTalk() {
+      if (currentMode() === "operator") {
+        setVoiceStatus("Khách đã bắt máy. Anh chị nói trên Zoiper theo kịch bản.");
+        return;
+      }
+      const box = document.getElementById("transcript");
+      const lastAi = [...box.querySelectorAll(".turn")].reverse().find((el) => !el.classList.contains("kh"));
+      const text = lastAi ? lastAi.textContent.replace(/^AI:\s*/, "") : "";
+      voice.prompted = false;
+      await speak(text, lastVoice);
+      startListen();
+    }
+
+    async function dialNextInQueue() {
+      if (!autoDial.running || autoDial.paused) return;
+      clearAutoTimers();
+      stopListen();
+      autoDial.waitingWrap = false;
+      autoDial.activePhone = "";
+      autoDial.answered = false;
+      updateAutoHud();
+      try {
+        const data = await api("/v1/desk/campaign/next", { method: "POST", body: "{}" });
+        const gap = Math.max(0, Number(settings.dialGapSeconds ?? 3));
+        const label = data.lead.name || data.lead.phone;
+        document.getElementById("importStatus").textContent =
+          gap ? "Chuẩn bị gọi " + label + " sau " + gap + " giây…" : "Đang gọi " + label + "…";
+        autoDial.gapTimer = setTimeout(async () => {
+          if (!autoDial.running || autoDial.paused) return;
+          autoDial.activePhone = data.lead.phone || "";
+          autoDial.zoiperSinceId = 0;
+          await placeCall(data.customerId, label, data.lead.phone);
+          await loadLeads();
+          updateAutoHud();
+          if (currentMode() !== "ai_text") startZoiperPoll();
+        }, gap * 1000);
+      } catch (e) {
+        document.getElementById("importStatus").textContent =
+          "Hết khách đến hạn hoặc ngoài khung giờ: " + e.message;
+        stopAutoDial(false);
+      }
+    }
+
+    async function startCalling() {
+      if (autoDial.running) return;
+      const st = document.getElementById("importStatus");
+      const paste = document.getElementById("paste").value.trim();
+      try {
+        if (paste) {
+          st.textContent = "Đang lưu danh sách…";
+          const imported = await api("/v1/desk/import", {
+            method: "POST",
+            body: JSON.stringify({ text: paste }),
+          });
+          st.textContent = `Đã nạp ${imported.parsed} dòng. Bắt đầu gọi…`;
+          document.getElementById("paste").value = "";
+          await refreshAll();
+        }
+        const mode = document.querySelector("input[name=callModeQuick]:checked");
+        if (mode) await persistQuickMode(mode.value);
+        autoDial.running = true;
+        autoDial.paused = false;
+        autoDial.waitingWrap = false;
+        document.getElementById("autoDialPause").textContent = "Tạm dừng";
+        updateAutoHud();
+        dialNextInQueue();
+      } catch (e) {
+        st.textContent = "Lỗi: " + e.message;
+      }
+    }
+
+    function stopAutoDial(manual) {
+      autoDial.running = false;
+      autoDial.paused = false;
+      autoDial.waitingWrap = false;
+      clearAutoTimers();
+      stopListen();
+      if (window.speechSynthesis) window.speechSynthesis.cancel();
+      updateAutoHud();
+      if (manual) document.getElementById("importStatus").textContent = "Đã dừng gọi.";
+    }
+
+    function toggleAutoDialPause() {
+      if (!autoDial.running) return;
+      autoDial.paused = !autoDial.paused;
+      document.getElementById("autoDialPause").textContent = autoDial.paused ? "Tiếp tục" : "Tạm dừng";
+      if (autoDial.paused) {
+        clearAutoTimers();
+        stopListen();
+        if (window.speechSynthesis) window.speechSynthesis.cancel();
+      } else if (!autoDial.waitingWrap && !autoDial.activePhone) {
+        dialNextInQueue();
+      } else if (!autoDial.waitingWrap && autoDial.activePhone) {
+        if (currentMode() !== "ai_text") startZoiperPoll();
+        startListen();
+      }
+      updateAutoHud();
+    }
+
+    function addTurn(who, text) {
+      const box = document.getElementById("transcript");
+      const div = document.createElement("div");
+      div.className = "turn " + (who === "kh" ? "kh" : "");
+      div.innerHTML = "<b>" + (who === "kh" ? "Khách" : "AI") + ":</b> " + esc(text);
+      box.appendChild(div);
+      box.scrollTop = box.scrollHeight;
+    }
+
+    function applyVoiceStatus(voiceMeta) {
+      if (!voiceMeta) {
+        setVoiceStatus("");
+        return;
+      }
+      const pack = voiceMeta.pack || {};
+      const bits = [];
+      if (voiceMeta.source) bits.push(voiceMeta.source);
+      if (voiceMeta.agentId) bits.push("NV " + voiceMeta.agentId);
+      if (voiceMeta.renderId) bits.push("file tái tạo");
+      if (pack.lineCount) bits.push(pack.rendered + "/" + pack.lineCount + " câu đơn mới");
+      setVoiceStatus(bits.join(" · "));
+    }
+
+    function renderSession(session) {
+      sessionId = session.id;
+      lastVoice = session.voice || null;
+      applyVoiceStatus(lastVoice);
+      const box = document.getElementById("transcript");
+      box.innerHTML = "";
+      (session.turns || []).forEach((turn) => addTurn(turn.role === "customer" ? "kh" : "ai", turn.text));
+      const open = session.status === "open";
+      document.getElementById("sendReply").disabled = !open;
+      document.getElementById("replyText").disabled = !open;
+    }
+
+    function fireDial(uri) {
+      const link = document.createElement("a");
+      link.href = uri;
+      link.style.display = "none";
+      document.body.appendChild(link);
+      link.click();
+      link.remove();
+    }
+
+    async function placeCall(customerId, label, phone) {
+      try {
+        if (currentMode() !== "ai_text") {
+          const dial = await api("/v1/desk/zoiper/dial/" + customerId);
+          fireDial(dial.primary);
+          autoDial.activePhone = dial.phone || phone || autoDial.activePhone;
+          document.getElementById("importStatus").textContent =
+            "Zoiper quay số " + (dial.dial || "") + ".";
+        } else {
+          document.getElementById("importStatus").textContent = "AI luyện tập với " + label + ".";
+        }
+        await startCall(customerId, label);
+        if (currentMode() === "ai_text") {
+          beginAiTalk();
+          return;
+        }
+        const wait = Math.max(0, Number(settings.answerWaitSeconds ?? 6));
+        setVoiceStatus(wait ? "Đang chờ khách bắt máy…" : "");
+        autoDial.answerTimer = setTimeout(() => {
+          autoDial.answerTimer = null;
+          if (!autoDial.running || autoDial.paused) return;
+          beginAiTalk();
+        }, wait * 1000);
+      } catch (e) {
+        document.getElementById("importStatus").textContent = "Lỗi gọi: " + e.message;
+        if (autoDial.running) scheduleWrapThenNext("Lỗi quay số, bỏ qua khách này.");
+      }
+    }
+
+    async function callOne(customerId, label) {
+      await placeCall(customerId, label, "");
+    }
+
+    async function startCall(customerId, label) {
+      activeCustomerId = customerId;
+      sessionId = "";
+      document.getElementById("callSection").classList.remove("hidden");
+      document.getElementById("callTarget").textContent = label;
+      document.getElementById("transcript").innerHTML = "";
+      document.getElementById("handoffBox").classList.add("hidden");
+      try {
+        const session = await api("/v1/calls/sessions", {
+          method: "POST",
+          body: JSON.stringify({
+            customerId,
+            purpose: "close_order",
+            agentId: (settings.agentId || document.getElementById("agentId").value || "").trim(),
+          }),
+        });
+        renderSession(session);
+        await loadResearch();
+      } catch (e) {
+        addTurn("ai", "Lỗi: " + e.message);
+      }
+    }
+
+    async function sendReply() {
+      const text = document.getElementById("replyText").value.trim();
+      const sid = sessionId;
+      if (!text || !sid) return;
+      stopListen();
+      if (settings.bargeIn && window.speechSynthesis) window.speechSynthesis.cancel();
+      document.getElementById("replyText").value = "";
+      try {
+        const session = await api("/v1/calls/sessions/" + sid + "/reply", {
+          method: "POST",
+          body: JSON.stringify({ text }),
+        });
+        if (sessionId !== sid) return;
+        renderSession(session);
+        const last = (session.turns || []).slice(-1)[0];
+        if (session.status !== "open") {
+          if (last && last.role !== "customer") await speak(last.text, session.voice);
+          await refreshAll();
+          await showAfterCall();
+          if (autoDial.running && !autoDial.paused) {
+            scheduleWrapThenNext("Cuộc gọi đã kết thúc.");
+          }
+        } else if (last && last.role !== "customer") {
+          await speak(last.text, session.voice);
+          startListen();
+        }
+      } catch (e) {
+        addTurn("ai", "Lỗi: " + e.message);
+      }
+    }
+
+    async function markEvent(customerId, event) {
+      try {
+        await api("/v1/desk/leads/" + customerId + "/event", {
+          method: "POST",
+          body: JSON.stringify({ event }),
+        });
+        sessionId = "";
+        stopListen();
+        await refreshAll();
+        if (autoDial.running && !autoDial.paused && customerId === activeCustomerId) {
+          scheduleWrapThenNext("Đã ghi " + event + ".");
+        }
+      } catch (e) {
+        alert(e.message);
+      }
+    }
+
+    function collectScriptRowsFromDom() {
+      return Array.from(document.querySelectorAll("#scriptRows tr")).map((tr, index) => ({
+        sortOrder: index + 1,
+        phase: tr.querySelector(".scrPhase")?.value || "opening",
+        stepKey: "step_" + (index + 1),
+        intent: "",
+        agentText: tr.querySelector(".scrAgent")?.value || "",
+        customerReplies: (tr.querySelector(".scrCustomer")?.value || "")
+          .split(",")
+          .map((s) => s.trim())
+          .filter(Boolean),
+        branchYes: tr.querySelector(".scrBranch")?.value || "",
+        branchNo: "",
+        playbookKind: tr.querySelector(".scrPhase")?.value || "",
+      }));
+    }
+
+    function renderScriptRows(rows) {
+      scriptUi.rows = rows || [];
+      const body = document.getElementById("scriptRows");
+      body.innerHTML = (scriptUi.rows.length ? scriptUi.rows : [{
+        sortOrder: 1, phase: "opening", agentText: "Dạ em gọi từ {shop} về {product}, giá {price} đồng. Anh chị {name} nghe máy được không ạ?",
+        customerReplies: ["ừ", "ai đấy"], branchYes: "identity",
+      }]).map((row, i) => {
+        const replies = (row.customerReplies || []).join(", ");
+        const phase = row.phase || "opening";
+        const opts = SCRIPT_PHASES.map((p) => `<option value="${p}" ${p === phase ? "selected" : ""}>${p}</option>`).join("");
+        return `<tr data-idx="${i}">
+          <td>${i + 1}</td>
+          <td><select class="scrPhase">${opts}</select></td>
+          <td><textarea class="scrAgent">${esc(row.agentText || "")}</textarea></td>
+          <td><textarea class="scrCustomer">${esc(replies)}</textarea></td>
+          <td><input class="scrBranch" value="${esc(row.branchYes || "")}" placeholder="bước" /></td>
+        </tr>`;
+      }).join("");
+    }
+
+    async function loadRecordingAudio(recordingId) {
+      const audio = document.getElementById("recordingAudio");
+      if (!recordingId) {
+        audio.removeAttribute("src");
+        return;
+      }
+      const rec = scriptUi.recordings.find((r) => r.id === recordingId);
+      if (!rec || !rec.hasAudio) {
+        audio.removeAttribute("src");
+        return;
+      }
+      const res = await fetch("/v1/calls/recordings/" + recordingId + "/audio", {
+        headers: TOKEN ? { Authorization: "Bearer " + TOKEN } : {},
+      });
+      if (!res.ok) return;
+      const blob = await res.blob();
+      const url = URL.createObjectURL(blob);
+      if (audio.dataset.blobUrl) URL.revokeObjectURL(audio.dataset.blobUrl);
+      audio.dataset.blobUrl = url;
+      audio.src = url;
+    }
+
+    async function loadScriptPanel() {
+      const [scriptsData, research] = await Promise.all([
+        api("/v1/desk/scripts"),
+        api("/v1/desk/research"),
+      ]);
+      const sel = document.getElementById("scriptSelect");
+      const items = scriptsData.items || [];
+      const activeId = scriptsData.activeScriptId || "";
+      sel.innerHTML = items.length
+        ? items.map((s) => `<option value="${esc(s.id)}" ${s.id === activeId ? "selected" : ""}>${esc(s.name)}${s.active ? " (đang dùng)" : ""}</option>`).join("")
+        : "<option value=''>— Chưa có kịch bản —</option>";
+      scriptUi.recordings = research.recordings || [];
+      const recSel = document.getElementById("recordingSelect");
+      recSel.innerHTML = scriptUi.recordings.map((r) =>
+        `<option value="${esc(r.id)}">${esc(r.originalName || r.id)}${r.hasAudio ? " · có audio" : ""}${r.hasTranscript ? " · có lời" : ""}</option>`
+      ).join("") || "<option value=''>— Chưa có ghi âm —</option>";
+      await loadRecordingAudio(recSel.value);
+      const sid = sel.value;
+      if (sid) {
+        const detail = await api("/v1/desk/scripts/" + sid);
+        scriptUi.scriptId = sid;
+        renderScriptRows(detail.rows || []);
+        document.getElementById("scriptStatus").textContent = detail.active
+          ? "Kịch bản đang dùng cho cuộc gọi."
+          : "Chọn “Dùng kịch bản này” để áp dụng khi gọi.";
+      } else {
+        scriptUi.scriptId = "";
+        renderScriptRows([]);
+        document.getElementById("scriptStatus").textContent = "Tạo mẫu thị trường hoặc tách từ ghi âm Zoiper.";
+      }
+    }
+
+    async function loadResearch() {
+      const data = await api("/v1/desk/research");
+      document.getElementById("statRecordings").textContent = (data.counts?.recordings || 0) + " ghi âm";
+      document.getElementById("statPlaybook").textContent = ((data.playbook && data.playbook.length) || 0) + " mẫu câu";
+      const last = (data.scores || [])[0];
+      document.getElementById("statScore").textContent = last ? ("điểm " + last.score) : "chưa chấm";
+      const events = document.getElementById("zoiperEvents");
+      const rows = (data.zoiperEvents || []).map((ev) =>
+        `<li>${esc(ev.phone)} · ${esc(ev.state)} · ${esc(ev.direction)}</li>`
+      );
+      events.innerHTML = rows.length ? rows.join("") : "<li>Chưa nhận sự kiện từ Zoiper.</li>";
+      const ul = document.getElementById("researchList");
+      const lines = (data.playbook || []).slice(0, 12).map((p) =>
+        `<li><span class="pill">${esc(p.kind)}</span> ${esc(p.text)}</li>`
+      );
+      ul.innerHTML = lines.length ? lines.join("") : "<li>Chưa có mẫu. Tải ghi âm có lời thoại hoặc gọi thử.</li>";
+      const lessons = data.lessons || [];
+      document.getElementById("statLessons").textContent = lessons.length + " bài học";
+      document.getElementById("statVoice").textContent = (data.voiceClips || 0) + " đoạn giọng NV";
+      try {
+        const market = await api("/v1/calls/voice/market");
+        document.getElementById("statMarket").textContent = (market.count || 0) + " tính năng tái tạo";
+      } catch (_e) {
+        document.getElementById("statMarket").textContent = "tính năng tái tạo";
+      }
+      document.getElementById("lessonList").innerHTML = lessons.slice(0, 12).map((item) =>
+        `<li><span class="pill">${esc(item.kind)}</span> <span class="pill">${esc(item.status)}</span> ${esc(item.agentText || item.customerText)}</li>`
+      ).join("") || "<li>Chưa có bài học. Tải ghi âm kèm lời thoại rồi bấm phân tích.</li>";
+    }
+
+    async function showAfterCall() {
+      const [handoffs, orders, followups] = await Promise.all([
+        api("/v1/desk/handoffs"),
+        api("/v1/desk/orders"),
+        api("/v1/desk/followups"),
+      ]);
+      const box = document.getElementById("handoffBox");
+      const lastH = (handoffs.items || [])[0];
+      if (lastH) {
+        box.classList.remove("hidden");
+        box.textContent = lastH.summary;
+      }
+      const side = [];
+      (orders.items || []).slice(0, 4).forEach((o) => {
+        side.push(`<li>Đơn ${esc(o.status)}: ${esc(o.name)} · ${esc(o.product)} · ${esc(o.price)}
+          ${o.status === "draft" ? `<button type="button" class="confirmOrder" data-id="${esc(o.id)}">Xác nhận đơn</button>` : ""}</li>`);
+      });
+      (followups.items || []).slice(0, 3).forEach((f) => {
+        side.push(`<li>${esc(f.channel)} nháp: ${esc(f.body)}</li>`);
+      });
+      document.getElementById("sideList").innerHTML = side.join("") || "<li>Chưa có đơn hay tin nháp.</li>";
+      document.querySelectorAll(".confirmOrder").forEach((btn) => {
+        btn.addEventListener("click", async () => {
+          await api("/v1/desk/orders/" + btn.dataset.id + "/confirm", { method: "POST", body: "{}" });
+          await refreshAll();
+          await showAfterCall();
+        });
+      });
+    }
+
+    async function loadDnc() {
+      const data = await api("/v1/desk/dnc");
+      document.getElementById("dncList").innerHTML = (data.items || []).slice(0, 12).map((r) =>
+        `<li>${esc(r.phone)} — ${esc(r.reason)}</li>`
+      ).join("") || "<li>Chưa có số DNC.</li>";
+    }
+
+    async function runSim() {
+      const box = document.getElementById("simOut");
+      box.textContent = "Đang mô phỏng...";
+      try {
+        const data = await api("/v1/desk/simulate", {
+          method: "POST",
+          body: JSON.stringify({ customerId: activeCustomerId || "" }),
+        });
+        box.textContent = `Đạt ${data.passed}/${data.total}\n\n` + (data.items || []).map((item) =>
+          item.title + " → " + item.outcome + "\n" + (item.turns || []).map((t) => (t.role === "agent" ? "AI: " : "Khách: ") + t.text).join("\n")
+        ).join("\n\n");
+      } catch (e) {
+        box.textContent = "Lỗi: " + e.message;
+      }
+    }
+
+    async function refreshAll() {
+      await Promise.all([loadLeads(), loadReport(), loadResearch(), loadScriptPanel(), loadDnc(), showAfterCall()]);
+    }
+
+    async function bindVoicePack() {
+      if (!sessionId) return;
+      try {
+        const session = await api("/v1/calls/sessions/" + sessionId + "/voice-pack", {
+          method: "POST",
+          body: "{}",
+        });
+        renderSession(session);
+      } catch (e) {
+        setVoiceStatus("Chưa gắn được giọng đơn mới: " + e.message);
+      }
+    }
+
+    async function saveAgentConsent() {
+      const st = document.getElementById("consentStatus");
+      const agentId = document.getElementById("agentId").value.trim();
+      if (!agentId) {
+        st.textContent = "Điền mã nhân viên trước khi lưu đồng ý giọng.";
+        return;
+      }
+      try {
+        const saved = await api("/v1/calls/voice/consent", {
+          method: "POST",
+          body: JSON.stringify({
+            agentId,
+            agreed: true,
+            challengeSpoken: document.getElementById("consentSpoken").value,
+          }),
+        });
+        st.textContent = saved.challengeOk
+          ? "Đã lưu đồng ý + câu xác nhận. Có thể clone nặng."
+          : "Đã tick đồng ý. Chưa đủ câu xác nhận nên chưa clone nặng.";
+      } catch (e) {
+        st.textContent = "Lỗi: " + e.message;
+      }
+    }
+
+    document.getElementById("saveCallSettings").addEventListener("click", saveCallSettings);
+    document.getElementById("saveShop").addEventListener("click", saveShop);
+    document.getElementById("startCallBtn").addEventListener("click", startCalling);
+    document.getElementById("bindVoicePack").addEventListener("click", bindVoicePack);
+    document.getElementById("saveConsent").addEventListener("click", saveAgentConsent);
+    document.getElementById("reloadBtn").addEventListener("click", refreshAll);
+    document.getElementById("sendReply").addEventListener("click", sendReply);
+    document.getElementById("simBtn").addEventListener("click", runSim);
+    document.getElementById("replyText").addEventListener("keydown", (e) => {
+      if (e.key === "Enter") sendReply();
+    });
+    document.getElementById("replyText").addEventListener("input", () => {
+      voice.prompted = false;
+      if (sessionId) armSilence();
+    });
+    document.getElementById("endCall").addEventListener("click", () => {
+      sessionId = "";
+      stopListen();
+      if (window.speechSynthesis) window.speechSynthesis.cancel();
+      document.getElementById("callSection").classList.add("hidden");
+      refreshAll();
+    });
+    document.getElementById("autoDialPause").addEventListener("click", () => toggleAutoDialPause());
+    document.getElementById("autoDialStop").addEventListener("click", () => stopAutoDial(true));
+    document.getElementById("autoSkipWrap").addEventListener("click", () => {
+      if (!autoDial.running) return;
+      clearAutoTimers();
+      autoDial.waitingWrap = false;
+      if (!autoDial.paused) dialNextInQueue();
+      else updateAutoHud();
+    });
+    document.querySelectorAll(".autoOutcome").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        if (activeCustomerId) markEvent(activeCustomerId, btn.dataset.event);
+      });
+    });
+    document.querySelectorAll(".eventBtn").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        if (activeCustomerId) markEvent(activeCustomerId, btn.dataset.event);
+      });
+    });
+    document.querySelectorAll("input[name=callModeQuick]").forEach((el) => {
+      el.addEventListener("change", () => {
+        if (el.checked) persistQuickMode(el.value).catch((e) => {
+          document.getElementById("importStatus").textContent = e.message;
+        });
+      });
+    });
+    document.getElementById("callMode").addEventListener("change", () => {
+      const mode = document.getElementById("callMode").value;
+      document.querySelectorAll("input[name=callModeQuick]").forEach((el) => {
+        el.checked = el.value === mode;
+      });
+    });
+    document.getElementById("dncBtn").addEventListener("click", async () => {
+      try {
+        await api("/v1/desk/dnc", {
+          method: "POST",
+          body: JSON.stringify({ phone: document.getElementById("dncPhone").value, reason: "Người vận hành thêm" }),
+        });
+        document.getElementById("dncPhone").value = "";
+        await refreshAll();
+      } catch (e) {
+        alert(e.message);
+      }
+    });
+    document.getElementById("scriptSelect").addEventListener("change", () => loadScriptPanel().catch((e) => {
+      document.getElementById("scriptStatus").textContent = e.message;
+    }));
+    document.getElementById("recordingSelect").addEventListener("change", () => {
+      loadRecordingAudio(document.getElementById("recordingSelect").value).catch(() => {});
+    });
+    document.getElementById("scriptSaveRows").addEventListener("click", async () => {
+      const sid = document.getElementById("scriptSelect").value || scriptUi.scriptId;
+      if (!sid) {
+        document.getElementById("scriptStatus").textContent = "Tạo kịch bản trước (mẫu hoặc từ ghi âm).";
+        return;
+      }
+      try {
+        const rows = collectScriptRowsFromDom();
+        await api("/v1/desk/scripts/" + sid + "/rows", { method: "PUT", body: JSON.stringify({ rows }) });
+        document.getElementById("scriptStatus").textContent = "Đã lưu " + rows.length + " dòng.";
+        await loadScriptPanel();
+      } catch (e) {
+        document.getElementById("scriptStatus").textContent = e.message;
+      }
+    });
+    document.getElementById("scriptActivate").addEventListener("click", async () => {
+      const sid = document.getElementById("scriptSelect").value;
+      if (!sid) return;
+      try {
+        await api("/v1/desk/scripts/" + sid + "/activate", { method: "POST", body: "{}" });
+        document.getElementById("scriptStatus").textContent = "Đã bật kịch bản cho cuộc gọi chốt đơn.";
+        await loadScriptPanel();
+      } catch (e) {
+        document.getElementById("scriptStatus").textContent = e.message;
+      }
+    });
+    document.getElementById("scriptNewTpl").addEventListener("click", async () => {
+      try {
+        const created = await api("/v1/desk/scripts", {
+          method: "POST",
+          body: JSON.stringify({ name: "Kịch bản mới", templateId: "tpl-chot-don-co-ban" }),
+        });
+        document.getElementById("scriptStatus").textContent = "Đã tạo: " + (created.name || "");
+        await loadScriptPanel();
+        document.getElementById("scriptSelect").value = created.id;
+        await loadScriptPanel();
+      } catch (e) {
+        document.getElementById("scriptStatus").textContent = e.message;
+      }
+    });
+    document.getElementById("recordingToScript").addEventListener("click", async () => {
+      const rid = document.getElementById("recordingSelect").value;
+      if (!rid) return;
+      try {
+        const created = await api("/v1/desk/recordings/" + rid + "/to-script", { method: "POST", body: "{}" });
+        document.getElementById("scriptStatus").textContent = "Đã tách " + (created.rows || []).length + " dòng từ ghi âm.";
+        await loadScriptPanel();
+        if (created.id) {
+          document.getElementById("scriptSelect").value = created.id;
+          await loadScriptPanel();
+        }
+      } catch (e) {
+        document.getElementById("scriptStatus").textContent = e.message;
+      }
+    });
+    document.getElementById("scriptAddRow").addEventListener("click", () => {
+      const rows = collectScriptRowsFromDom();
+      rows.push({
+        sortOrder: rows.length + 1,
+        phase: "offer",
+        agentText: "",
+        customerReplies: [],
+        branchYes: "",
+      });
+      renderScriptRows(rows);
+    });
+    document.getElementById("recFile").addEventListener("change", async (e) => {
+      const f = e.target.files && e.target.files[0];
+      if (!f) return;
+      const form = new FormData();
+      form.append("file", f);
+      const spoken = document.getElementById("recTranscript").value.trim();
+      if (spoken) form.append("transcript", spoken);
+      const h = TOKEN ? { Authorization: "Bearer " + TOKEN } : {};
+      const res = await fetch("/v1/calls/recordings", { method: "POST", headers: h, body: form });
+      if (!res.ok) alert(await res.text());
+      else {
+        const saved = await res.json();
+        if (saved.id && spoken && !(saved.transcript || "").trim()) {
+          await api("/v1/calls/recordings/" + saved.id + "/transcript", {
+            method: "POST",
+            body: JSON.stringify({ transcript: spoken }),
+          });
+        } else if (saved.id) {
+          await api("/v1/calls/recordings/" + saved.id + "/analyze", { method: "POST", body: "{}" });
+        }
+        document.getElementById("learnStatus").textContent = "Đã lưu và phân tích file vừa tải.";
+      }
+      e.target.value = "";
+      await loadResearch();
+      await loadScriptPanel();
+    });
+    document.getElementById("analyzeAllBtn").addEventListener("click", async () => {
+      document.getElementById("learnStatus").textContent = "Đang phân tích kho ghi âm...";
+      try {
+        const data = await api("/v1/calls/recordings/analyze-all", { method: "POST", body: "{}" });
+        const ready = (data.items || []).filter((item) => item.status === "ready" || item.status === "approved").length;
+        document.getElementById("learnStatus").textContent =
+          "Đã phân tích " + (data.count || 0) + " file, " + ready + " file đủ điều kiện dùng ngay.";
+        await loadResearch();
+      } catch (err) {
+        document.getElementById("learnStatus").textContent = err.message;
+      }
+    });
+    document.getElementById("approveLessonsBtn").addEventListener("click", async () => {
+      const rid = document.getElementById("recordingSelect").value;
+      if (!rid) {
+        document.getElementById("learnStatus").textContent = "Chọn một file ghi âm trước.";
+        return;
+      }
+      try {
+        const data = await api("/v1/calls/recordings/" + rid + "/lessons/approve", { method: "POST", body: "{}" });
+        document.getElementById("learnStatus").textContent = "Đã duyệt " + (data.approved || 0) + " bài học.";
+        await loadResearch();
+      } catch (err) {
+        document.getElementById("learnStatus").textContent = err.message;
+      }
+    });
+
+    const PC_SOFT = "http://127.0.0.1:8103";
+    async function pcSoftFetch(path, opts) {
+      const ctrl = new AbortController();
+      const timer = setTimeout(() => ctrl.abort(), 2500);
+      try {
+        const res = await fetch(PC_SOFT + path, { ...(opts || {}), signal: ctrl.signal });
+        const text = await res.text();
+        let data = {};
+        try { data = text ? JSON.parse(text) : {}; } catch (_e) { data = {}; }
+        if (!res.ok) throw new Error(data.reason || ("HTTP " + res.status));
+        return data;
+      } finally {
+        clearTimeout(timer);
+      }
+    }
+    async function refreshPcSoft() {
+      const st = document.getElementById("pcSoftStatus");
+      const log = document.getElementById("pcSoftLog");
+      try {
+        const data = await pcSoftFetch("/v1/pc/status");
+        const lab = data.lab || {};
+        const dl = data.download || {};
+        const verdict = data.verdict || {};
+        const counts = " · trên đĩa " + (lab.filesOnDisk || 0)
+          + " · đã phân tích " + (lab.filesAnalyzed || 0)
+          + " · chờ " + (lab.filesPending || 0);
+        st.textContent = (verdict.title ? verdict.title + " — " : "")
+          + "PC bản " + (data.version || "")
+          + (data.watching ? " · đang theo dõi ghi âm" : "")
+          + (data.downloading || dl.running ? " · đang tải về PC" : "")
+          + (data.hub && data.hub.ok ? " · đã nối VPS" : "")
+          + counts;
+        log.textContent = data.restartNeeded
+          ? "Đã cập nhật. Mở lại MO-PHAN-MEM-PC.bat."
+          : ((data.log || []).slice(-1)[0] || "");
+      } catch (_e) {
+        st.textContent = "Chưa thấy phần mềm trên máy này. Tải bộ cài .exe rồi chạy setup, hoặc zip rồi double-click MO-PHAN-MEM-PC.bat."
+      }
+    }
+    document.getElementById("pcUpdateBtn").addEventListener("click", async () => {
+      const log = document.getElementById("pcSoftLog");
+      log.textContent = "Đang cập nhật phiên bản mới nhất…";
+      try {
+        const done = await pcSoftFetch("/v1/pc/update", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ force: true }),
+        });
+        log.textContent = done.updated
+          ? "Đã cập nhật. Mở lại MO-PHAN-MEM-PC.bat."
+          : (done.ok ? "Đang dùng bản mới nhất." : ("Chưa cập nhật được: " + (done.reason || "")));
+        await refreshPcSoft();
+      } catch (_e) {
+        log.textContent = "Mở MO-PHAN-MEM-PC.bat trên PC này rồi bấm lại. Nút cập nhật nằm trong phần mềm đó.";
+      }
+    });
+    document.getElementById("pcDownloadBtn").addEventListener("click", async () => {
+      const log = document.getElementById("pcSoftLog");
+      log.textContent = "Đang bảo PC tải ghi âm về ổ đĩa…";
+      try {
+        await pcSoftFetch("/v1/pc/download-now", { method: "POST", headers: { "Content-Type": "application/json" }, body: "{}" });
+        log.textContent = "Đã bắt đầu tải ghi âm về PC.";
+        await refreshPcSoft();
+      } catch (_e) {
+        log.textContent = "Mở MO-PHAN-MEM-PC.bat trên PC này rồi bấm lại.";
+      }
+    });
+    document.getElementById("pcRunNowBtn").addEventListener("click", async () => {
+      const log = document.getElementById("pcSoftLog");
+      log.textContent = "Đang bảo PC phân tích…";
+      try {
+        await pcSoftFetch("/v1/pc/run-now", { method: "POST", headers: { "Content-Type": "application/json" }, body: "{}" });
+        log.textContent = "Đã chạy một vòng phân tích trên PC.";
+        await refreshPcSoft();
+      } catch (_e) {
+        log.textContent = "Chưa thấy phần mềm PC. Mở MO-PHAN-MEM-PC.bat.";
+      }
+    });
+    refreshPcSoft();
+    setInterval(refreshPcSoft, 8000);
+
+    loadSettings().then(refreshAll).catch((e) => {
+      document.getElementById("shopStatus").textContent = "Lỗi tải trang: " + e.message;
+    });
+  </script>
+</body>
+</html>

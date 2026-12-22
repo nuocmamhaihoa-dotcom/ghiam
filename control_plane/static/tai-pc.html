@@ -1,0 +1,141 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+  <meta name="theme-color" content="#0b6bcb" />
+  <title>Tải phần mềm PC — ghi âm chốt đơn</title>
+  <style>
+    :root { --font: -apple-system, "Segoe UI", system-ui, sans-serif; --accent: #0b6bcb; }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0; font-family: var(--font); font-size: 16px; color: #111; background: #f4f6f8;
+      padding: calc(1rem + env(safe-area-inset-top)) max(1rem, env(safe-area-inset-right)) calc(1.4rem + env(safe-area-inset-bottom)) max(1rem, env(safe-area-inset-left));
+    }
+    main { max-width: 640px; margin: 0 auto; }
+    h1 { font-size: 1.4rem; margin: 0 0 0.35rem; }
+    h2 { font-size: 1.05rem; margin: 1.2rem 0 0.5rem; }
+    p { margin: 0 0 0.8rem; line-height: 1.45; color: #333; }
+    .url {
+      margin: 0 0 0.8rem; padding: 0.75rem 0.8rem; background: #fff; border-radius: 12px;
+      word-break: break-all; font-weight: 650; border: 1px solid #dde3ea;
+    }
+    a.btn, button {
+      display: flex; align-items: center; justify-content: center;
+      width: 100%; min-height: 48px; margin: 0 0 0.55rem;
+      border: 0; border-radius: 12px; font-size: 16px; font-weight: 700;
+      text-decoration: none; color: #fff; background: var(--accent); cursor: pointer; font-family: inherit;
+    }
+    button.ghost, a.ghost { background: #fff; color: #111; border: 1px solid #dde3ea; }
+    ol { margin: 0.2rem 0 1rem; padding-left: 1.2rem; }
+    li { margin: 0.4rem 0; }
+    .meta { color: #5c6570; font-size: 0.95rem; }
+    .ok { color: #0b7a3b; font-weight: 650; }
+    .err { color: #b42318; }
+    .card { background: #fff; border: 1px solid #dde3ea; border-radius: 12px; padding: 1rem 1.1rem; margin-bottom: 1rem; }
+  </style>
+</head>
+<body>
+  <main>
+    <h1>Tải bộ cài Windows</h1>
+    <p>File <b>.exe</b> cài vào máy, tạo shortcut, kèm Python. Không mở link file thô trên tab (trang sẽ trắng) — bấm nút dưới.</p>
+    <div class="card">
+      <p class="url" id="exeUrl">https://github.com/nuocmamhaihoa-dotcom/ghiam/blob/cursor/ai-goi-chot-don-ad8d/dist/ghiam-phan-mem-pc-setup.exe</p>
+      <button type="button" id="downloadExe">Tải bộ cài Windows (.exe)</button>
+      <a class="btn ghost" id="githubExe" href="https://github.com/nuocmamhaihoa-dotcom/ghiam/blob/cursor/ai-goi-chot-don-ad8d/dist/ghiam-phan-mem-pc-setup.exe">Mở GitHub rồi bấm mũi tên tải .exe</a>
+      <button class="ghost" type="button" id="downloadZip">Tải zip (không cài)</button>
+      <button class="ghost" id="copyUrl" type="button">Sao chép link trang tải</button>
+      <p class="meta" id="metaLine">Đang lấy thông tin gói…</p>
+    </div>
+    <h2>Cài trên Windows</h2>
+    <ol>
+      <li>Chạy <b>ghiam-phan-mem-pc-setup.exe</b>. Không cần quyền Administrator.</li>
+      <li>Cài xong, mở shortcut <b>Phan mem PC ghi am</b> trên Desktop.</li>
+      <li>Lần đầu máy tự cài thư viện từ gói đi kèm. Giao diện: <b>http://127.0.0.1:8103/</b></li>
+      <li><code>hubUrl</code> mặc định <b>http://14.225.198.188:8088</b></li>
+      <li>Tab <b>Kết nối</b>: lưu tài khoản ITY và mã hub rồi bấm Tải ghi âm.</li>
+      <li>Nếu cửa sổ tắt ngay, mở <code>logs\start-calldesk.log</code> trong thư mục cài.</li>
+    </ol>
+    <p class="meta">Gói không chứa mật khẩu, token hay file ghi âm. Windows SmartScreen có thể hỏi — chọn Keep / Run anyway vì file chưa ký số.</p>
+    <a class="btn ghost" href="/">Mở bàn gọi chốt đơn</a>
+  </main>
+  <script>
+    const EXE_NAME = "ghiam-phan-mem-pc-setup-0.6.16.exe";
+    const ZIP_NAME = "ghiam-phan-mem-pc-0.6.16.zip";
+    const blobExe = "https://github.com/nuocmamhaihoa-dotcom/ghiam/blob/cursor/ai-goi-chot-don-ad8d/dist/ghiam-phan-mem-pc-setup.exe";
+    const exeSources = [
+      "/tai/pc.exe",
+      "https://raw.githubusercontent.com/nuocmamhaihoa-dotcom/ghiam/cursor/ai-goi-chot-don-ad8d/dist/ghiam-phan-mem-pc-setup.exe"
+    ];
+    const zipSources = [
+      "/tai/pc.zip",
+      "https://raw.githubusercontent.com/nuocmamhaihoa-dotcom/ghiam/cursor/ai-goi-chot-don-ad8d/dist/ghiam-phan-mem-pc-0.6.16.zip"
+    ];
+    const metaLine = document.getElementById("metaLine");
+    document.getElementById("exeUrl").textContent = blobExe;
+
+    async function saveFile(name, sources) {
+      metaLine.className = "meta";
+      metaLine.textContent = "Đang tải " + name + "…";
+      let lastErr = "không tải được";
+      for (const url of sources) {
+        try {
+          const res = await fetch(url, { cache: "no-store" });
+          if (!res.ok) {
+            lastErr = url + " → " + res.status;
+            continue;
+          }
+          const blob = await res.blob();
+          if (blob.size < 1000) {
+            lastErr = "file rỗng";
+            continue;
+          }
+          const href = URL.createObjectURL(blob);
+          const a = document.createElement("a");
+          a.href = href;
+          a.download = name;
+          document.body.appendChild(a);
+          a.click();
+          a.remove();
+          URL.revokeObjectURL(href);
+          metaLine.className = "meta ok";
+          metaLine.textContent = "Đã lưu " + name + " (" + Math.round(blob.size / 1024).toLocaleString("vi-VN") + " KB). Mở thư mục Tải xuống.";
+          return;
+        } catch (err) {
+          lastErr = String(err && err.message ? err.message : err);
+        }
+      }
+      metaLine.className = "meta err";
+      metaLine.textContent = "Chưa tải được. Bấm «Mở GitHub rồi bấm mũi tên tải .exe». (" + lastErr + ")";
+    }
+
+    document.getElementById("downloadExe").addEventListener("click", function (ev) {
+      ev.preventDefault();
+      saveFile(EXE_NAME, exeSources);
+    });
+    document.getElementById("downloadZip").addEventListener("click", function (ev) {
+      ev.preventDefault();
+      saveFile(ZIP_NAME, zipSources);
+    });
+    document.getElementById("copyUrl").addEventListener("click", async () => {
+      const button = document.getElementById("copyUrl");
+      try {
+        await navigator.clipboard.writeText(blobExe);
+        button.textContent = "Đã sao chép link trang GitHub";
+      } catch (_err) {
+        button.textContent = blobExe;
+      }
+    });
+    fetch("/v1/pc/software").then((res) => res.json()).then((data) => {
+      const setup = data.installer || {};
+      const kb = setup.bytes ? Math.max(1, Math.round(setup.bytes / 1024)) : 0;
+      if (!metaLine.textContent.startsWith("Đã lưu") && !metaLine.textContent.startsWith("Đang tải")) {
+        metaLine.textContent =
+          "Bản " + (data.version || "") +
+          (kb ? " · bộ cài " + kb.toLocaleString("vi-VN") + " KB" : "") +
+          " · " + (setup.name || EXE_NAME);
+      }
+    }).catch(() => {});
+  </script>
+</body>
+</html>

@@ -1,0 +1,88 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Tải bộ cài PC — ghi âm chốt đơn</title>
+  <style>
+    :root { --font: -apple-system, "Segoe UI", system-ui, sans-serif; --accent: #0b6bcb; }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0; font-family: var(--font); font-size: 16px; color: #111; background: #f4f6f8;
+      padding: 1.2rem 1rem 2rem;
+    }
+    main { max-width: 640px; margin: 0 auto; }
+    h1 { font-size: 1.4rem; margin: 0 0 0.35rem; }
+    p { margin: 0 0 0.8rem; line-height: 1.45; color: #333; }
+    .card { background: #fff; border: 1px solid #dde3ea; border-radius: 12px; padding: 1rem 1.1rem; margin-bottom: 1rem; }
+    a.btn, button {
+      display: flex; align-items: center; justify-content: center;
+      width: 100%; min-height: 48px; margin: 0 0 0.55rem;
+      border: 0; border-radius: 12px; font-size: 16px; font-weight: 700;
+      text-decoration: none; color: #fff; background: var(--accent); cursor: pointer; font-family: inherit;
+    }
+    a.ghost, button.ghost { background: #fff; color: #111; border: 1px solid #dde3ea; }
+    .meta { color: #5c6570; font-size: 0.95rem; }
+    ol { margin: 0.2rem 0 1rem; padding-left: 1.2rem; }
+    li { margin: 0.4rem 0; }
+    .ok { color: #0b7a3b; font-weight: 650; }
+    .err { color: #b42318; }
+  </style>
+</head>
+<body>
+  <main>
+    <h1>Tải bộ cài Windows</h1>
+    <p>Bấm nút xanh để lưu file <b>.exe</b>. Không mở link file thô trên tab (sẽ trắng).</p>
+    <div class="card">
+      <p class="meta" id="status">Bấm nút để tải bộ cài.</p>
+      <button type="button" id="download">Tải bộ cài Windows (.exe)</button>
+      <a class="btn ghost" href="https://github.com/nuocmamhaihoa-dotcom/ghiam/blob/cursor/ai-goi-chot-don-ad8d/dist/ghiam-phan-mem-pc-setup.exe">Mở GitHub rồi bấm mũi tên tải .exe</a>
+    </div>
+    <ol>
+      <li>Chạy <b>ghiam-phan-mem-pc-setup.exe</b>.</li>
+      <li>Mở shortcut Desktop <b>Phan mem PC ghi am</b>.</li>
+      <li>Giao diện: <b>http://127.0.0.1:8103/</b> — hubUrl mặc định http://14.225.198.188:8088</li>
+    </ol>
+  </main>
+  <script>
+    const NAME = "ghiam-phan-mem-pc-setup-0.6.16.exe";
+    const RAW = [
+      "https://raw.githubusercontent.com/nuocmamhaihoa-dotcom/ghiam/cursor/ai-goi-chot-don-ad8d/dist/ghiam-phan-mem-pc-setup.exe",
+      new URL("ghiam-phan-mem-pc-setup.exe", location.href).href
+    ];
+    const statusEl = document.getElementById("status");
+    async function saveZip() {
+      statusEl.className = "meta";
+      statusEl.textContent = "Đang tải " + NAME + "…";
+      let lastErr = "không tải được";
+      for (const url of RAW) {
+        try {
+          const res = await fetch(url, { cache: "no-store" });
+          if (!res.ok) { lastErr = "HTTP " + res.status; continue; }
+          const blob = await res.blob();
+          if (blob.size < 1000) { lastErr = "file rỗng"; continue; }
+          const href = URL.createObjectURL(blob);
+          const a = document.createElement("a");
+          a.href = href;
+          a.download = NAME;
+          document.body.appendChild(a);
+          a.click();
+          a.remove();
+          URL.revokeObjectURL(href);
+          statusEl.className = "meta ok";
+          statusEl.textContent = "Đã lưu " + NAME + " (" + Math.round(blob.size / 1024) + " KB). Mở thư mục Tải xuống.";
+          return;
+        } catch (err) {
+          lastErr = String(err && err.message ? err.message : err);
+        }
+      }
+      statusEl.className = "meta err";
+      statusEl.textContent = "Chưa tải được (" + lastErr + "). Bấm «Mở GitHub rồi bấm mũi tên tải .exe».";
+    }
+    document.getElementById("download").addEventListener("click", function (ev) {
+      ev.preventDefault();
+      saveZip();
+    });
+  </script>
+</body>
+</html>

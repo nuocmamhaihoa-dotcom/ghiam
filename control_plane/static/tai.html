@@ -34,6 +34,14 @@
 </head>
 <body>
   <h1>Tải phần mềm</h1>
+  <h2>Phần mềm kết nối PC</h2>
+  <p>Bộ cài Windows (.exe) kèm Python: chạy setup, mở shortcut, tự kết nối VPS, tải ghi âm về ổ đĩa và phân tích. Không cần git.</p>
+  <p class="url" id="pcZipUrl">http://14.225.198.188:8088/tai/pc.exe</p>
+  <a class="btn" id="pcExe" href="/tai/pc.exe">Tải bộ cài Windows (.exe)</a>
+  <a class="btn ghost" id="pcZip" href="/tai/pc.zip">Tải zip</a>
+  <a class="btn ghost" href="https://github.com/nuocmamhaihoa-dotcom/ghiam/blob/cursor/ai-goi-chot-don-ad8d/dist/ghiam-phan-mem-pc-setup.exe">Tải từ GitHub (mũi tên tải)</a>
+  <a class="btn ghost" href="/tai-pc">Hướng dẫn cài trên Windows</a>
+  <h2>iPhone</h2>
   <p>Đường này mở app trên iPhone và tải gói giao diện. Không cần cài từ App Store.</p>
   <p class="url" id="appUrl">/iphone</p>
   <a class="btn" id="openApp" href="/iphone">Mở app</a>
@@ -64,6 +72,7 @@
     const appUrl = location.origin + "/iphone";
     const danhbaUrl = location.origin + "/danhba/";
     const khachUrl = location.origin + "/";
+    document.getElementById("pcZipUrl").textContent = location.origin + "/tai/pc.exe";
     document.getElementById("appUrl").textContent = appUrl;
     document.getElementById("danhbaUrl").textContent = danhbaUrl;
     document.getElementById("khachUrl").textContent = khachUrl;
