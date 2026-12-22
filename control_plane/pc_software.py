@@ -913,7 +913,13 @@ class PcSoftware:
                 self.note("Bỏ qua phân tích vì chưa có ffmpeg.")
             else:
                 self.note("Đang phân tích ghi âm trên PC.")
-                summary = run_lab(cfg, recordings_dir=recordings, output_dir=output)
+
+                def _progress(done: int, total: int, name: str) -> None:
+                    if done == 1 or done % 5 == 0 or done == total:
+                        self.set_job("analyze", ok=True, detail=f"đang phân tích {done}/{total} · {name}")
+                        self.refresh_lab()
+
+                summary = run_lab(cfg, recordings_dir=recordings, output_dir=output, on_progress=_progress)
                 self.last_summary = summary
                 self.refresh_lab()
                 lab = self.lab or {}
@@ -958,7 +964,8 @@ class PcSoftware:
         seen = load_state(Path(str(cfg["_outputDir"])) / "state.json")
         self.note("Theo dõi thư mục ghi âm mới.")
         if cfg.get("autoDownload", True):
-            self.ingest_now()
+            self.ingest_now(background=True)
+        self.note("Bắt đầu phân tích ngay, không chờ tải xong.")
         self.run_cycle()
         seen = load_state(Path(str(cfg["_outputDir"])) / "state.json")
         last_ingest = time.time()
@@ -966,14 +973,21 @@ class PcSoftware:
             try:
                 cfg = self.cfg or ensure_config(self.root)
                 download_every = float(cfg.get("downloadIntervalSec") or 300)
-                if cfg.get("autoDownload", True) and time.time() - last_ingest >= max(30.0, download_every):
-                    self.ingest_now()
+                if (
+                    cfg.get("autoDownload", True)
+                    and not self.downloading
+                    and time.time() - last_ingest >= max(30.0, download_every)
+                ):
+                    self.ingest_now(background=True)
                     last_ingest = time.time()
                 fresh = scan_new_recordings(recordings, seen)
-                if fresh:
-                    self.note(f"Có {len(fresh)} file mới trên đĩa.")
+                lab = self.refresh_lab()
+                pending = int(lab.get("filesPending") or 0)
+                if fresh or pending:
+                    if fresh:
+                        self.note(f"Có {len(fresh)} file mới trên đĩa.")
                     self.run_cycle()
-                    seen.update(str(item.get("sha256") or "") for item in fresh)
+                    seen = load_state(Path(str(cfg["_outputDir"])) / "state.json")
                 else:
                     self.refresh_lab()
             except Exception as exc:  # noqa: BLE001

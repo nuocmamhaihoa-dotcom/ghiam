@@ -1,12 +1,11 @@
-Bộ cài Windows — phần mềm PC ghi âm chốt đơn (bản 0.6.10)
+Bộ cài Windows — phần mềm PC ghi âm chốt đơn (bản 0.6.11)
 
 Tải trên VPS:
 http://14.225.198.188:8088/tai/pc.exe
 http://14.225.198.188:8088/tai
 http://14.225.198.188:8088/tai-pc
 
-Cách lấy đủ ghi âm hai tài khoản ITY:
-1. Cài hoặc cập nhật lên bản 0.6.10.
-2. Mở phần mềm, bấm Tải ghi âm ngay.
-3. Phần mềm kéo hết kho VPS theo từng trang, gồm cả hai tài khoản.
-4. Tab Kết nối có thể lưu cả hai tài khoản ITY để PC tự tải thêm file mới.
+Khi mở phần mềm:
+1. Tải ghi âm chạy nền.
+2. Phân tích bắt đầu ngay với file đã có trên đĩa, không chờ tải xong.
+3. File mới tải về được phân tích tiếp cho đến hết.

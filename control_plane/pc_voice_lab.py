@@ -773,7 +773,13 @@ def save_state(path: Path, hashes: set[str]) -> None:
     path.write_text(json.dumps({"sha256": sorted(hashes)}, ensure_ascii=False, indent=2), encoding="utf-8")
 
 
-def run_lab(cfg: dict[str, Any], *, recordings_dir: Path, output_dir: Path) -> dict[str, Any]:
+def run_lab(
+    cfg: dict[str, Any],
+    *,
+    recordings_dir: Path,
+    output_dir: Path,
+    on_progress: Any = None,
+) -> dict[str, Any]:
     pc = probe_pc()
     if not pc["ffmpeg"] or not pc["ffprobe"]:
         raise RuntimeError("Cần cài ffmpeg và ffprobe rồi chạy lại.")
@@ -821,18 +827,10 @@ def run_lab(cfg: dict[str, Any], *, recordings_dir: Path, output_dir: Path) -> d
         built["_path"] = str(path)
         return built
 
-    built_rows: list[dict[str, Any]] = []
-    if workers <= 1 or len(jobs) <= 1:
-        for item in jobs:
-            built_rows.append(work(item))
-    else:
-        with ThreadPoolExecutor(max_workers=workers) as pool:
-            futures = [pool.submit(work, item) for item in jobs]
-            for future in as_completed(futures):
-                built_rows.append(future.result())
-
     purpose = str(cfg.get("purpose") or "close_order")
-    for built in built_rows:
+    failed = 0
+
+    def _save(built: dict[str, Any]) -> None:
         path = Path(str(built.pop("_path")))
         phone = clean_phone(str(built.pop("_phone") or ""))
         transcript = str(built.pop("_transcript") or "")
@@ -849,6 +847,23 @@ def run_lab(cfg: dict[str, Any], *, recordings_dir: Path, output_dir: Path) -> d
         reports.append(saved)
         seen.add(str((saved.get("file") or {}).get("sha256") or file_sha256(path)))
         save_state(state_path, seen)
+        if on_progress:
+            on_progress(len(reports), len(jobs), path.name)
+
+    if workers <= 1 or len(jobs) <= 1:
+        for item in jobs:
+            try:
+                _save(work(item))
+            except Exception:  # noqa: BLE001
+                failed += 1
+    else:
+        with ThreadPoolExecutor(max_workers=workers) as pool:
+            futures = [pool.submit(work, item) for item in jobs]
+            for future in as_completed(futures):
+                try:
+                    _save(future.result())
+                except Exception:  # noqa: BLE001
+                    failed += 1
 
     summary = write_indexes(output_dir, db_path, reports, pc)
     persist_upgrade_index(output_dir, reports)
@@ -858,6 +873,7 @@ def run_lab(cfg: dict[str, Any], *, recordings_dir: Path, output_dir: Path) -> d
     rendered = pre_render_from_lab(output_dir, db_path)
     summary["features"] = 100
     summary["skipped"] = skipped
+    summary["failed"] = failed
     summary["workers"] = workers
     summary["outputDir"] = str(output_dir)
     summary["renderedLines"] = int(rendered.get("rendered") or 0)
