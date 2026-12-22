@@ -22,5 +22,9 @@
   "lexicon": {},
   "ityImport": false,
   "ityDirection": "outgoing",
-  "purpose": "close_order"
+  "purpose": "close_order",
+  "autoUpdate": true,
+  "watchIntervalSec": 8,
+  "pcPort": 8103,
+  "openBrowser": true
 }

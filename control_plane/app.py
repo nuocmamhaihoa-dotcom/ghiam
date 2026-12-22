@@ -47,6 +47,7 @@ from control_plane.call_api import router as call_router
 from control_plane.desk_api import router as desk_router
 from control_plane.call_store import init_db as init_call_db
 from control_plane.customer_api import router as customer_router
+from control_plane.pc_software import read_version, software_jobs
 from control_plane.settings import ROOT, settings
 from control_plane.video_api import router as video_router
 from control_plane.video_store import init_db as init_video_db
@@ -211,6 +212,8 @@ def health() -> dict[str, Any]:
         "customersLegacy": "/khach",
         "videos": "/video",
         "callsLegacy": "/goi",
+        "softwareVersion": read_version(),
+        "pcSoftware": "/v1/pc/software",
     }
 
 
@@ -231,6 +234,22 @@ def _html(name: str) -> HTMLResponse:
             "Content-Language": "vi",
         }
     return HTMLResponse(text, headers=headers)
+
+
+@app.get("/v1/pc/software")
+def pc_software_info() -> dict[str, Any]:
+    """Mô tả phần mềm PC một cửa: mở là tự chạy, nút cập nhật bản mới."""
+    return {
+        "ok": True,
+        "name": "Phần mềm PC ghi âm — chốt đơn",
+        "launcher": "MO-PHAN-MEM-PC.bat",
+        "script": "pc_agent/windows/Start-CallDesk.ps1",
+        "url": "http://127.0.0.1:8103/",
+        "version": read_version(),
+        "jobs": software_jobs(),
+        "oneClick": True,
+        "autoOnOpen": True,
+    }
 
 
 @app.get("/", response_class=HTMLResponse)

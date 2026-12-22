@@ -1,0 +1,209 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Phần mềm PC — ghi âm chốt đơn</title>
+  <style>
+    :root {
+      --bg: #f4f6f8;
+      --card: #fff;
+      --line: #dde3ea;
+      --text: #1a1f26;
+      --muted: #5c6773;
+      --accent: #0b6bcb;
+      --ok: #0d7a45;
+      --warn: #b45309;
+      --bad: #b42318;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      font-family: system-ui, -apple-system, "Segoe UI", sans-serif;
+      background: var(--bg);
+      color: var(--text);
+      line-height: 1.45;
+    }
+    main { max-width: 920px; margin: 0 auto; padding: 1rem 1rem 3rem; }
+    h1 { font-size: 1.35rem; margin: 0 0 0.25rem; }
+    h2 { font-size: 1.05rem; margin: 0 0 0.75rem; }
+    .sub { color: var(--muted); margin-bottom: 1rem; }
+    section {
+      background: var(--card);
+      border: 1px solid var(--line);
+      border-radius: 10px;
+      padding: 1rem 1.1rem;
+      margin-bottom: 1rem;
+    }
+    .row { display: flex; flex-wrap: wrap; gap: 0.6rem; align-items: center; }
+    button {
+      font: inherit;
+      padding: 0.55rem 0.95rem;
+      border-radius: 8px;
+      border: 1px solid var(--line);
+      background: #fff;
+      cursor: pointer;
+    }
+    button.primary { background: var(--accent); color: #fff; border-color: var(--accent); }
+    button.big { font-size: 1.08rem; padding: 0.85rem 1.25rem; }
+    button:disabled { opacity: 0.5; cursor: not-allowed; }
+    .pill {
+      display: inline-block;
+      font-size: 0.78rem;
+      padding: 0.12rem 0.5rem;
+      border-radius: 999px;
+      background: #eef2f7;
+      color: var(--muted);
+    }
+    .pill.ok { background: #dff5ea; color: var(--ok); }
+    .pill.warn { background: #fff4e5; color: var(--warn); }
+    .pill.bad { background: #fde8e8; color: var(--bad); }
+    ul { margin: 0.4rem 0 0; padding-left: 1.15rem; }
+    li { margin: 0.25rem 0; }
+    pre {
+      white-space: pre-wrap;
+      background: #f8fafc;
+      border: 1px solid var(--line);
+      border-radius: 8px;
+      padding: 0.7rem;
+      font-size: 0.8rem;
+      max-height: 240px;
+      overflow: auto;
+    }
+    a { color: var(--accent); }
+    .muted { color: var(--muted); font-size: 0.92rem; }
+    .status { min-height: 1.3em; color: var(--muted); }
+  </style>
+</head>
+<body>
+  <main>
+    <h1>Phần mềm PC ghi âm — chốt đơn</h1>
+    <p class="sub">Mở file này là đủ. Máy tự kết nối VPS, phân tích ghi âm, theo dõi file mới, đồng bộ kho giọng và kiểm tra bản mới.</p>
+
+    <section>
+      <h2>Cập nhật</h2>
+      <p>
+        <span class="pill" id="verPill">bản …</span>
+        <span class="pill" id="updPill">đang kiểm tra</span>
+      </p>
+      <div class="row">
+        <button type="button" class="primary big" id="updateBtn">Cập nhật phiên bản mới nhất</button>
+        <button type="button" id="runNowBtn">Chạy phân tích ngay</button>
+        <a id="deskLink" href="/" target="_blank" rel="noopener">Mở bàn gọi</a>
+      </div>
+      <p class="status" id="updateStatus"></p>
+    </section>
+
+    <section>
+      <h2>Tự chạy khi mở</h2>
+      <p id="hubLine" class="muted">Đang kiểm tra kết nối…</p>
+      <ul id="jobList"></ul>
+    </section>
+
+    <section>
+      <h2>Nhật ký</h2>
+      <pre id="logBox">Đang mở phần mềm…</pre>
+    </section>
+  </main>
+  <script>
+    const $ = (id) => document.getElementById(id);
+
+    async function api(path, opts) {
+      const res = await fetch(path, {
+        headers: { "Content-Type": "application/json" },
+        ...(opts || {}),
+      });
+      const text = await res.text();
+      let data = {};
+      try { data = text ? JSON.parse(text) : {}; } catch (_e) { data = { raw: text }; }
+      if (!res.ok) throw new Error(data.reason || data.detail || ("HTTP " + res.status));
+      return data;
+    }
+
+    function pill(el, text, kind) {
+      el.textContent = text;
+      el.className = "pill" + (kind ? " " + kind : "");
+    }
+
+    function render(status) {
+      pill($("verPill"), "bản " + (status.version || "?"), "ok");
+      $("hubLine").textContent = status.hub && status.hub.ok
+        ? "Đã nối VPS. Bàn gọi: " + (status.deskUrl || "")
+        : (status.hubUrl ? "Chưa nối được VPS — kiểm tra hubUrl trong pc-call-lab.json" : "Chưa điền hubUrl. Phần mềm vẫn phân tích trên PC.");
+      if (status.deskUrl) $("deskLink").href = status.deskUrl;
+      const jobs = status.jobs || [];
+      $("jobList").innerHTML = jobs.map((job) => {
+        const mark = job.ok ? "✓" : "·";
+        return "<li>" + mark + " " + (job.name || job.id) + (job.detail ? " — " + job.detail : "") + "</li>";
+      }).join("") || "<li>Chưa có việc.</li>";
+      $("logBox").textContent = (status.log || []).join("\n") || "Chưa có nhật ký.";
+      if (status.restartNeeded) {
+        pill($("updPill"), "đã cập nhật — mở lại phần mềm", "warn");
+        $("updateStatus").textContent = "Đã cài bản mới. Đóng cửa sổ này rồi mở lại MO-PHAN-MEM-PC.bat.";
+      }
+    }
+
+    async function refresh() {
+      const status = await api("/v1/pc/status");
+      render(status);
+      return status;
+    }
+
+    async function checkOnce() {
+      try {
+        const check = await api("/v1/pc/update-check");
+        if (check.available) {
+          pill($("updPill"), "có bản mới " + (check.remoteVersion || ""), "warn");
+        } else {
+          pill($("updPill"), "đang dùng bản mới nhất", "ok");
+        }
+      } catch (_e) {
+        pill($("updPill"), "chưa kiểm tra được", "warn");
+      }
+    }
+
+    $("updateBtn").addEventListener("click", async () => {
+      $("updateBtn").disabled = true;
+      $("updateStatus").textContent = "Đang tải phiên bản mới nhất…";
+      try {
+        const done = await api("/v1/pc/update", { method: "POST", body: JSON.stringify({ force: true }) });
+        if (done.updated) {
+          $("updateStatus").textContent = "Đã cập nhật lên " + ((done.check && done.check.remoteVersion) || done.version || "bản mới") + ". Mở lại phần mềm.";
+          pill($("updPill"), "đã cập nhật — mở lại", "warn");
+        } else if (done.ok) {
+          $("updateStatus").textContent = "Đang dùng phiên bản mới nhất.";
+          pill($("updPill"), "đang dùng bản mới nhất", "ok");
+        } else {
+          $("updateStatus").textContent = "Chưa cập nhật được: " + (done.reason || "lỗi");
+          pill($("updPill"), "cập nhật lỗi", "bad");
+        }
+        await refresh();
+      } catch (err) {
+        $("updateStatus").textContent = err.message;
+        pill($("updPill"), "cập nhật lỗi", "bad");
+      } finally {
+        $("updateBtn").disabled = false;
+      }
+    });
+
+    $("runNowBtn").addEventListener("click", async () => {
+      $("runNowBtn").disabled = true;
+      $("updateStatus").textContent = "Đang phân tích ghi âm…";
+      try {
+        await api("/v1/pc/run-now", { method: "POST", body: "{}" });
+        $("updateStatus").textContent = "Đã chạy một vòng phân tích + đồng bộ.";
+        await refresh();
+      } catch (err) {
+        $("updateStatus").textContent = err.message;
+      } finally {
+        $("runNowBtn").disabled = false;
+      }
+    });
+
+    refresh().then(checkOnce).catch((err) => {
+      $("updateStatus").textContent = err.message;
+    });
+    setInterval(() => { refresh().catch(() => {}); }, 8000);
+  </script>
+</body>
+</html>

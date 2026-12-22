@@ -1,0 +1,622 @@
+"""Một phần mềm PC: mở là tự chạy phân tích, theo dõi, đồng bộ hub, cập nhật bản mới."""
+
+from __future__ import annotations
+
+import importlib.util
+import json
+import os
+import shutil
+import subprocess
+import tempfile
+import threading
+import time
+import webbrowser
+import zipfile
+from datetime import datetime, timezone
+from pathlib import Path
+from typing import Any
+
+import httpx
+
+from control_plane.customers import collapse
+from control_plane.pc_voice_lab import (
+    load_config,
+    load_state,
+    probe_pc,
+    run_lab,
+    sync_reports_to_hub,
+)
+from control_plane.voice_ops import scan_new_recordings
+
+ROOT = Path(__file__).resolve().parents[1]
+VERSION_FILE = ROOT / "VERSION"
+PRESERVE_RELATIVE = (
+    "pc-call-lab.json",
+    "data",
+    "logs",
+    ".env",
+    "control_data",
+    "pc_agent/windows/config.json",
+    "pc_agent/windows/state",
+    "data/pc-voice-lab",
+    "data/recordings-in",
+)
+AUTO_JOBS = (
+    {"id": "config", "name": "Tạo file kết nối pc-call-lab.json nếu chưa có"},
+    {"id": "venv", "name": "Cài Python venv và thư viện (lần đầu)"},
+    {"id": "ffmpeg", "name": "Kiểm tra ffmpeg trên máy"},
+    {"id": "update", "name": "Kiểm tra và cập nhật phiên bản mới nhất"},
+    {"id": "hub", "name": "Kết nối VPS hub"},
+    {"id": "ity", "name": "Tải ghi âm ITY nếu đã bật (chỉ khi có biến môi trường)"},
+    {"id": "analyze", "name": "Phân tích ghi âm, cắt giọng NV, tái tạo câu"},
+    {"id": "sync", "name": "Đẩy báo cáo, clip, render lên VPS"},
+    {"id": "watch", "name": "Theo dõi thư mục ghi âm mới và chạy lại"},
+    {"id": "desk", "name": "Mở bàn gọi chốt đơn trên trình duyệt"},
+)
+LOG_LIMIT = 240
+_CHECK_CACHE: dict[str, dict[str, Any]] = {}
+_CHECK_TTL_SEC = 60.0
+
+
+def read_version(root: Path | None = None) -> str:
+    path = (root or ROOT) / "VERSION"
+    if not path.is_file():
+        return "0.0.0"
+    first = path.read_text(encoding="utf-8").splitlines()
+    return collapse(first[0] if first else "") or "0.0.0"
+
+
+def parse_version(text: str) -> tuple[int, int, int]:
+    core = collapse(text).lstrip("v").split("-")[0]
+    parts: list[int] = []
+    for item in core.split("."):
+        try:
+            parts.append(int(item))
+        except ValueError:
+            parts.append(0)
+    while len(parts) < 3:
+        parts.append(0)
+    return int(parts[0]), int(parts[1]), int(parts[2])
+
+
+def version_ahead(remote: str, local: str) -> bool:
+    return parse_version(remote) > parse_version(local)
+
+
+def software_jobs() -> list[dict[str, Any]]:
+    return [{**item, "automatic": True} for item in AUTO_JOBS]
+
+
+def _utc() -> str:
+    return datetime.now(timezone.utc).isoformat()
+
+
+def _run(cmd: list[str], *, cwd: Path, timeout: int = 120) -> subprocess.CompletedProcess[str]:
+    return subprocess.run(
+        cmd,
+        cwd=str(cwd),
+        capture_output=True,
+        text=True,
+        timeout=timeout,
+        check=False,
+    )
+
+
+def git_available() -> bool:
+    return shutil.which("git") is not None
+
+
+def git_info(root: Path) -> dict[str, Any]:
+    if not git_available() or not (root / ".git").exists():
+        return {"ok": False, "reason": "not_git", "branch": "", "head": "", "clean": True}
+    branch = collapse(_run(["git", "rev-parse", "--abbrev-ref", "HEAD"], cwd=root).stdout)
+    head = collapse(_run(["git", "rev-parse", "HEAD"], cwd=root).stdout)
+    status = _run(["git", "status", "--porcelain"], cwd=root)
+    return {
+        "ok": True,
+        "branch": branch or "main",
+        "head": head[:12],
+        "headFull": head,
+        "clean": not collapse(status.stdout),
+        "dirty": collapse(status.stdout),
+    }
+
+
+def ensure_config(root: Path | None = None) -> dict[str, Any]:
+    base = root or ROOT
+    target = base / "pc-call-lab.json"
+    example = base / "pc-call-lab.example.json"
+    if not target.is_file() and example.is_file():
+        shutil.copyfile(example, target)
+    cfg = load_config(target if target.is_file() else None)
+    cfg.setdefault("autoUpdate", True)
+    cfg.setdefault("watchIntervalSec", 8)
+    cfg.setdefault("pcPort", 8103)
+    cfg.setdefault("openBrowser", True)
+    cfg.setdefault("syncToHub", True)
+    recordings = Path(str(cfg.get("recordingsDir") or "data/recordings-in"))
+    output = Path(str(cfg.get("outputDir") or "data/pc-voice-lab"))
+    if not recordings.is_absolute():
+        recordings = base / recordings
+    if not output.is_absolute():
+        output = base / output
+    recordings.mkdir(parents=True, exist_ok=True)
+    output.mkdir(parents=True, exist_ok=True)
+    (base / "logs").mkdir(parents=True, exist_ok=True)
+    cfg["_recordingsDir"] = str(recordings)
+    cfg["_outputDir"] = str(output)
+    cfg["_configPath"] = str(target)
+    return cfg
+
+
+def connect_hub(hub_url: str, token: str = "") -> dict[str, Any]:
+    hub = collapse(hub_url).rstrip("/")
+    if not hub:
+        return {"ok": False, "reason": "no_hub", "version": ""}
+    headers = {"Authorization": f"Bearer {token}"} if token else {}
+    try:
+        resp = httpx.get(f"{hub}/health", headers=headers, timeout=8.0)
+        body = resp.json() if resp.headers.get("content-type", "").startswith("application/json") else {}
+        return {
+            "ok": resp.status_code < 400,
+            "status": resp.status_code,
+            "version": str(body.get("softwareVersion") or body.get("version") or ""),
+            "desk": hub + "/",
+        }
+    except Exception as exc:  # noqa: BLE001
+        return {"ok": False, "reason": str(exc)[:200], "version": ""}
+
+
+def check_update(
+    root: Path | None = None,
+    *,
+    hub_url: str = "",
+    token: str = "",
+    skip_cache: bool = False,
+) -> dict[str, Any]:
+    base = root or ROOT
+    cache_key = str(base)
+    now = time.time()
+    hit = _CHECK_CACHE.get(cache_key)
+    if not skip_cache and hit and now - float(hit.get("at") or 0) < _CHECK_TTL_SEC:
+        return dict(hit.get("data") or {})
+    local = read_version(base)
+    info = git_info(base)
+    result: dict[str, Any] = {
+        "available": False,
+        "localVersion": local,
+        "remoteVersion": local,
+        "behind": 0,
+        "source": "none",
+        "clean": bool(info.get("clean", True)),
+        "branch": str(info.get("branch") or ""),
+        "reason": "",
+    }
+
+    def _store() -> dict[str, Any]:
+        _CHECK_CACHE[cache_key] = {"at": now, "data": dict(result)}
+        return result
+
+    if info.get("ok"):
+        fetch = _run(["git", "fetch", "origin"], cwd=base, timeout=20)
+        branch = str(info.get("branch") or "main")
+        remote_ref = f"origin/{branch}"
+        remote_head = collapse(_run(["git", "rev-parse", remote_ref], cwd=base).stdout)
+        if not remote_head:
+            show = collapse(_run(["git", "rev-parse", "--abbrev-ref", "--symbolic-full-name", "@{u}"], cwd=base).stdout)
+            if show:
+                remote_head = collapse(_run(["git", "rev-parse", show], cwd=base).stdout)
+                remote_ref = show
+        behind_out = _run(["git", "rev-list", "--count", f"HEAD..{remote_ref}"], cwd=base)
+        try:
+            behind = int(collapse(behind_out.stdout) or "0")
+        except ValueError:
+            behind = 0
+        result["behind"] = behind
+        result["source"] = "git"
+        result["remoteCommit"] = remote_head[:12]
+        result["localCommit"] = str(info.get("head") or "")
+        if fetch.returncode != 0 and not remote_head:
+            result["reason"] = collapse(fetch.stderr)[:200] or "fetch_failed"
+        if behind > 0:
+            result["available"] = True
+            result["remoteVersion"] = collapse(_run(["git", "show", f"{remote_ref}:VERSION"], cwd=base).stdout) or local
+            return _store()
+    hub = connect_hub(hub_url, token) if hub_url else {"ok": False}
+    remote_ver = str(hub.get("version") or "")
+    if remote_ver and version_ahead(remote_ver, local):
+        result["available"] = True
+        result["remoteVersion"] = remote_ver
+        result["source"] = "hub" if result["source"] == "none" else result["source"]
+        return _store()
+    if hub_url:
+        try:
+            headers = {"Authorization": f"Bearer {token}"} if token else {}
+            resp = httpx.get(f"{hub_url.rstrip('/')}/v1/updates/manifest", headers=headers, timeout=8.0)
+            if resp.status_code < 400:
+                data = resp.json()
+                agent = str((data.get("agent") or {}).get("version") or "")
+                poller = str((data.get("poller") or {}).get("version") or "")
+                remote = poller or agent
+                result["manifest"] = {"agent": agent, "poller": poller, "packageUrl": (data.get("agent") or {}).get("package_url") or ""}
+                if remote and (version_ahead(remote, local) or result.get("behind")):
+                    result["available"] = True
+                    result["remoteVersion"] = remote
+                    result["source"] = "manifest"
+        except Exception as exc:  # noqa: BLE001
+            if not result["reason"]:
+                result["reason"] = str(exc)[:160]
+    return _store()
+
+
+def _copy_preserve(root: Path, backup: Path) -> None:
+    for rel in PRESERVE_RELATIVE:
+        src = root / rel
+        if not src.exists():
+            continue
+        dest = backup / rel
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        if src.is_dir():
+            shutil.copytree(src, dest, dirs_exist_ok=True)
+        else:
+            shutil.copy2(src, dest)
+
+
+def _restore_preserve(root: Path, backup: Path) -> None:
+    if not backup.is_dir():
+        return
+    for rel in PRESERVE_RELATIVE:
+        src = backup / rel
+        if not src.exists():
+            continue
+        dest = root / rel
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        if src.is_dir():
+            shutil.copytree(src, dest, dirs_exist_ok=True)
+        else:
+            shutil.copy2(src, dest)
+
+
+def _pip_install(root: Path) -> dict[str, Any]:
+    py = root / ".venv" / "Scripts" / "python.exe"
+    if not py.is_file():
+        py = root / ".venv" / "bin" / "python"
+    exe = str(py) if py.is_file() else "python"
+    req = root / "requirements.txt"
+    if not req.is_file():
+        return {"ok": True, "skipped": True}
+    needed = [
+        line.strip()
+        for line in req.read_text(encoding="utf-8").splitlines()
+        if line.strip() and not line.strip().startswith("#")
+    ]
+    if not needed:
+        return {"ok": True, "skipped": True}
+    done = _run([exe, "-m", "pip", "install", "-r", str(req)], cwd=root, timeout=300)
+    return {"ok": done.returncode == 0, "code": done.returncode, "err": collapse(done.stderr)[:240]}
+
+
+def apply_git_update(root: Path) -> dict[str, Any]:
+    info = git_info(root)
+    if not info.get("ok"):
+        return {"ok": False, "reason": "not_git"}
+    branch = str(info.get("branch") or "main")
+    backup = Path(tempfile.mkdtemp(prefix="ghiam-preserve-"))
+    try:
+        _copy_preserve(root, backup)
+        for rel in PRESERVE_RELATIVE:
+            _run(["git", "checkout", "--", rel.replace("\\", "/")], cwd=root)
+        pulled = _run(["git", "pull", "--ff-only", "origin", branch], cwd=root, timeout=180)
+        if pulled.returncode != 0:
+            return {"ok": False, "reason": collapse(pulled.stderr or pulled.stdout)[:300] or "git_pull_failed"}
+        _restore_preserve(root, backup)
+        pip = _pip_install(root)
+        return {
+            "ok": True,
+            "engine": "git",
+            "branch": branch,
+            "version": read_version(root),
+            "pip": pip,
+            "log": collapse(pulled.stdout)[:300],
+        }
+    finally:
+        shutil.rmtree(backup, ignore_errors=True)
+
+
+def apply_zip_update(root: Path, zip_path: Path) -> dict[str, Any]:
+    if not zip_path.is_file():
+        return {"ok": False, "reason": "zip_missing"}
+    backup = Path(tempfile.mkdtemp(prefix="ghiam-preserve-"))
+    extract = Path(tempfile.mkdtemp(prefix="ghiam-extract-"))
+    try:
+        _copy_preserve(root, backup)
+        with zipfile.ZipFile(zip_path) as archive:
+            archive.extractall(extract)
+        source = extract
+        children = [item for item in extract.iterdir()]
+        if len(children) == 1 and children[0].is_dir():
+            source = children[0]
+        skip = {item.split("/")[0] for item in PRESERVE_RELATIVE}
+        skip.update({".git", ".venv"})
+        for item in source.iterdir():
+            if item.name in skip:
+                continue
+            dest = root / item.name
+            if item.is_dir():
+                if dest.exists():
+                    shutil.rmtree(dest, ignore_errors=True)
+                shutil.copytree(item, dest)
+            else:
+                shutil.copy2(item, dest)
+        _restore_preserve(root, backup)
+        pip = _pip_install(root)
+        return {"ok": True, "engine": "zip", "version": read_version(root), "pip": pip}
+    finally:
+        shutil.rmtree(backup, ignore_errors=True)
+        shutil.rmtree(extract, ignore_errors=True)
+
+
+def apply_update(
+    root: Path | None = None,
+    *,
+    hub_url: str = "",
+    token: str = "",
+    force: bool = False,
+) -> dict[str, Any]:
+    base = root or ROOT
+    check = check_update(base, hub_url=hub_url, token=token, skip_cache=True)
+    if not check.get("available") and not force:
+        return {"ok": True, "updated": False, "reason": "already_latest", "check": check}
+    if check.get("source") == "git" or git_info(base).get("ok"):
+        if not check.get("clean") and not force:
+            return {"ok": False, "updated": False, "reason": "working_tree_dirty", "check": check}
+        pulled = apply_git_update(base)
+        return {**pulled, "updated": bool(pulled.get("ok")), "check": check}
+    package_url = str(((check.get("manifest") or {}).get("packageUrl")) or "")
+    if package_url:
+        url = package_url
+        if url.startswith("/"):
+            url = hub_url.rstrip("/") + url
+        headers = {"Authorization": f"Bearer {token}"} if token else {}
+        dest = Path(tempfile.mkdtemp(prefix="ghiam-pkg-")) / "package.zip"
+        try:
+            with httpx.stream("GET", url, headers=headers, timeout=120.0, follow_redirects=True) as resp:
+                resp.raise_for_status()
+                with dest.open("wb") as handle:
+                    for chunk in resp.iter_bytes():
+                        handle.write(chunk)
+            zipped = apply_zip_update(base, dest)
+            return {**zipped, "updated": bool(zipped.get("ok")), "check": check}
+        except Exception as exc:  # noqa: BLE001
+            return {"ok": False, "updated": False, "reason": str(exc)[:200], "check": check}
+        finally:
+            shutil.rmtree(dest.parent, ignore_errors=True)
+    return {"ok": False, "updated": False, "reason": "no_update_source", "check": check}
+
+
+def maybe_import_ity(recordings_dir: Path, cfg: dict[str, Any]) -> dict[str, Any]:
+    if not cfg.get("ityImport"):
+        return {"ok": True, "skipped": True}
+    user = os.environ.get("ITY_USERNAME") or os.environ.get("ITY_USER") or ""
+    password = os.environ.get("ITY_PASSWORD") or os.environ.get("ITY_PASS") or ""
+    if not user or not password:
+        return {"ok": False, "skipped": True, "reason": "missing_ity_env"}
+    recordings_dir.mkdir(parents=True, exist_ok=True)
+    os.environ.setdefault("ITY_DOWNLOAD_DIR", str(recordings_dir))
+    script = ROOT / "scripts" / "import_ity_recordings.py"
+    if not script.is_file():
+        return {"ok": False, "reason": "script_missing"}
+    spec = importlib.util.spec_from_file_location("import_ity_recordings", script)
+    if spec is None or spec.loader is None:
+        return {"ok": False, "reason": "script_unreadable"}
+    try:
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        module.download_ity_to_folder(recordings_dir, direction=str(cfg.get("ityDirection") or "outgoing"))
+        return {"ok": True, "skipped": False}
+    except Exception as exc:  # noqa: BLE001
+        return {"ok": False, "reason": str(exc)[:200]}
+
+
+class PcSoftware:
+    def __init__(self, root: Path | None = None) -> None:
+        self.root = root or ROOT
+        self.log: list[str] = []
+        self.lock = threading.Lock()
+        self.stop = threading.Event()
+        self.started_at = _utc()
+        self.jobs: dict[str, Any] = {item["id"]: {"id": item["id"], "name": item["name"], "ok": False, "detail": "chưa chạy"} for item in AUTO_JOBS}
+        self.last_summary: dict[str, Any] = {}
+        self.last_sync: dict[str, Any] = {}
+        self.last_update: dict[str, Any] = {}
+        self.hub: dict[str, Any] = {}
+        self.pc: dict[str, Any] = {}
+        self.cfg: dict[str, Any] = {}
+        self.watching = False
+        self.busy = False
+        self.restart_needed = False
+
+    def note(self, message: str) -> None:
+        line = f"{_utc()} {message}"
+        with self.lock:
+            self.log.append(line)
+            self.log = self.log[-LOG_LIMIT:]
+        log_file = self.root / "logs" / "pc-software.log"
+        try:
+            log_file.parent.mkdir(parents=True, exist_ok=True)
+            with log_file.open("a", encoding="utf-8") as handle:
+                handle.write(line + "\n")
+        except OSError:
+            pass
+
+    def set_job(self, job_id: str, *, ok: bool, detail: str = "") -> None:
+        with self.lock:
+            current = self.jobs.get(job_id) or {"id": job_id, "name": job_id}
+            current["ok"] = ok
+            current["detail"] = detail
+            current["at"] = _utc()
+            self.jobs[job_id] = current
+
+    def snapshot(self) -> dict[str, Any]:
+        cfg = self.cfg or {}
+        with self.lock:
+            logs = list(self.log[-40:])
+            jobs = list(self.jobs.values())
+        return {
+            "ok": True,
+            "name": "Phần mềm PC ghi âm — chốt đơn",
+            "version": read_version(self.root),
+            "startedAt": self.started_at,
+            "watching": self.watching,
+            "busy": self.busy,
+            "restartNeeded": self.restart_needed,
+            "pc": self.pc,
+            "hub": self.hub,
+            "jobs": jobs,
+            "catalog": software_jobs(),
+            "lastSummary": self.last_summary,
+            "lastSync": self.last_sync,
+            "lastUpdate": self.last_update,
+            "log": logs,
+            "recordingsDir": cfg.get("_recordingsDir") or "",
+            "outputDir": cfg.get("_outputDir") or "",
+            "hubUrl": collapse(cfg.get("hubUrl") or os.environ.get("GHIAM_HUB_URL") or ""),
+            "deskUrl": str(self.hub.get("desk") or ""),
+            "port": int(cfg.get("pcPort") or 8103),
+        }
+
+    def boot(self, *, apply_updates: bool = True, open_browser: bool = False) -> dict[str, Any]:
+        self.note("Mở phần mềm — bắt đầu chạy tự động.")
+        self.cfg = ensure_config(self.root)
+        self.set_job("config", ok=True, detail=str(self.cfg.get("_configPath") or ""))
+        self.set_job("venv", ok=True, detail="venv sẵn sàng khi mở bằng file .bat")
+        self.pc = probe_pc()
+        self.set_job("ffmpeg", ok=bool(self.pc.get("ffmpeg")), detail="ffmpeg OK" if self.pc.get("ffmpeg") else "Chưa thấy ffmpeg trong PATH")
+        hub_url = collapse(self.cfg.get("hubUrl") or os.environ.get("GHIAM_HUB_URL") or "")
+        token = collapse(self.cfg.get("hubToken") or os.environ.get("GHIAM_TOKEN") or os.environ.get("CONTROL_TOKEN") or "")
+        if apply_updates and self.cfg.get("autoUpdate", True):
+            try:
+                check = check_update(self.root, hub_url=hub_url, token=token)
+                self.last_update = {"check": check, "at": _utc()}
+                if check.get("available") and check.get("clean"):
+                    self.note("Có bản mới — đang cập nhật tự động.")
+                    applied = apply_update(self.root, hub_url=hub_url, token=token)
+                    self.last_update = applied
+                    self.set_job("update", ok=bool(applied.get("ok")), detail=str(applied.get("reason") or applied.get("engine") or ""))
+                    if applied.get("updated"):
+                        self.restart_needed = True
+                        self.note("Đã cập nhật. Cần mở lại phần mềm.")
+                        return self.snapshot()
+                else:
+                    self.set_job("update", ok=True, detail="đã là bản mới nhất" if not check.get("available") else "chưa cập nhật tự động")
+            except Exception as exc:  # noqa: BLE001
+                self.set_job("update", ok=False, detail=str(exc)[:160])
+                self.note(f"Kiểm tra cập nhật lỗi: {exc}")
+        else:
+            self.set_job("update", ok=True, detail="bỏ qua lúc khởi động")
+        self.hub = connect_hub(hub_url, token) if hub_url else {"ok": False, "reason": "no_hub"}
+        self.set_job("hub", ok=bool(self.hub.get("ok")) or not hub_url, detail="đã nối hub" if self.hub.get("ok") else (str(self.hub.get("reason") or "chưa điền hubUrl")))
+        recordings = Path(str(self.cfg["_recordingsDir"]))
+        try:
+            ity = maybe_import_ity(recordings, self.cfg)
+            self.set_job("ity", ok=bool(ity.get("ok")), detail="bỏ qua" if ity.get("skipped") else str(ity.get("reason") or "đã tải ITY"))
+        except Exception as exc:  # noqa: BLE001
+            self.set_job("ity", ok=False, detail=str(exc)[:160])
+        self.run_cycle()
+        if open_browser or (self.cfg.get("openBrowser") and os.environ.get("PC_SOFTWARE_OPEN_BROWSER") != "0"):
+            self._open_pages()
+        return self.snapshot()
+
+    def run_cycle(self) -> dict[str, Any]:
+        if self.busy:
+            return {"ok": False, "reason": "busy"}
+        self.busy = True
+        try:
+            cfg = self.cfg or ensure_config(self.root)
+            self.cfg = cfg
+            self.pc = probe_pc()
+            recordings = Path(str(cfg["_recordingsDir"]))
+            output = Path(str(cfg["_outputDir"]))
+            if not self.pc.get("ffmpeg"):
+                self.set_job("analyze", ok=False, detail="Cần ffmpeg để phân tích ghi âm")
+                self.note("Bỏ qua phân tích vì chưa có ffmpeg.")
+            else:
+                self.note("Đang phân tích ghi âm trên PC.")
+                summary = run_lab(cfg, recordings_dir=recordings, output_dir=output)
+                self.last_summary = summary
+                n_new = int(summary.get("newRecordings") or 0)
+                n_all = int(summary.get("recordings") or 0)
+                self.set_job("analyze", ok=True, detail=f"{n_new} file mới, tổng {n_all}")
+            hub_url = collapse(cfg.get("hubUrl") or os.environ.get("GHIAM_HUB_URL") or "")
+            token = collapse(cfg.get("hubToken") or os.environ.get("GHIAM_TOKEN") or os.environ.get("CONTROL_TOKEN") or "")
+            if hub_url and cfg.get("syncToHub", True):
+                self.note("Đang đẩy kết quả lên VPS.")
+                pushed = sync_reports_to_hub(output, hub_url, token)
+                self.last_sync = pushed
+                self.set_job("sync", ok=not pushed.get("failed"), detail=json.dumps({k: pushed.get(k) for k in ("uploaded", "research", "renders", "failed") if k in pushed}, ensure_ascii=False))
+            else:
+                self.set_job("sync", ok=True, detail="chưa có hubUrl — lưu trên PC")
+            self.set_job("watch", ok=True, detail="đang theo dõi thư mục ghi âm")
+            self.set_job("desk", ok=True, detail=str(self.hub.get("desk") or "bàn local"))
+            self.note("Xong một vòng phân tích.")
+            return {"ok": True, "summary": self.last_summary, "sync": self.last_sync}
+        except Exception as exc:  # noqa: BLE001
+            self.set_job("analyze", ok=False, detail=str(exc)[:200])
+            self.note(f"Lỗi: {exc}")
+            return {"ok": False, "reason": str(exc)[:200]}
+        finally:
+            self.busy = False
+
+    def watch_loop(self, interval: float = 8.0) -> None:
+        self.watching = True
+        cfg = self.cfg or ensure_config(self.root)
+        recordings = Path(str(cfg["_recordingsDir"]))
+        seen = load_state(Path(str(cfg["_outputDir"])) / "state.json")
+        self.note("Theo dõi thư mục ghi âm mới.")
+        while not self.stop.is_set():
+            try:
+                fresh = scan_new_recordings(recordings, seen)
+                if fresh:
+                    self.note(f"Có {len(fresh)} file mới.")
+                    self.run_cycle()
+                    seen.update(str(item.get("sha256") or "") for item in fresh)
+            except Exception as exc:  # noqa: BLE001
+                self.note(f"Watcher lỗi: {exc}")
+            self.stop.wait(max(2.0, float(cfg.get("watchIntervalSec") or interval)))
+        self.watching = False
+
+    def start_background(self) -> None:
+        thread = threading.Thread(target=self.watch_loop, name="pc-watch", daemon=True)
+        thread.start()
+
+    def update_now(self, *, force: bool = True) -> dict[str, Any]:
+        cfg = self.cfg or ensure_config(self.root)
+        hub_url = collapse(cfg.get("hubUrl") or os.environ.get("GHIAM_HUB_URL") or "")
+        token = collapse(cfg.get("hubToken") or os.environ.get("GHIAM_TOKEN") or os.environ.get("CONTROL_TOKEN") or "")
+        self.note("Bấm cập nhật phiên bản mới nhất.")
+        applied = apply_update(self.root, hub_url=hub_url, token=token, force=force)
+        self.last_update = applied
+        self.set_job("update", ok=bool(applied.get("ok")), detail=str(applied.get("reason") or applied.get("engine") or "xong"))
+        if applied.get("updated"):
+            self.restart_needed = True
+            self.note("Đã cài bản mới. Mở lại phần mềm để dùng.")
+        elif applied.get("ok"):
+            self.note("Đang dùng bản mới nhất.")
+        else:
+            self.note(f"Cập nhật chưa xong: {applied.get('reason')}")
+        return applied
+
+    def _open_pages(self) -> None:
+        if os.environ.get("PC_SOFTWARE_OPEN_BROWSER") == "0":
+            return
+        port = int(self.cfg.get("pcPort") or 8103)
+        webbrowser.open(f"http://127.0.0.1:{port}/")
+        desk = str(self.hub.get("desk") or "")
+        if desk:
+            webbrowser.open(desk)
+
+    def stop_watch(self) -> None:
+        self.stop.set()
+
+
+SOFTWARE = PcSoftware()

@@ -186,6 +186,17 @@
       </div>
     </section>
 
+    <section id="pcSoftwareBox">
+      <h2>Phần mềm trên PC</h2>
+      <p class="muted" id="pcSoftStatus">Mở <b>MO-PHAN-MEM-PC.bat</b> trên máy Windows. Một lần mở là tự kết nối VPS, phân tích ghi âm, theo dõi file mới, đồng bộ kho giọng và kiểm tra bản mới.</p>
+      <div class="row">
+        <button type="button" class="primary" id="pcUpdateBtn">Cập nhật phiên bản mới nhất</button>
+        <button type="button" id="pcRunNowBtn">Phân tích ngay trên PC</button>
+        <a id="pcSoftLink" href="http://127.0.0.1:8103/" target="_blank" rel="noopener">Mở phần mềm PC</a>
+      </div>
+      <p class="status" id="pcSoftLog"></p>
+    </section>
+
     <section id="callSection" class="hidden">
       <h2>Cuộc gọi — <span id="callTarget"></span></h2>
       <div id="callPanel">
@@ -1609,6 +1620,65 @@
         document.getElementById("learnStatus").textContent = err.message;
       }
     });
+
+    const PC_SOFT = "http://127.0.0.1:8103";
+    async function pcSoftFetch(path, opts) {
+      const ctrl = new AbortController();
+      const timer = setTimeout(() => ctrl.abort(), 2500);
+      try {
+        const res = await fetch(PC_SOFT + path, { ...(opts || {}), signal: ctrl.signal });
+        const text = await res.text();
+        let data = {};
+        try { data = text ? JSON.parse(text) : {}; } catch (_e) { data = {}; }
+        if (!res.ok) throw new Error(data.reason || ("HTTP " + res.status));
+        return data;
+      } finally {
+        clearTimeout(timer);
+      }
+    }
+    async function refreshPcSoft() {
+      const st = document.getElementById("pcSoftStatus");
+      const log = document.getElementById("pcSoftLog");
+      try {
+        const data = await pcSoftFetch("/v1/pc/status");
+        st.textContent = "PC bản " + (data.version || "") + (data.watching ? " · đang theo dõi ghi âm" : "") + (data.hub && data.hub.ok ? " · đã nối VPS" : "");
+        log.textContent = data.restartNeeded
+          ? "Đã cập nhật. Mở lại MO-PHAN-MEM-PC.bat."
+          : ((data.log || []).slice(-1)[0] || "");
+      } catch (_e) {
+        st.textContent = "Chưa thấy phần mềm trên máy này. Double-click MO-PHAN-MEM-PC.bat — mọi việc chạy tự động.";
+      }
+    }
+    document.getElementById("pcUpdateBtn").addEventListener("click", async () => {
+      const log = document.getElementById("pcSoftLog");
+      log.textContent = "Đang cập nhật phiên bản mới nhất…";
+      try {
+        const done = await pcSoftFetch("/v1/pc/update", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ force: true }),
+        });
+        log.textContent = done.updated
+          ? "Đã cập nhật. Mở lại MO-PHAN-MEM-PC.bat."
+          : (done.ok ? "Đang dùng bản mới nhất." : ("Chưa cập nhật được: " + (done.reason || "")));
+        await refreshPcSoft();
+      } catch (_e) {
+        log.textContent = "Mở MO-PHAN-MEM-PC.bat trên PC này rồi bấm lại. Nút cập nhật nằm trong phần mềm đó.";
+      }
+    });
+    document.getElementById("pcRunNowBtn").addEventListener("click", async () => {
+      const log = document.getElementById("pcSoftLog");
+      log.textContent = "Đang bảo PC phân tích…";
+      try {
+        await pcSoftFetch("/v1/pc/run-now", { method: "POST", headers: { "Content-Type": "application/json" }, body: "{}" });
+        log.textContent = "Đã chạy một vòng phân tích trên PC.";
+        await refreshPcSoft();
+      } catch (_e) {
+        log.textContent = "Chưa thấy phần mềm PC. Mở MO-PHAN-MEM-PC.bat.";
+      }
+    });
+    refreshPcSoft();
+    setInterval(refreshPcSoft, 8000);
 
     loadSettings().then(refreshAll).catch((e) => {
       document.getElementById("shopStatus").textContent = "Lỗi tải trang: " + e.message;

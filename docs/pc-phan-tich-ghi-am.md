@@ -1,15 +1,15 @@
 # Phân tích ghi âm trên PC: thông số, kho giọng, lộ trình
 
-Tài liệu này liệt kê **mọi thông số** phần mềm đo được từ file ghi âm cuộc gọi chốt đơn, cách tính, chỗ lưu, và hướng phát triển thêm. File kết nối PC đọc tài liệu này rồi chạy phân tích bằng CPU/RAM/GPU của máy Windows.
+Tài liệu này liệt kê **mọi thông số** phần mềm đo được từ file ghi âm cuộc gọi chốt đơn, cách tính, chỗ lưu, và hướng phát triển thêm. Phần mềm PC (`MO-PHAN-MEM-PC.bat`) đọc tài liệu này rồi tự chạy phân tích bằng CPU/RAM/GPU của máy Windows.
 
 Phạm vi: bàn gọi `/ban`, ghi âm Zoiper / ITY, kho bài học và clip giọng nhân viên. Giá, khuyến mãi và địa chỉ vẫn do người vận hành quyết định. Câu nhân viên tự giảm giá không được đưa vào kho học.
 
 ## Cách PC dùng tài liệu này
 
-1. Người vận hành chạy `CHAY-PHAN-TICH-GHI-AM.bat` trên PC.
-2. PC đọc `pc-call-lab.json` (file kết nối).
-3. PC đo tài nguyên máy, chọn số luồng, rồi phân tích từng file.
-4. Kết quả lưu vào `data/pc-voice-lab/` để cuộc gọi sau phát lại giọng nhân viên và lấy bài học.
+1. Người vận hành mở `MO-PHAN-MEM-PC.bat` trên PC (một phần mềm, tự chạy hết).
+2. PC đọc `pc-call-lab.json` (file kết nối; tự tạo từ mẫu nếu chưa có).
+3. PC đo tài nguyên máy, chọn số luồng, phân tích ghi âm, theo dõi file mới và đồng bộ VPS.
+4. Kết quả lưu vào `data/pc-voice-lab/` và trên VPS để cuộc gọi sau phát lại giọng nhân viên.
 
 Chi tiết chạy máy nằm ở cuối tài liệu, sau phần thông số.
 
@@ -250,24 +250,37 @@ PC đã có pipeline: làm sạch audio, STT local kèm mốc từ, tách vai st
 4. Người vận hành duyệt bài học trên bàn gọi.
 5. Cuộc gọi sau: câu khớp thì phát WAV NV; gần khớp thì ghép clip (unit-select); chỗ trống mới TTS chỉnh cao độ theo hồ sơ NV. File render lưu trên VPS.
 
-## 5. Chạy trên PC
+## 5. Chạy trên PC — một phần mềm, mở là tự chạy
 
 Yêu cầu: Windows 10/11, Python 3.11+, ffmpeg trong PATH, repo đã clone.
 
-1. Copy `pc-call-lab.example.json` thành `pc-call-lab.json`.
-2. Sửa `recordingsDir` trỏ thư mục chứa WAV/MP3 (Zoiper hoặc file đã tải từ ITY). Đặt file `.txt` / `.vtt` cùng tên nếu có.
-3. Điền `hubUrl` (và `hubToken` nếu VPS có mã). Có `hubUrl` thì PC tự đẩy toàn bộ báo cáo, clip, cơ chế, file giọng đã tái tạo lên VPS — không phân tích lại trên server.
-4. Double-click `CHAY-PHAN-TICH-GHI-AM.bat`.
+**Chỉ cần double-click `MO-PHAN-MEM-PC.bat`.** Không cần chạy thêm file phân tích hay theo dõi.
 
-Hoặc PowerShell:
+Lần đầu phần mềm:
 
-```powershell
-powershell -ExecutionPolicy Bypass -File .\pc_agent\windows\Run-CallLab.ps1
-```
+1. Tạo `.venv` và cài `requirements.txt` nếu chưa có.
+2. Tạo `pc-call-lab.json` từ file mẫu nếu chưa có. Sửa `recordingsDir` và `hubUrl` khi cần.
+3. Mở giao diện tại `http://127.0.0.1:8103/` với nút **Cập nhật phiên bản mới nhất**.
+4. Tự kiểm tra ffmpeg, nối VPS hub, phân tích ghi âm, đẩy clip/báo cáo lên VPS, theo dõi thư mục file mới.
+5. Mở bàn gọi `/ban` trên trình duyệt nếu đã điền `hubUrl`.
+6. Đăng ký tác vụ Windows `GhiamCallDesk` để lần đăng nhập sau tự chạy.
 
-Lần đầu script tạo `.venv` nếu chưa có, cài `requirements.txt`, kiểm tra ffmpeg, rồi phân tích.
+Nút **Cập nhật phiên bản mới nhất** kéo bản mới từ git (`git pull --ff-only`) hoặc gói hub, giữ nguyên `pc-call-lab.json`, `data/`, `logs/`, `.env`. File `CHAY-PHAN-TICH-GHI-AM.bat` và `THEO-DOI-GHI-AM.bat` chỉ mở cùng phần mềm này.
 
-Không ghi mật khẩu ITY vào `pc-call-lab.json`. Nếu cần tải ghi âm ITY trên PC (mạng Việt Nam), đặt biến môi trường `ITY_USERNAME` / `ITY_PASSWORD` rồi bật `ityImport` trong file kết nối.
+`pc-call-lab.json` (tự điền nếu thiếu):
+
+| Khóa | Mặc định | Việc |
+| --- | --- | --- |
+| `recordingsDir` | `data/recordings-in` | Thư mục WAV/MP3 Zoiper hoặc ITY |
+| `hubUrl` / `hubToken` | trống | Địa chỉ VPS. Có thì tự đồng bộ, không phân tích lại trên server |
+| `autoUpdate` | `true` | Khi mở phần mềm, nếu git sạch và có bản mới thì kéo luôn |
+| `watchIntervalSec` | `8` | Nhịp quét file ghi âm mới |
+| `pcPort` | `8103` | Cổng giao diện phần mềm trên máy này |
+| `openBrowser` | `true` | Tự mở trình duyệt |
+| `syncToHub` | `true` | Đẩy báo cáo, clip, render lên VPS |
+| `ityImport` | `false` | Tải ITY khi có biến môi trường, không ghi mật khẩu vào JSON |
+
+Không ghi mật khẩu ITY vào `pc-call-lab.json`. Nếu cần tải ghi âm ITY trên PC (mạng Việt Nam), đặt `ITY_USERNAME` / `ITY_PASSWORD` rồi bật `ityImport`.
 
 Kết quả nằm trong `data/pc-voice-lab/`. Mở `bao-cao.html` hoặc `summary.json` để xem số file, điểm cuộc gọi, số clip giữ lại.
 
@@ -277,4 +290,4 @@ STT tùy chọn trên PC:
 .\.venv\Scripts\pip install faster-whisper
 ```
 
-Giữ `"stt": "auto"` trong `pc-call-lab.json`. Lần đầu model được tải về máy; các lần sau chạy offline.
+Hoặc đặt `GHIAM_INSTALL_VOICE=1` trước khi mở phần mềm để cài `requirements-voice.txt`. Giữ `"stt": "auto"` trong `pc-call-lab.json`. Lần đầu model được tải về máy; các lần sau chạy offline.
