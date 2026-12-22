@@ -30,6 +30,9 @@ from starlette.middleware.base import BaseHTTPMiddleware
 from control_plane import db
 from control_plane.delivery import (
     DANHBA_NAME,
+    GITHUB_PC_ARCHIVE,
+    GITHUB_PC_HTML,
+    GITHUB_PC_RAW,
     GITHUB_PC_ZIP,
     GITHUB_PC_ZIP_VERSIONED,
     HUB_PC_PAGE,
@@ -276,6 +279,9 @@ def pc_software_info() -> dict[str, Any]:
         "downloadName": pc_download_filename(version),
         "githubZip": GITHUB_PC_ZIP,
         "githubZipVersioned": GITHUB_PC_ZIP_VERSIONED,
+        "githubRaw": GITHUB_PC_RAW,
+        "githubArchive": GITHUB_PC_ARCHIVE,
+        "githubHtml": GITHUB_PC_HTML,
         "hubZip": HUB_PC_ZIP,
         "hubZipVi": HUB_PC_ZIP_VI,
         "hubPage": HUB_PC_PAGE,

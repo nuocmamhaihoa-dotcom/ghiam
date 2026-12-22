@@ -254,7 +254,7 @@ PC đã có pipeline: làm sạch audio, STT local kèm mốc từ, tách vai st
 
 Yêu cầu: Windows 10/11, Python 3.11+, ffmpeg trong PATH.
 
-**Tải gói đầy đủ trên PC (GitHub):** [ghiam-phan-mem-pc-0.4.0.zip](https://github.com/nuocmamhaihoa-dotcom/ghiam/raw/cursor/ai-goi-chot-don-ad8d/dist/ghiam-phan-mem-pc-0.4.0.zip) — link ổn định [ghiam-phan-mem-pc.zip](https://github.com/nuocmamhaihoa-dotcom/ghiam/raw/cursor/ai-goi-chot-don-ad8d/dist/ghiam-phan-mem-pc.zip).
+**Tải gói đầy đủ trên PC (GitHub):** mở [trang file zip](https://github.com/nuocmamhaihoa-dotcom/ghiam/blob/cursor/ai-goi-chot-don-ad8d/dist/ghiam-phan-mem-pc-0.4.0.zip) rồi bấm nút **mũi tên tải** (Download raw file). Không mở link `.zip` raw trên tab — trình duyệt sẽ trắng. Trang tự tải: [dist/tai.html](https://htmlpreview.github.io/?https://github.com/nuocmamhaihoa-dotcom/ghiam/blob/cursor/ai-goi-chot-don-ad8d/dist/tai.html).
 
 **Tải từ VPS hub:** [http://14.225.198.188:8088/tai/pc.zip](http://14.225.198.188:8088/tai/pc.zip) hoặc trang [http://14.225.198.188:8088/tai-pc](http://14.225.198.188:8088/tai-pc). Giải nén thư mục `ghiam-pc`, double-click `MO-PHAN-MEM-PC.bat`. Không cần git.
 

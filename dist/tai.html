@@ -1,0 +1,99 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Tải phần mềm PC — ghi âm chốt đơn</title>
+  <style>
+    :root { --font: -apple-system, "Segoe UI", system-ui, sans-serif; --accent: #0b6bcb; }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0; font-family: var(--font); font-size: 16px; color: #111; background: #f4f6f8;
+      padding: 1.2rem 1rem 2rem;
+    }
+    main { max-width: 640px; margin: 0 auto; }
+    h1 { font-size: 1.4rem; margin: 0 0 0.35rem; }
+    p { margin: 0 0 0.8rem; line-height: 1.45; color: #333; }
+    .card { background: #fff; border: 1px solid #dde3ea; border-radius: 12px; padding: 1rem 1.1rem; margin-bottom: 1rem; }
+    a.btn, button {
+      display: flex; align-items: center; justify-content: center;
+      width: 100%; min-height: 48px; margin: 0 0 0.55rem;
+      border: 0; border-radius: 12px; font-size: 16px; font-weight: 700;
+      text-decoration: none; color: #fff; background: var(--accent); cursor: pointer; font-family: inherit;
+    }
+    a.ghost, button.ghost { background: #fff; color: #111; border: 1px solid #dde3ea; }
+    .meta { color: #5c6570; font-size: 0.95rem; }
+    ol { margin: 0.2rem 0 1rem; padding-left: 1.2rem; }
+    li { margin: 0.4rem 0; }
+    .ok { color: #0b7a3b; font-weight: 650; }
+    .err { color: #b42318; }
+  </style>
+</head>
+<body>
+  <main>
+    <h1>Tải phần mềm kết nối PC</h1>
+    <p>Trang này tải file zip về máy. Không mở file .zip trên tab trình duyệt (sẽ trắng).</p>
+    <div class="card">
+      <p class="meta" id="status">Đang tải ghiam-phan-mem-pc-0.4.0.zip…</p>
+      <button type="button" id="download">Tải lại file zip</button>
+      <a class="btn ghost" id="githubPage" href="https://github.com/nuocmamhaihoa-dotcom/ghiam/blob/cursor/ai-goi-chot-don-ad8d/dist/ghiam-phan-mem-pc-0.4.0.zip">Mở trang GitHub rồi bấm mũi tên tải</a>
+      <a class="btn ghost" href="https://github.com/nuocmamhaihoa-dotcom/ghiam/archive/refs/heads/cursor/ai-goi-chot-don-ad8d.zip">Tải cả mã nguồn (tự lưu file)</a>
+    </div>
+    <ol>
+      <li>Giải nén zip, mở thư mục <b>ghiam-pc</b>.</li>
+      <li>Cài Python 3.11+ (tick Add python.exe to PATH) và ffmpeg.</li>
+      <li>Double-click <b>MO-PHAN-MEM-PC.bat</b>.</li>
+      <li>Trong <code>pc-call-lab.json</code> điền hubUrl = <b>http://14.225.198.188:8088</b></li>
+      <li>Giao diện máy: <b>http://127.0.0.1:8103/</b></li>
+    </ol>
+  </main>
+  <script>
+    const NAME = "ghiam-phan-mem-pc-0.4.0.zip";
+    const RAW = [
+      "https://raw.githubusercontent.com/nuocmamhaihoa-dotcom/ghiam/cursor/ai-goi-chot-don-ad8d/dist/ghiam-phan-mem-pc-0.4.0.zip",
+      "https://cdn.jsdelivr.net/gh/nuocmamhaihoa-dotcom/ghiam@cursor/ai-goi-chot-don-ad8d/dist/ghiam-phan-mem-pc-0.4.0.zip",
+      new URL("ghiam-phan-mem-pc-0.4.0.zip", location.href).href
+    ];
+    const statusEl = document.getElementById("status");
+    async function saveZip() {
+      statusEl.className = "meta";
+      statusEl.textContent = "Đang tải " + NAME + "…";
+      let lastErr = "không tải được";
+      for (const url of RAW) {
+        try {
+          const res = await fetch(url, { cache: "no-store" });
+          if (!res.ok) {
+            lastErr = "HTTP " + res.status;
+            continue;
+          }
+          const blob = await res.blob();
+          if (blob.size < 1000) {
+            lastErr = "file rỗng";
+            continue;
+          }
+          const href = URL.createObjectURL(blob);
+          const a = document.createElement("a");
+          a.href = href;
+          a.download = NAME;
+          document.body.appendChild(a);
+          a.click();
+          a.remove();
+          URL.revokeObjectURL(href);
+          statusEl.className = "meta ok";
+          statusEl.textContent = "Đã lưu " + NAME + " (" + Math.round(blob.size / 1024) + " KB). Mở thư mục Tải xuống trên máy.";
+          return;
+        } catch (err) {
+          lastErr = String(err && err.message ? err.message : err);
+        }
+      }
+      statusEl.className = "meta err";
+      statusEl.textContent = "Chưa tải được (" + lastErr + "). Bấm «Mở trang GitHub rồi bấm mũi tên tải».";
+    }
+    document.getElementById("download").addEventListener("click", function (ev) {
+      ev.preventDefault();
+      saveZip();
+    });
+    saveZip();
+  </script>
+</body>
+</html>

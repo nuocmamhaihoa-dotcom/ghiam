@@ -30,18 +30,21 @@
     ol { margin: 0.2rem 0 1rem; padding-left: 1.2rem; }
     li { margin: 0.4rem 0; }
     .meta { color: #5c6570; font-size: 0.95rem; }
+    .ok { color: #0b7a3b; font-weight: 650; }
+    .err { color: #b42318; }
     .card { background: #fff; border: 1px solid #dde3ea; border-radius: 12px; padding: 1rem 1.1rem; margin-bottom: 1rem; }
   </style>
 </head>
 <body>
   <main>
     <h1>Tải phần mềm kết nối PC</h1>
-    <p>Gói zip đầy đủ cho Windows: mở là tự kết nối VPS, tải ghi âm về ổ đĩa, phân tích và cập nhật bản mới. Không cần git.</p>
+    <p>Gói zip đầy đủ cho Windows. Bấm nút xanh để lưu file — không mở link .zip trên tab (trang sẽ trắng).</p>
     <div class="card">
-      <p class="url" id="zipUrl">http://14.225.198.188:8088/tai/pc.zip</p>
-      <a class="btn" id="download" href="/tai/pc.zip">Tải phần mềm PC (zip đầy đủ)</a>
-      <a class="btn ghost" id="githubZip" href="https://github.com/nuocmamhaihoa-dotcom/ghiam/raw/cursor/ai-goi-chot-don-ad8d/dist/ghiam-phan-mem-pc-0.4.0.zip">Tải từ GitHub (nếu VPS chưa có bản này)</a>
-      <button class="ghost" id="copyUrl" type="button">Sao chép link tải</button>
+      <p class="url" id="zipUrl">https://github.com/nuocmamhaihoa-dotcom/ghiam/blob/cursor/ai-goi-chot-don-ad8d/dist/ghiam-phan-mem-pc-0.4.0.zip</p>
+      <button type="button" id="download">Tải phần mềm PC (zip đầy đủ)</button>
+      <a class="btn ghost" id="githubZip" href="https://github.com/nuocmamhaihoa-dotcom/ghiam/blob/cursor/ai-goi-chot-don-ad8d/dist/ghiam-phan-mem-pc-0.4.0.zip">Mở GitHub rồi bấm mũi tên tải</a>
+      <a class="btn ghost" href="https://github.com/nuocmamhaihoa-dotcom/ghiam/archive/refs/heads/cursor/ai-goi-chot-don-ad8d.zip">Tải cả mã nguồn</a>
+      <button class="ghost" id="copyUrl" type="button">Sao chép link trang tải</button>
       <p class="meta" id="metaLine">Đang lấy thông tin gói…</p>
     </div>
     <h2>Cài trên Windows</h2>
@@ -49,38 +52,85 @@
       <li>Giải nén zip, mở thư mục <b>ghiam-pc</b>.</li>
       <li>Cài Python 3.11+ (tick Add python.exe to PATH) và ffmpeg.</li>
       <li>Double-click <b>MO-PHAN-MEM-PC.bat</b>. Một lần mở là đủ.</li>
-      <li>Điền <b>hubUrl</b> trong <code>pc-call-lab.json</code> bằng địa chỉ VPS (trang bàn gọi).</li>
+      <li>Điền <b>hubUrl</b> trong <code>pc-call-lab.json</code> = <b>http://14.225.198.188:8088</b></li>
       <li>Giao diện máy: <b>http://127.0.0.1:8103/</b></li>
     </ol>
     <p class="meta">Gói không chứa mật khẩu, token hay file ghi âm. Tài khoản ITY đặt biến môi trường trên máy Windows, không ghi vào JSON.</p>
     <a class="btn ghost" href="/">Mở bàn gọi chốt đơn</a>
   </main>
   <script>
-    const zipPath = "/tai/pc.zip";
-    const zipUrl = location.origin + zipPath;
-    document.getElementById("zipUrl").textContent = zipUrl;
-    document.getElementById("download").href = zipPath;
+    const NAME = "ghiam-phan-mem-pc-0.4.0.zip";
+    const blobPage = "https://github.com/nuocmamhaihoa-dotcom/ghiam/blob/cursor/ai-goi-chot-don-ad8d/dist/ghiam-phan-mem-pc-0.4.0.zip";
+    const sources = [
+      "/tai/pc.zip",
+      "https://raw.githubusercontent.com/nuocmamhaihoa-dotcom/ghiam/cursor/ai-goi-chot-don-ad8d/dist/ghiam-phan-mem-pc-0.4.0.zip",
+      "https://cdn.jsdelivr.net/gh/nuocmamhaihoa-dotcom/ghiam@cursor/ai-goi-chot-don-ad8d/dist/ghiam-phan-mem-pc-0.4.0.zip"
+    ];
+    const zipUrlEl = document.getElementById("zipUrl");
+    const metaLine = document.getElementById("metaLine");
+    zipUrlEl.textContent = blobPage;
+
+    async function saveZip() {
+      metaLine.className = "meta";
+      metaLine.textContent = "Đang tải " + NAME + "…";
+      let lastErr = "không tải được";
+      for (const url of sources) {
+        try {
+          const res = await fetch(url, { cache: "no-store" });
+          if (!res.ok) {
+            lastErr = url + " → " + res.status;
+            continue;
+          }
+          const blob = await res.blob();
+          if (blob.size < 1000) {
+            lastErr = "file rỗng";
+            continue;
+          }
+          const href = URL.createObjectURL(blob);
+          const a = document.createElement("a");
+          a.href = href;
+          a.download = NAME;
+          document.body.appendChild(a);
+          a.click();
+          a.remove();
+          URL.revokeObjectURL(href);
+          metaLine.className = "meta ok";
+          metaLine.textContent = "Đã lưu " + NAME + " (" + Math.round(blob.size / 1024).toLocaleString("vi-VN") + " KB). Mở thư mục Tải xuống.";
+          return;
+        } catch (err) {
+          lastErr = String(err && err.message ? err.message : err);
+        }
+      }
+      metaLine.className = "meta err";
+      metaLine.textContent = "Chưa tải được. Bấm «Mở GitHub rồi bấm mũi tên tải». (" + lastErr + ")";
+    }
+
+    document.getElementById("download").addEventListener("click", function (ev) {
+      ev.preventDefault();
+      saveZip();
+    });
     document.getElementById("copyUrl").addEventListener("click", async () => {
       const button = document.getElementById("copyUrl");
       try {
-        await navigator.clipboard.writeText(zipUrl);
-        button.textContent = "Đã sao chép link tải";
+        await navigator.clipboard.writeText(blobPage);
+        button.textContent = "Đã sao chép link trang GitHub";
       } catch (_err) {
-        button.textContent = zipUrl;
+        button.textContent = blobPage;
       }
     });
     fetch("/v1/pc/software").then((res) => res.json()).then((data) => {
       const pkg = data.package || {};
       const kb = pkg.bytes ? Math.max(1, Math.round(pkg.bytes / 1024)) : 0;
       const sha = (pkg.sha256 || "").slice(0, 12);
-      document.getElementById("metaLine").textContent =
-        "Bản " + (data.version || "") +
-        (kb ? " · " + kb.toLocaleString("vi-VN") + " KB" : "") +
-        (sha ? " · SHA-256 " + sha + "…" : "") +
-        " · " + (pkg.name || "ghiam-phan-mem-pc.zip");
-    }).catch(() => {
-      document.getElementById("metaLine").textContent = "Bấm nút tải để lấy gói zip.";
-    });
+      if (!metaLine.textContent.startsWith("Đã lưu") && !metaLine.textContent.startsWith("Đang tải")) {
+        metaLine.textContent =
+          "Bản " + (data.version || "") +
+          (kb ? " · " + kb.toLocaleString("vi-VN") + " KB" : "") +
+          (sha ? " · SHA-256 " + sha + "…" : "") +
+          " · " + (pkg.name || NAME);
+      }
+    }).catch(() => {});
+    saveZip();
   </script>
 </body>
 </html>

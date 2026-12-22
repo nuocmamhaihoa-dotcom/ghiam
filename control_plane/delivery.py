@@ -105,12 +105,25 @@ PC_PATH = "/tai/pc.zip"
 PC_PATH_VI = "/tai/phan-mem-pc.zip"
 PC_PAGE = "/tai-pc"
 GITHUB_PC_ZIP = (
-    "https://github.com/nuocmamhaihoa-dotcom/ghiam/raw/"
+    "https://github.com/nuocmamhaihoa-dotcom/ghiam/blob/"
     "cursor/ai-goi-chot-don-ad8d/dist/ghiam-phan-mem-pc.zip"
 )
 GITHUB_PC_ZIP_VERSIONED = (
-    "https://github.com/nuocmamhaihoa-dotcom/ghiam/raw/"
+    "https://github.com/nuocmamhaihoa-dotcom/ghiam/blob/"
     "cursor/ai-goi-chot-don-ad8d/dist/ghiam-phan-mem-pc-0.4.0.zip"
+)
+GITHUB_PC_RAW = (
+    "https://raw.githubusercontent.com/nuocmamhaihoa-dotcom/ghiam/"
+    "cursor/ai-goi-chot-don-ad8d/dist/ghiam-phan-mem-pc-0.4.0.zip"
+)
+GITHUB_PC_ARCHIVE = (
+    "https://github.com/nuocmamhaihoa-dotcom/ghiam/archive/refs/heads/"
+    "cursor/ai-goi-chot-don-ad8d.zip"
+)
+GITHUB_PC_HTML = (
+    "https://htmlpreview.github.io/?"
+    "https://github.com/nuocmamhaihoa-dotcom/ghiam/blob/"
+    "cursor/ai-goi-chot-don-ad8d/dist/tai.html"
 )
 HUB_PC_ZIP = "http://14.225.198.188:8088/tai/pc.zip"
 HUB_PC_PAGE = "http://14.225.198.188:8088/tai-pc"
@@ -171,10 +184,13 @@ _PC_SKIP_FILE = {
 _PC_SKIP_SUFFIX = {".pyc", ".pyo", ".db", ".log", ".part"}
 _PC_GUIDE = """Phần mềm PC ghi âm — chốt đơn
 
-Tải trên PC (GitHub, bấm được ngay):
-https://github.com/nuocmamhaihoa-dotcom/ghiam/raw/cursor/ai-goi-chot-don-ad8d/dist/ghiam-phan-mem-pc-0.4.0.zip
-Link ổn định cùng file:
-https://github.com/nuocmamhaihoa-dotcom/ghiam/raw/cursor/ai-goi-chot-don-ad8d/dist/ghiam-phan-mem-pc.zip
+Tải trên PC — mở trang GitHub rồi bấm nút mũi tên (Download raw file).
+Không mở link .zip raw trên tab: trình duyệt sẽ trắng.
+https://github.com/nuocmamhaihoa-dotcom/ghiam/blob/cursor/ai-goi-chot-don-ad8d/dist/ghiam-phan-mem-pc-0.4.0.zip
+Trang tự tải (HTML):
+https://htmlpreview.github.io/?https://github.com/nuocmamhaihoa-dotcom/ghiam/blob/cursor/ai-goi-chot-don-ad8d/dist/tai.html
+Tải cả mã nguồn (trình duyệt tự lưu file):
+https://github.com/nuocmamhaihoa-dotcom/ghiam/archive/refs/heads/cursor/ai-goi-chot-don-ad8d.zip
 
 Tải trên VPS hub:
 http://14.225.198.188:8088/tai/pc.zip

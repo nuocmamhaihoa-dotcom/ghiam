@@ -76,8 +76,9 @@ class PcPackageTests(unittest.TestCase):
             page = client.get("/tai-pc")
             self.assertEqual(page.status_code, 200, page.text)
             self.assertIn("Tải phần mềm PC (zip đầy đủ)", page.text)
-            self.assertIn('href="/tai/pc.zip"', page.text)
-            self.assertIn("github.com/nuocmamhaihoa-dotcom/ghiam/raw/", page.text)
+            self.assertIn("/tai/pc.zip", page.text)
+            self.assertIn("github.com/nuocmamhaihoa-dotcom/ghiam/blob/", page.text)
+            self.assertIn("mũi tên tải", page.text)
             self.assertIn("MO-PHAN-MEM-PC.bat", page.text)
 
             tai = client.get("/tai")
@@ -113,7 +114,8 @@ class PcPackageTests(unittest.TestCase):
                 self.assertIn("/tai/pc.zip", guide)
                 self.assertIn("MO-PHAN-MEM-PC.bat", guide)
                 self.assertIn("không chứa mật khẩu", guide)
-                self.assertIn("github.com/nuocmamhaihoa-dotcom/ghiam/raw/", guide)
+                self.assertIn("github.com/nuocmamhaihoa-dotcom/ghiam/blob/", guide)
+                self.assertIn("mũi tên", guide)
                 self.assertIn("14.225.198.188:8088/tai/pc.zip", guide)
 
             alias = client.get(PC_PATH_VI)

@@ -1,27 +1,19 @@
 Link tải phần mềm PC — ghi âm chốt đơn (bản 0.4.0)
 
-Bấm link này trên trình duyệt Windows để tải zip:
-https://github.com/nuocmamhaihoa-dotcom/ghiam/raw/cursor/ai-goi-chot-don-ad8d/dist/ghiam-phan-mem-pc-0.4.0.zip
+KHÔNG mở link .zip raw trên tab trình duyệt (trang sẽ trắng).
+Mở trang GitHub này rồi bấm nút mũi tên tải (Download raw file) bên phải:
+https://github.com/nuocmamhaihoa-dotcom/ghiam/blob/cursor/ai-goi-chot-don-ad8d/dist/ghiam-phan-mem-pc-0.4.0.zip
 
-Link ổn định (cùng file, không đổi tên):
-https://github.com/nuocmamhaihoa-dotcom/ghiam/raw/cursor/ai-goi-chot-don-ad8d/dist/ghiam-phan-mem-pc.zip
+Trang HTML tự lưu file zip (không trắng):
+https://htmlpreview.github.io/?https://github.com/nuocmamhaihoa-dotcom/ghiam/blob/cursor/ai-goi-chot-don-ad8d/dist/tai.html
 
-Nếu GitHub mở trang xem file thay vì tải, bấm nút Download trên trang, hoặc dùng:
-https://github.com/nuocmamhaihoa-dotcom/ghiam/blob/cursor/ai-goi-chot-don-ad8d/dist/ghiam-phan-mem-pc-0.4.0.zip?raw=true
-
-Toàn bộ mã nguồn (không phải gói mỏng):
+Tải cả mã nguồn — trình duyệt tự lưu file:
 https://github.com/nuocmamhaihoa-dotcom/ghiam/archive/refs/heads/cursor/ai-goi-chot-don-ad8d.zip
 
-Trên VPS hub (sau khi máy chủ đã cập nhật bản 0.4.0):
-http://14.225.198.188:8088/tai/pc.zip
-http://14.225.198.188:8088/tai-pc
-http://14.225.198.188:8088/tai/phan-mem-pc.zip
-Bàn gọi: http://14.225.198.188:8088/
-
-Cách cài trên PC Windows:
-1. Tải zip, giải nén, mở thư mục ghiam-pc.
-2. Cài Python 3.11+ từ https://www.python.org/downloads/ — tick Add python.exe to PATH.
-3. Cài ffmpeg và thêm vào PATH.
+Cài trên PC Windows:
+1. Giải nén zip, mở thư mục ghiam-pc.
+2. Cài Python 3.11+ — tick Add python.exe to PATH.
+3. Cài ffmpeg.
 4. Double-click MO-PHAN-MEM-PC.bat.
-5. Mở pc-call-lab.json, điền hubUrl = http://14.225.198.188:8088
+5. pc-call-lab.json: hubUrl = http://14.225.198.188:8088
 6. Giao diện máy: http://127.0.0.1:8103/
