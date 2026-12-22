@@ -5,6 +5,7 @@ from __future__ import annotations
 import importlib.util
 import json
 import os
+import re
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Callable
@@ -428,6 +429,34 @@ def lab_dashboard(
     return dashboard
 
 
+def resolve_hub_token(hub_url: str, token: str = "") -> str:
+    """Lấy mã trang bàn gọi nếu PC chưa lưu hubToken. Mã này đã có trên trang /ban."""
+    saved = collapse(token)
+    if saved:
+        return saved
+    hub = collapse(hub_url).rstrip("/")
+    if not hub:
+        return ""
+    try:
+        with httpx.Client(timeout=20.0, follow_redirects=True) as client:
+            for path in ("/", "/goi", "/ban"):
+                try:
+                    resp = client.get(f"{hub}{path}")
+                    if resp.status_code != 200:
+                        continue
+                    html = resp.text
+                except Exception:  # noqa: BLE001
+                    continue
+                match = re.search(r'const TOKEN = "([^"]+)"', html) or re.search(
+                    r'var serverToken = "([^"]+)"', html
+                )
+                if match and match.group(1):
+                    return match.group(1)
+    except Exception:  # noqa: BLE001
+        return ""
+    return ""
+
+
 def download_from_hub(
     folder: Path,
     hub_url: str,
@@ -788,6 +817,7 @@ def ingest_recordings(
         state["ity"]["reason"] = "Chưa lưu tài khoản ITY — mở tab Kết nối để điền"
 
     hub = collapse(hub_url)
+    token = resolve_hub_token(hub, token)
     if hub:
         state["sources"].append("hub")
         state["source"] = "hub"

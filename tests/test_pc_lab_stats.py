@@ -10,6 +10,7 @@ from unittest.mock import patch
 
 from control_plane.pc_lab_stats import (
     download_from_hub,
+    resolve_hub_token,
     format_bytes,
     ingest_recordings,
     inventory_disk,
@@ -186,6 +187,28 @@ class PcLabStatsTests(unittest.TestCase):
             cfg = ensure_config(root)
             self.assertTrue(cfg.get("autoDownload"))
             self.assertEqual(int(cfg.get("downloadIntervalSec") or 0), 300)
+
+    def test_resolve_hub_token_reads_desk_page(self) -> None:
+        class FakeResponse:
+            status_code = 200
+            text = 'const TOKEN = "page-token-demo";'
+
+        class FakeClient:
+            def __init__(self, *args, **kwargs) -> None:
+                return None
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *args) -> None:
+                return None
+
+            def get(self, url: str) -> FakeResponse:
+                return FakeResponse()
+
+        with patch("control_plane.pc_lab_stats.httpx.Client", FakeClient):
+            self.assertEqual(resolve_hub_token("http://hub.test", ""), "page-token-demo")
+            self.assertEqual(resolve_hub_token("http://hub.test", "saved"), "saved")
 
 
 if __name__ == "__main__":

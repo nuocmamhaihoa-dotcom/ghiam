@@ -1,4 +1,4 @@
-Bộ cài Windows — phần mềm PC ghi âm chốt đơn (bản 0.6.6)
+Bộ cài Windows — phần mềm PC ghi âm chốt đơn (bản 0.6.7)
 
 Tải trên VPS:
 http://14.225.198.188:8088/tai/pc.exe
@@ -8,6 +8,6 @@ http://14.225.198.188:8088/tai-pc
 Cách cài:
 1. Chạy ghiam-phan-mem-pc-setup.exe. SmartScreen: Keep / Run anyway.
 2. Mở shortcut Phan mem PC ghi am.
-3. Tab Kết nối: lưu hai tài khoản ITY rồi bấm Tải ghi âm ngay.
-4. File WAV lưu vào data\recordings-in rồi được phân tích trên PC.
-5. Cuộc gọi ITY trả file trống (chỉ 44 byte, không có tiếng) được bỏ qua, không tính là lỗi tải.
+3. Phần mềm tự lấy mã trang bàn gọi và kéo file ghi âm từ VPS về data\recordings-in.
+4. Nếu muốn tải thẳng từ ITY: tab Kết nối lưu hai tài khoản rồi bấm Tải ghi âm ngay.
+5. File WAV được phân tích trên PC. Cuộc gọi ITY trả file trống được bỏ qua.
