@@ -158,6 +158,7 @@ def inventory_disk(recordings_dir: Path, output_dir: Path, reports: list[dict[st
     analyzed_on_disk = 0
     total_bytes = 0
     fresh_index: dict[str, Any] = dict(index)
+    disk_files: list[dict[str, Any]] = []
     for path in files:
         suffix = path.suffix.lower()
         by_ext[suffix] = int(by_ext.get(suffix) or 0) + 1
@@ -182,6 +183,18 @@ def inventory_disk(recordings_dir: Path, output_dir: Path, reports: list[dict[st
             analyzed_on_disk += 1
         else:
             pending += 1
+        disk_files.append(
+            {
+                "name": path.name,
+                "ext": suffix,
+                "size": int(stat.st_size),
+                "sizeLabel": format_bytes(stat.st_size),
+                "mtime": int(stat.st_mtime),
+                "analyzed": matched,
+                "pending": not matched,
+            }
+        )
+    disk_files.sort(key=lambda item: -int(item.get("mtime") or 0))
     if files:
         _save_index(output_dir, fresh_index)
     return {
@@ -191,6 +204,7 @@ def inventory_disk(recordings_dir: Path, output_dir: Path, reports: list[dict[st
         "byExt": by_ext,
         "filesPending": pending,
         "filesAnalyzedOnDisk": analyzed_on_disk,
+        "diskFiles": disk_files[:200],
     }
 
 
@@ -340,8 +354,9 @@ def lab_dashboard(
             if line and line not in seen_lines and len(sample_lines) < 8:
                 seen_lines.add(line)
                 sample_lines.append(line[:180])
-    files_analyzed = len(reports)
+    files_analyzed = int(inventory.get("filesAnalyzedOnDisk") or 0)
     files_pending = int(inventory.get("filesPending") or 0)
+    reports_count = len(reports)
     duration_total = round(sum(durations), 1)
     download_info = download if isinstance(download, dict) else {}
     dashboard = {
@@ -356,9 +371,10 @@ def lab_dashboard(
         "filesFailedSession": int(download_info.get("failed") or 0),
         "bytesDownloadedSession": int(download_info.get("bytes") or 0),
         "filesAnalyzed": files_analyzed,
+        "reportsCount": reports_count,
         "filesPending": files_pending,
         "filesReady": ready,
-        "filesNeedsReview": max(0, files_analyzed - ready),
+        "filesNeedsReview": max(0, reports_count - ready),
         "avgQuality": float(summary.get("avgQuality") or _avg(quality_scores)),
         "avgCallScore": float(summary.get("avgCallScore") or _avg(call_scores)),
         "medianQuality": _median(quality_scores),
@@ -397,6 +413,7 @@ def lab_dashboard(
             "outcomes": dict(sorted(outcomes.items(), key=lambda item: (-item[1], item[0]))),
         },
         "recent": [_file_row(report) for report in reports[-max(1, int(recent_limit)) :][::-1]] if reports else [],
+        "diskFiles": inventory.get("diskFiles") or [],
         "download": {
             "running": bool(download_info.get("running")),
             "phase": download_info.get("phase") or "idle",
@@ -589,6 +606,131 @@ def _merge_source(target: dict[str, Any], incoming: dict[str, Any]) -> None:
         target["reason"] = str(incoming.get("reason") or "")
     if incoming.get("current"):
         target["current"] = incoming.get("current")
+
+
+def software_verdict(
+    *,
+    lab: dict[str, Any] | None = None,
+    download: dict[str, Any] | None = None,
+    pc: dict[str, Any] | None = None,
+    hub: dict[str, Any] | None = None,
+    ity: dict[str, Any] | None = None,
+    busy: bool = False,
+    watching: bool = False,
+) -> dict[str, Any]:
+    """Tóm tắt đã tải / đã phân tích chưa, và việc cần làm tiếp."""
+    info = lab if isinstance(lab, dict) else {}
+    dl = download if isinstance(download, dict) else {}
+    machine = pc if isinstance(pc, dict) else {}
+    remote = hub if isinstance(hub, dict) else {}
+    accounts = ity if isinstance(ity, dict) else {}
+    files = int(info.get("filesOnDisk") or 0)
+    analyzed = int(info.get("filesAnalyzed") or 0)
+    pending = int(info.get("filesPending") or 0)
+    downloaded = int(info.get("filesDownloadedSession") or dl.get("downloaded") or 0)
+    skipped = int(info.get("filesSkippedSession") or dl.get("skipped") or 0)
+    failed = int(info.get("filesFailedSession") or dl.get("failed") or 0)
+    ffmpeg = bool(machine.get("ffmpeg"))
+    ity_ok = bool(accounts.get("configured"))
+    hub_ok = bool(remote.get("ok"))
+    next_action = "refresh"
+    next_label = "Làm mới"
+
+    if bool(dl.get("running")):
+        current = collapse(dl.get("current") or "")
+        source = collapse(dl.get("source") or "")
+        detail = "Đang tải về ổ đĩa" + (f" từ {source}" if source else "")
+        if current:
+            detail += f" · {current}"
+        return {
+            "state": "downloading",
+            "tone": "warn",
+            "title": "Đang tải ghi âm về PC",
+            "detail": detail,
+            "downloaded": True,
+            "analyzed": analyzed > 0,
+            "nextAction": "wait",
+            "nextLabel": "Đợi tải xong",
+        }
+    if busy:
+        return {
+            "state": "analyzing",
+            "tone": "warn",
+            "title": "Đang phân tích ghi âm",
+            "detail": f"Trên đĩa {files} file · đã phân tích {analyzed} · chờ {pending}.",
+            "downloaded": files > 0,
+            "analyzed": analyzed > 0,
+            "nextAction": "wait",
+            "nextLabel": "Đợi phân tích",
+        }
+    if files == 0:
+        bits: list[str] = ["Ổ đĩa chưa có file WAV."]
+        if not ity_ok:
+            bits.append("Chưa đặt ITY_USERNAME / ITY_PASSWORD trên máy.")
+            next_action = "ity"
+            next_label = "Cần tài khoản ITY"
+        if not hub_ok:
+            bits.append("VPS chưa cho kéo kho ghi âm (hub cũ hoặc chưa nối).")
+        if ity_ok or hub_ok:
+            next_action = "download"
+            next_label = "Tải ghi âm ngay"
+        return {
+            "state": "empty",
+            "tone": "warn",
+            "title": "Chưa tải được ghi âm",
+            "detail": " ".join(bits),
+            "downloaded": False,
+            "analyzed": False,
+            "nextAction": next_action,
+            "nextLabel": next_label,
+        }
+    if pending and not ffmpeg:
+        return {
+            "state": "need_ffmpeg",
+            "tone": "bad",
+            "title": "Đã tải nhưng chưa phân tích được",
+            "detail": f"Có {files} file trên đĩa, còn {pending} chưa phân tích vì chưa có ffmpeg trong PATH.",
+            "downloaded": True,
+            "analyzed": analyzed > 0,
+            "nextAction": "ffmpeg",
+            "nextLabel": "Cần cài ffmpeg",
+        }
+    if pending:
+        return {
+            "state": "pending",
+            "tone": "warn",
+            "title": "Đã tải, còn file chưa phân tích",
+            "detail": f"{files} file trên đĩa · đã phân tích {analyzed} · chờ {pending}. Bấm Phân tích ngay.",
+            "downloaded": True,
+            "analyzed": analyzed > 0,
+            "nextAction": "analyze",
+            "nextLabel": "Phân tích ngay",
+        }
+    if analyzed:
+        extra = f" · phiên này tải mới {downloaded}, đã có {skipped}" if downloaded or skipped else ""
+        if failed:
+            extra += f", lỗi {failed}"
+        watch = " Máy đang theo dõi file mới." if watching else ""
+        return {
+            "state": "ready",
+            "tone": "ok",
+            "title": f"Đã tải và phân tích {analyzed} file",
+            "detail": f"{files} file trên đĩa, {info.get('bytesOnDiskLabel') or '0 B'}.{extra}{watch}",
+            "downloaded": True,
+            "analyzed": True,
+            "nextAction": "download",
+            "nextLabel": "Tải thêm ghi âm",
+        }
+    return {
+        "state": "idle",
+        "tone": "",
+        "title": "Phần mềm đang chạy",
+        "detail": f"{files} file trên đĩa · đã phân tích {analyzed}.",
+        "downloaded": files > 0,
+        "analyzed": analyzed > 0,
+        "nextAction": next_action,
+        "nextLabel": next_label,
+    }
 
 
 def ingest_recordings(

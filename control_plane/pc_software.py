@@ -18,12 +18,14 @@ from typing import Any
 import httpx
 
 from control_plane.customers import collapse
+from control_plane.delivery import GITHUB_PC_ZIP_RAW, GITHUB_VERSION_RAW
 from control_plane.pc_lab_stats import (
     empty_download,
     format_bytes,
     has_ity_credentials,
     ingest_recordings,
     lab_dashboard,
+    software_verdict,
 )
 from control_plane.pc_voice_lab import (
     load_config,
@@ -91,6 +93,15 @@ def version_ahead(remote: str, local: str) -> bool:
 
 def software_jobs() -> list[dict[str, Any]]:
     return [{**item, "automatic": True} for item in AUTO_JOBS]
+
+
+def _ity_account_count() -> list[tuple[str, str]]:
+    try:
+        from control_plane.pc_lab_stats import _ity_accounts
+
+        return list(_ity_accounts() or [])
+    except Exception:  # noqa: BLE001
+        return []
 
 
 def _utc() -> str:
@@ -231,6 +242,19 @@ def check_update(
             result["available"] = True
             result["remoteVersion"] = collapse(_run(["git", "show", f"{remote_ref}:VERSION"], cwd=base).stdout) or local
             return _store()
+    try:
+        gh = httpx.get(GITHUB_VERSION_RAW, timeout=8.0, follow_redirects=True)
+        if gh.status_code < 400:
+            remote_gh = collapse((gh.text or "").splitlines()[0] if gh.text else "")
+            if remote_gh and version_ahead(remote_gh, local):
+                result["available"] = True
+                result["remoteVersion"] = remote_gh
+                result["source"] = "github"
+                result["manifest"] = {"packageUrl": GITHUB_PC_ZIP_RAW, "downloadPage": "/tai-pc"}
+                return _store()
+    except Exception as exc:  # noqa: BLE001
+        if not result["reason"]:
+            result["reason"] = str(exc)[:160]
     hub = connect_hub(hub_url, token) if hub_url else {"ok": False}
     remote_ver = str(hub.get("version") or "")
     if remote_ver and version_ahead(remote_ver, local):
@@ -387,19 +411,26 @@ def apply_update(
 ) -> dict[str, Any]:
     base = root or ROOT
     check = check_update(base, hub_url=hub_url, token=token, skip_cache=True)
-    if not check.get("available") and not force:
+    if not check.get("available"):
         return {"ok": True, "updated": False, "reason": "already_latest", "check": check}
-    if check.get("source") == "git" or git_info(base).get("ok"):
+    if check.get("source") == "git" and git_info(base).get("ok"):
         if not check.get("clean") and not force:
             return {"ok": False, "updated": False, "reason": "working_tree_dirty", "check": check}
         pulled = apply_git_update(base)
         return {**pulled, "updated": bool(pulled.get("ok")), "check": check}
-    package_url = str(((check.get("manifest") or {}).get("packageUrl")) or "/tai/pc.zip")
-    if package_url:
-        url = package_url
-        if url.startswith("/"):
-            url = hub_url.rstrip("/") + url
-        headers = {"Authorization": f"Bearer {token}"} if token else {}
+    package_url = str(((check.get("manifest") or {}).get("packageUrl")) or "")
+    urls: list[str] = []
+    if package_url.startswith("http"):
+        urls.append(package_url)
+    elif package_url.startswith("/") and hub_url:
+        urls.append(hub_url.rstrip("/") + package_url)
+    elif hub_url:
+        urls.append(hub_url.rstrip("/") + "/tai/pc.zip")
+    if GITHUB_PC_ZIP_RAW not in urls:
+        urls.append(GITHUB_PC_ZIP_RAW)
+    headers = {"Authorization": f"Bearer {token}"} if token else {}
+    last_error = "no_update_source"
+    for url in urls:
         dest = Path(tempfile.mkdtemp(prefix="ghiam-pkg-")) / "package.zip"
         try:
             with httpx.stream("GET", url, headers=headers, timeout=120.0, follow_redirects=True) as resp:
@@ -407,13 +438,16 @@ def apply_update(
                 with dest.open("wb") as handle:
                     for chunk in resp.iter_bytes():
                         handle.write(chunk)
+            if dest.stat().st_size < 1000:
+                last_error = "zip_too_small"
+                continue
             zipped = apply_zip_update(base, dest)
-            return {**zipped, "updated": bool(zipped.get("ok")), "check": check}
+            return {**zipped, "updated": bool(zipped.get("ok")), "check": check, "packageUrl": url}
         except Exception as exc:  # noqa: BLE001
-            return {"ok": False, "updated": False, "reason": str(exc)[:200], "check": check}
+            last_error = str(exc)[:200]
         finally:
             shutil.rmtree(dest.parent, ignore_errors=True)
-    return {"ok": False, "updated": False, "reason": "no_update_source", "check": check}
+    return {"ok": False, "updated": False, "reason": last_error, "check": check}
 
 
 def maybe_import_ity(recordings_dir: Path, cfg: dict[str, Any]) -> dict[str, Any]:
@@ -485,7 +519,11 @@ class PcSoftware:
             download = dict(self.download)
             downloading = self.downloading
         download["running"] = bool(downloading or download.get("running"))
-        return {
+        ity = {
+            "configured": has_ity_credentials(),
+            "accounts": len(_ity_account_count()),
+        }
+        body = {
             "ok": True,
             "name": "Phần mềm PC ghi âm — chốt đơn",
             "version": read_version(self.root),
@@ -496,11 +534,13 @@ class PcSoftware:
             "restartNeeded": self.restart_needed,
             "pc": self.pc,
             "hub": self.hub,
+            "ity": ity,
             "jobs": jobs,
             "catalog": software_jobs(),
             "lastSummary": self.last_summary,
             "lastSync": self.last_sync,
             "lastUpdate": self.last_update,
+            "lastIngestAt": self.last_ingest_at or None,
             "lab": lab,
             "download": download,
             "log": logs,
@@ -510,6 +550,16 @@ class PcSoftware:
             "deskUrl": str(self.hub.get("desk") or ""),
             "port": int(cfg.get("pcPort") or 8103),
         }
+        body["verdict"] = software_verdict(
+            lab=lab,
+            download=download,
+            pc=self.pc,
+            hub=self.hub,
+            ity=ity,
+            busy=self.busy,
+            watching=self.watching,
+        )
+        return body
 
     def refresh_lab(self) -> dict[str, Any]:
         cfg = self.cfg or ensure_config(self.root)

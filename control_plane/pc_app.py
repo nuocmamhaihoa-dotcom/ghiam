@@ -11,12 +11,13 @@ from typing import Any
 
 import uvicorn
 import webbrowser
-from fastapi import FastAPI
+from fastapi import FastAPI, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, HTMLResponse, PlainTextResponse
 from pydantic import BaseModel, Field
 
 from control_plane import pc_software as pc_soft
+from control_plane.call_close import AUDIO_SUFFIXES
 from control_plane.customers import collapse
 from control_plane.pc_software import (
     check_update,
@@ -24,6 +25,7 @@ from control_plane.pc_software import (
     read_version,
     software_jobs,
 )
+from control_plane.pc_voice_lab import probe_pc
 
 STATIC_DIR = Path(__file__).resolve().parent / "static"
 DEFAULT_PORT = 8103
@@ -87,6 +89,8 @@ def status() -> dict[str, Any]:
     try:
         if not soft.cfg:
             soft.cfg = ensure_config(soft.root)
+        if not soft.pc:
+            soft.pc = probe_pc()
         soft.refresh_lab()
     except Exception:  # noqa: BLE001
         pass
@@ -126,6 +130,28 @@ def run_now() -> dict[str, Any]:
 def download_now() -> dict[str, Any]:
     started = engine().ingest_now(background=True)
     return {"ok": True, **started, "status": engine().snapshot()}
+
+
+@app.get("/v1/pc/audio/{name}")
+def audio_file(name: str) -> FileResponse:
+    """Nghe file ghi âm đã tải về ổ đĩa PC. Chỉ phục vụ file trong thư mục recordings."""
+    soft = engine()
+    cfg = soft.cfg or ensure_config(soft.root)
+    folder = Path(str(cfg.get("_recordingsDir") or ""))
+    safe = Path(name).name
+    if not safe or safe != name:
+        raise HTTPException(status_code=404, detail="file missing")
+    path = folder / safe
+    try:
+        root = folder.resolve()
+        resolved = path.resolve()
+    except OSError as exc:
+        raise HTTPException(status_code=404, detail="file missing") from exc
+    if not resolved.is_file() or not resolved.is_relative_to(root):
+        raise HTTPException(status_code=404, detail="file missing")
+    if resolved.suffix.lower() not in AUDIO_SUFFIXES:
+        raise HTTPException(status_code=404, detail="file missing")
+    return FileResponse(resolved, filename=safe)
 
 
 @app.get("/v1/pc/lab")

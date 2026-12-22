@@ -9,6 +9,7 @@ import tempfile
 import unittest
 import zipfile
 from pathlib import Path
+from unittest.mock import patch
 
 os.environ["PC_SOFTWARE_AUTOSTART"] = "0"
 os.environ["PC_SOFTWARE_OPEN_BROWSER"] = "0"
@@ -58,6 +59,29 @@ class PcSoftwareTests(unittest.TestCase):
         self.assertTrue(version_ahead("0.2.0", "0.1.0"))
         self.assertFalse(version_ahead("0.2.0", "0.2.0"))
         self.assertFalse(version_ahead("0.1.9", "0.2.0"))
+
+    def test_apply_update_already_latest_on_git(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            _init_repo(root, "0.6.0")
+            done = pcs.apply_update(root, force=True)
+            self.assertTrue(done.get("ok"), done)
+            self.assertFalse(done.get("updated"))
+            self.assertEqual(done.get("reason"), "already_latest")
+
+    def test_github_version_marks_update(self) -> None:
+        class _Resp:
+            status_code = 200
+            text = "0.9.0\n"
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "VERSION").write_text("0.5.0\n", encoding="utf-8")
+            with patch("control_plane.pc_software.httpx.get", return_value=_Resp()):
+                check = check_update(root, skip_cache=True)
+            self.assertTrue(check.get("available"), check)
+            self.assertEqual(check.get("source"), "github")
+            self.assertEqual(check.get("remoteVersion"), "0.9.0")
 
     def test_jobs_cover_connect_analyze_watch_update(self) -> None:
         ids = {item["id"] for item in software_jobs()}
@@ -160,6 +184,9 @@ class PcSoftwareTests(unittest.TestCase):
                     self.assertIn("Tải ghi âm ngay", page.text)
                     self.assertIn("Đã phân tích được", page.text)
                     self.assertIn("Mở file này là đủ", page.text)
+                    self.assertIn("Tổng quan", page.text)
+                    self.assertIn("Ghi âm", page.text)
+                    self.assertIn('role="tablist"', page.text)
                     status = client.get("/v1/pc/status")
                     self.assertEqual(status.status_code, 200)
                     body = status.json()
@@ -167,6 +194,10 @@ class PcSoftwareTests(unittest.TestCase):
                     self.assertEqual(body.get("version"), "0.2.0")
                     self.assertIn("lab", body)
                     self.assertIn("download", body)
+                    self.assertIn("verdict", body)
+                    self.assertIn("state", body.get("verdict") or {})
+                    missing = client.get("/v1/pc/audio/no-such.wav")
+                    self.assertEqual(missing.status_code, 404)
                     jobs = {item["id"] for item in body.get("catalog") or []}
                     self.assertIn("update", jobs)
                     self.assertIn("ity", jobs)

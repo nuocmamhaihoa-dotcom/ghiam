@@ -1662,10 +1662,12 @@
         const data = await pcSoftFetch("/v1/pc/status");
         const lab = data.lab || {};
         const dl = data.download || {};
+        const verdict = data.verdict || {};
         const counts = " · trên đĩa " + (lab.filesOnDisk || 0)
           + " · đã phân tích " + (lab.filesAnalyzed || 0)
           + " · chờ " + (lab.filesPending || 0);
-        st.textContent = "PC bản " + (data.version || "")
+        st.textContent = (verdict.title ? verdict.title + " — " : "")
+          + "PC bản " + (data.version || "")
           + (data.watching ? " · đang theo dõi ghi âm" : "")
           + (data.downloading || dl.running ? " · đang tải về PC" : "")
           + (data.hub && data.hub.ok ? " · đã nối VPS" : "")

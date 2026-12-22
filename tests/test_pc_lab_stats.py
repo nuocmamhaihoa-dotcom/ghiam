@@ -14,6 +14,7 @@ from control_plane.pc_lab_stats import (
     ingest_recordings,
     inventory_disk,
     lab_dashboard,
+    software_verdict,
 )
 from control_plane.pc_software import ensure_config
 
@@ -114,6 +115,7 @@ class PcLabStatsTests(unittest.TestCase):
             self.assertEqual(dash["outcomes"].get("interested"), 1)
             self.assertEqual(dash["objections"].get("gia"), 1)
             self.assertIn("clip NV", dash["recent"][0]["what"])
+            self.assertEqual(len(dash.get("diskFiles") or []), 2)
             self.assertTrue((output / "lab-dashboard.json").is_file())
             self.assertIn("GB", format_bytes(3 * 1024**3) or "GB")
 
@@ -130,6 +132,9 @@ class PcLabStatsTests(unittest.TestCase):
             self.assertEqual(inv["filesOnDisk"], 2)
             self.assertEqual(inv["filesPending"], 1)
             self.assertEqual(inv["filesAnalyzedOnDisk"], 1)
+            names = {item["name"]: item for item in inv.get("diskFiles") or []}
+            self.assertTrue(names["kept.wav"]["analyzed"])
+            self.assertTrue(names["new.wav"]["pending"])
 
     def test_hub_download_writes_wav_and_sidecar(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
@@ -150,6 +155,26 @@ class PcLabStatsTests(unittest.TestCase):
             state = ingest_recordings(folder, {"autoDownload": False})
             self.assertEqual(state["ity"].get("reason"), "autoDownload=false")
             self.assertFalse(state["running"])
+
+    def test_verdict_says_downloaded_and_analyzed(self) -> None:
+        empty = software_verdict(lab={"filesOnDisk": 0, "filesAnalyzed": 0, "filesPending": 0}, ity={"configured": False})
+        self.assertEqual(empty["state"], "empty")
+        self.assertFalse(empty["downloaded"])
+        ready = software_verdict(
+            lab={"filesOnDisk": 12, "filesAnalyzed": 12, "filesPending": 0, "bytesOnDiskLabel": "8 MB"},
+            pc={"ffmpeg": True},
+            watching=True,
+        )
+        self.assertEqual(ready["state"], "ready")
+        self.assertTrue(ready["downloaded"])
+        self.assertTrue(ready["analyzed"])
+        blocked = software_verdict(
+            lab={"filesOnDisk": 4, "filesAnalyzed": 0, "filesPending": 4},
+            pc={"ffmpeg": False},
+        )
+        self.assertEqual(blocked["state"], "need_ffmpeg")
+        self.assertTrue(blocked["downloaded"])
+        self.assertFalse(blocked["analyzed"])
 
     def test_ensure_config_defaults_auto_download(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:

@@ -6,156 +6,204 @@
   <title>Phần mềm PC — ghi âm chốt đơn</title>
   <style>
     :root {
-      --bg: #f4f6f8;
+      --bg: #eef2f6;
       --card: #fff;
-      --line: #dde3ea;
-      --text: #1a1f26;
-      --muted: #5c6773;
+      --line: #d5dee8;
+      --text: #15202b;
+      --muted: #5b6773;
       --accent: #0b6bcb;
-      --ok: #0d7a45;
-      --warn: #b45309;
+      --accent-2: #084e96;
+      --ok: #0b7a45;
+      --ok-bg: #e5f7ed;
+      --warn: #9a4b00;
+      --warn-bg: #fff3e0;
       --bad: #b42318;
+      --bad-bg: #fde8e8;
+      --shadow: 0 8px 24px rgba(21, 32, 43, 0.06);
     }
     * { box-sizing: border-box; }
+    html { scroll-behavior: smooth; }
     body {
       margin: 0;
-      font-family: system-ui, -apple-system, "Segoe UI", sans-serif;
+      font-family: "Segoe UI", system-ui, -apple-system, sans-serif;
       background: var(--bg);
       color: var(--text);
       line-height: 1.45;
     }
-    main { max-width: 1100px; margin: 0 auto; padding: 1rem 1rem 3rem; }
-    h1 { font-size: 1.35rem; margin: 0 0 0.25rem; }
-    h2 { font-size: 1.05rem; margin: 0 0 0.75rem; }
-    .sub { color: var(--muted); margin-bottom: 1rem; }
-    section {
-      background: var(--card);
-      border: 1px solid var(--line);
-      border-radius: 10px;
-      padding: 1rem 1.1rem;
-      margin-bottom: 1rem;
-    }
-    .row { display: flex; flex-wrap: wrap; gap: 0.6rem; align-items: center; }
+    a { color: var(--accent); }
     button {
       font: inherit;
-      padding: 0.55rem 0.95rem;
-      border-radius: 8px;
+      padding: 0.62rem 1rem;
+      border-radius: 10px;
       border: 1px solid var(--line);
       background: #fff;
       cursor: pointer;
     }
-    button.primary { background: var(--accent); color: #fff; border-color: var(--accent); }
-    button.big { font-size: 1.08rem; padding: 0.85rem 1.25rem; }
+    button.primary { background: var(--accent); color: #fff; border-color: var(--accent); font-weight: 700; }
+    button.big { font-size: 1.05rem; padding: 0.8rem 1.15rem; }
     button:disabled { opacity: 0.5; cursor: not-allowed; }
-    .pill {
-      display: inline-block;
-      font-size: 0.78rem;
-      padding: 0.12rem 0.5rem;
-      border-radius: 999px;
-      background: #eef2f7;
-      color: var(--muted);
+    .top {
+      background: #0b1f33;
+      color: #fff;
+      padding: 1rem 1.1rem 1.1rem;
     }
-    .pill.ok { background: #dff5ea; color: var(--ok); }
-    .pill.warn { background: #fff4e5; color: var(--warn); }
-    .pill.bad { background: #fde8e8; color: var(--bad); }
-    ul { margin: 0.4rem 0 0; padding-left: 1.15rem; }
-    li { margin: 0.25rem 0; }
-    pre {
-      white-space: pre-wrap;
-      background: #f8fafc;
+    .top-inner, .wrap { max-width: 1180px; margin: 0 auto; }
+    .top h1 { font-size: 1.28rem; margin: 0 0 0.2rem; }
+    .sub { color: #c5d0dc; margin: 0; font-size: 0.95rem; }
+    .dots { display: flex; flex-wrap: wrap; gap: 0.45rem; margin-top: 0.75rem; }
+    .dot {
+      display: inline-flex; align-items: center; gap: 0.35rem;
+      background: rgba(255,255,255,0.08); border: 1px solid rgba(255,255,255,0.12);
+      border-radius: 999px; padding: 0.18rem 0.6rem; font-size: 0.8rem;
+    }
+    .dot i { width: 8px; height: 8px; border-radius: 50%; background: #8a97a6; }
+    .dot.ok i { background: #3ddc84; }
+    .dot.warn i { background: #ffb020; }
+    .dot.bad i { background: #ff6b6b; }
+    .actions {
+      position: sticky; top: 0; z-index: 5;
+      background: rgba(238, 242, 246, 0.94);
+      backdrop-filter: blur(8px);
+      border-bottom: 1px solid var(--line);
+    }
+    .actions .wrap { display: flex; flex-wrap: wrap; gap: 0.5rem; align-items: center; padding: 0.7rem 1.1rem; }
+    .status { color: var(--muted); font-size: 0.92rem; min-height: 1.2em; flex: 1 1 220px; }
+    main { max-width: 1180px; margin: 0 auto; padding: 1rem 1.1rem 3rem; }
+    .verdict {
+      border-radius: 14px; padding: 1rem 1.15rem; margin-bottom: 1rem;
+      border: 1px solid var(--line); background: var(--card); box-shadow: var(--shadow);
+    }
+    .verdict.ok { background: var(--ok-bg); border-color: #b7e6c9; }
+    .verdict.warn { background: var(--warn-bg); border-color: #f0d2a8; }
+    .verdict.bad { background: var(--bad-bg); border-color: #f3b4b0; }
+    .verdict h2 { margin: 0 0 0.25rem; font-size: 1.15rem; }
+    .verdict p { margin: 0; color: var(--muted); }
+    .pipe {
+      display: grid; grid-template-columns: repeat(3, 1fr); gap: 0.55rem; margin: 1rem 0;
+    }
+    .pipe div {
+      background: var(--card); border: 1px solid var(--line); border-radius: 12px; padding: 0.75rem 0.85rem;
+    }
+    .pipe b { display: block; font-size: 1.35rem; }
+    .pipe span { color: var(--muted); font-size: 0.8rem; }
+    .tabs { display: flex; flex-wrap: wrap; gap: 0.35rem; margin: 0 0 0.85rem; }
+    .tabs button[aria-selected="true"] { background: var(--accent-2); color: #fff; border-color: var(--accent-2); }
+    section.panel {
+      display: none;
+      background: var(--card);
       border: 1px solid var(--line);
-      border-radius: 8px;
-      padding: 0.7rem;
-      font-size: 0.8rem;
-      max-height: 240px;
-      overflow: auto;
+      border-radius: 14px;
+      padding: 1rem 1.1rem 1.2rem;
+      box-shadow: var(--shadow);
+      margin-bottom: 1rem;
     }
-    a { color: var(--accent); }
-    .muted { color: var(--muted); font-size: 0.92rem; }
-    .status { min-height: 1.3em; color: var(--muted); }
-    .stats {
-      display: grid;
-      grid-template-columns: repeat(auto-fill, minmax(148px, 1fr));
-      gap: 0.55rem;
-    }
-    .stat {
-      background: #f8fafc;
-      border: 1px solid var(--line);
-      border-radius: 8px;
-      padding: 0.65rem 0.75rem;
-    }
-    .stat b { display: block; font-size: 1.28rem; line-height: 1.2; }
+    section.panel.on { display: block; }
+    h3 { font-size: 1.02rem; margin: 0 0 0.7rem; }
+    .stats { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 0.55rem; }
+    .stat { background: #f6f9fc; border: 1px solid var(--line); border-radius: 10px; padding: 0.65rem 0.75rem; }
+    .stat b { display: block; font-size: 1.25rem; line-height: 1.2; }
     .stat span { color: var(--muted); font-size: 0.78rem; }
-    .bar { height: 8px; background: #e8eef4; border-radius: 99px; overflow: hidden; margin: 0.45rem 0; }
+    .bar { height: 10px; background: #e4ecf3; border-radius: 99px; overflow: hidden; margin: 0.55rem 0 0.2rem; }
     .bar > i { display: block; height: 100%; background: var(--accent); width: 0; }
-    .chips span {
-      display: inline-block;
-      margin: 0.15rem 0.25rem 0 0;
-      padding: 0.12rem 0.5rem;
-      background: #eef2f7;
-      border-radius: 999px;
-      font-size: 0.78rem;
+    .chips span, .pill {
+      display: inline-block; margin: 0.15rem 0.25rem 0 0; padding: 0.12rem 0.5rem;
+      background: #eef2f7; border-radius: 999px; font-size: 0.78rem;
     }
-    .table-wrap { overflow: auto; max-height: 420px; }
-    table { width: 100%; border-collapse: collapse; font-size: 0.8rem; }
-    th, td { border-bottom: 1px solid var(--line); text-align: left; padding: 0.38rem 0.4rem; vertical-align: top; }
-    th { color: var(--muted); font-weight: 600; position: sticky; top: 0; background: #fff; }
+    .pill.ok { background: var(--ok-bg); color: var(--ok); }
+    .pill.warn { background: var(--warn-bg); color: var(--warn); }
+    .pill.bad { background: var(--bad-bg); color: var(--bad); }
+    .filters { display: flex; flex-wrap: wrap; gap: 0.45rem; margin-bottom: 0.7rem; }
+    .filters input {
+      flex: 1 1 220px; min-height: 42px; border: 1px solid var(--line); border-radius: 10px;
+      padding: 0.45rem 0.7rem; font: inherit;
+    }
+    .table-wrap { overflow: auto; max-height: 480px; }
+    table { width: 100%; border-collapse: collapse; font-size: 0.82rem; }
+    th, td { border-bottom: 1px solid var(--line); text-align: left; padding: 0.42rem 0.4rem; vertical-align: top; }
+    th { color: var(--muted); font-weight: 650; position: sticky; top: 0; background: #fff; }
+    tr.pick { cursor: pointer; }
+    tr.pick:hover, tr.pick.on { background: #f3f8ff; }
+    .detail {
+      margin-top: 0.8rem; padding: 0.8rem; border: 1px dashed var(--line); border-radius: 12px; background: #f8fbff;
+    }
+    .jobs { list-style: none; margin: 0; padding: 0; }
+    .jobs li {
+      display: grid; grid-template-columns: 18px 1fr; gap: 0.45rem;
+      padding: 0.45rem 0; border-bottom: 1px solid var(--line);
+    }
+    pre {
+      white-space: pre-wrap; background: #0b1f33; color: #d7e6f5; border-radius: 10px;
+      padding: 0.8rem; font-size: 0.78rem; max-height: 320px; overflow: auto; margin: 0;
+    }
+    .muted { color: var(--muted); font-size: 0.92rem; }
+    .path { font-family: ui-monospace, Consolas, monospace; font-size: 0.82rem; word-break: break-all; }
+    audio { width: 100%; margin-top: 0.5rem; }
+    @media (max-width: 720px) {
+      .pipe { grid-template-columns: 1fr; }
+      .top h1 { font-size: 1.12rem; }
+    }
   </style>
 </head>
 <body>
-  <main>
-    <h1>Phần mềm PC ghi âm — chốt đơn</h1>
-    <p class="sub">Mở file này là đủ. Máy tự tải ghi âm về ổ đĩa, phân tích, theo dõi file mới, đồng bộ kho giọng và kiểm tra bản mới.</p>
-
-    <section>
-      <h2>Cập nhật</h2>
-      <p>
-        <span class="pill" id="verPill">bản …</span>
-        <span class="pill" id="updPill">đang kiểm tra</span>
-      </p>
-      <div class="row">
-        <button type="button" class="primary big" id="updateBtn">Cập nhật phiên bản mới nhất</button>
-        <button type="button" id="downloadBtn">Tải ghi âm ngay</button>
-        <button type="button" id="runNowBtn">Chạy phân tích ngay</button>
-        <a id="deskLink" href="/" target="_blank" rel="noopener">Mở bàn gọi</a>
-      </div>
+  <header class="top">
+    <div class="top-inner">
+      <h1>Phần mềm PC ghi âm — chốt đơn</h1>
+      <p class="sub">Mở file này là đủ. Máy tự tải ghi âm về ổ đĩa, phân tích, theo dõi file mới, đồng bộ kho giọng và kiểm tra bản mới.</p>
+      <div class="dots" id="dots"></div>
+    </div>
+  </header>
+  <div class="actions">
+    <div class="wrap">
+      <button type="button" class="primary big" id="downloadBtn">Tải ghi âm ngay</button>
+      <button type="button" class="big" id="runNowBtn">Phân tích ngay</button>
+      <button type="button" class="primary" id="updateBtn">Cập nhật phiên bản mới nhất</button>
+      <a id="deskLink" href="/" target="_blank" rel="noopener">Mở bàn gọi</a>
       <p class="status" id="updateStatus"></p>
+    </div>
+  </div>
+  <main>
+    <section class="verdict" id="verdictBox">
+      <h2 id="verdictTitle">Đang kiểm tra máy…</h2>
+      <p id="verdictDetail">Đọc ổ đĩa, ITY và VPS.</p>
     </section>
+    <div class="pipe" id="pipe"></div>
+    <p class="muted" id="downloadLine">Đang kiểm tra ổ đĩa…</p>
+    <div class="bar" id="dlBarWrap" hidden><i id="dlBar"></i></div>
 
-    <section>
-      <h2>Tải về PC và phân tích</h2>
-      <p id="downloadLine" class="muted">Đang kiểm tra ổ đĩa…</p>
-      <div class="bar" id="dlBarWrap" hidden><i id="dlBar"></i></div>
+    <nav class="tabs" role="tablist">
+      <button type="button" role="tab" aria-selected="true" data-tab="overview">Tổng quan</button>
+      <button type="button" role="tab" aria-selected="false" data-tab="files">Ghi âm</button>
+      <button type="button" role="tab" aria-selected="false" data-tab="intel">Phân tích</button>
+      <button type="button" role="tab" aria-selected="false" data-tab="connect">Kết nối</button>
+      <button type="button" role="tab" aria-selected="false" data-tab="log">Nhật ký</button>
+    </nav>
+
+    <section class="panel on" id="panel-overview">
+      <h3>Tải về PC và phân tích</h3>
       <div class="stats" id="heroStats"></div>
-    </section>
-
-    <section>
-      <h2>Các chỉ số phân tích</h2>
+      <h3 style="margin-top:1.1rem">Các chỉ số phân tích</h3>
       <div class="stats" id="metricStats"></div>
     </section>
 
-    <section>
-      <h2>Đã phân tích được gì</h2>
-      <p id="learnedLine" class="muted">Chưa có báo cáo.</p>
-      <p class="chips" id="outcomeChips"></p>
-      <p class="chips" id="kindChips"></p>
-      <p class="chips" id="objChips"></p>
-      <ul id="sampleLines"></ul>
-    </section>
-
-    <section>
-      <h2>Từng file đã phân tích</h2>
+    <section class="panel" id="panel-files">
+      <h3>Từng file đã tải / đã phân tích</h3>
+      <div class="filters">
+        <input id="fileSearch" type="search" placeholder="Tìm tên file, kết quả, bài học…" />
+        <button type="button" data-filter="all">Tất cả</button>
+        <button type="button" data-filter="pending">Chưa phân tích</button>
+        <button type="button" data-filter="analyzed">Đã phân tích</button>
+      </div>
       <div class="table-wrap">
         <table>
           <thead>
             <tr>
               <th>File</th>
+              <th>Trạng thái</th>
               <th>Thời lượng</th>
               <th>SNR</th>
               <th>Chất lượng</th>
               <th>Điểm gọi</th>
               <th>Kết quả</th>
-              <th>Trạng thái</th>
               <th>Clip</th>
               <th>Bài học</th>
               <th>Đã phân tích được</th>
@@ -166,16 +214,27 @@
           </tbody>
         </table>
       </div>
+      <div class="detail" id="fileDetail" hidden></div>
     </section>
 
-    <section>
-      <h2>Tự chạy khi mở</h2>
+    <section class="panel" id="panel-intel">
+      <h3>Đã phân tích được gì</h3>
+      <p id="learnedLine" class="muted">Chưa có báo cáo.</p>
+      <p class="chips" id="outcomeChips"></p>
+      <p class="chips" id="kindChips"></p>
+      <p class="chips" id="objChips"></p>
+      <ul id="sampleLines"></ul>
+    </section>
+
+    <section class="panel" id="panel-connect">
+      <h3>Tự chạy khi mở</h3>
       <p id="hubLine" class="muted">Đang kiểm tra kết nối…</p>
-      <ul id="jobList"></ul>
+      <p class="path" id="pathLine"></p>
+      <ul class="jobs" id="jobList"></ul>
     </section>
 
-    <section>
-      <h2>Nhật ký</h2>
+    <section class="panel" id="panel-log">
+      <h3>Nhật ký</h3>
       <pre id="logBox">Đang mở phần mềm…</pre>
     </section>
   </main>
@@ -183,6 +242,10 @@
     const $ = (id) => document.getElementById(id);
     let pollMs = 8000;
     let pollTimer = null;
+    let lastStatus = {};
+    let fileFilter = "all";
+    let fileQuery = "";
+    let selectedName = "";
 
     async function api(path, opts) {
       const res = await fetch(path, {
@@ -194,11 +257,6 @@
       try { data = text ? JSON.parse(text) : {}; } catch (_e) { data = { raw: text }; }
       if (!res.ok) throw new Error(data.reason || data.detail || ("HTTP " + res.status));
       return data;
-    }
-
-    function pill(el, text, kind) {
-      el.textContent = text;
-      el.className = "pill" + (kind ? " " + kind : "");
     }
 
     function n(v) { return Number(v || 0); }
@@ -216,6 +274,106 @@
     }
     function stat(label, value) {
       return "<div class=\"stat\"><b>" + esc(value) + "</b><span>" + esc(label) + "</span></div>";
+    }
+    function fmtTime(sec) {
+      if (!sec) return "—";
+      try { return new Date(sec * 1000).toLocaleString("vi-VN"); } catch (_e) { return String(sec); }
+    }
+
+    function setTab(id) {
+      document.querySelectorAll(".tabs [data-tab]").forEach((btn) => {
+        btn.setAttribute("aria-selected", btn.getAttribute("data-tab") === id ? "true" : "false");
+      });
+      document.querySelectorAll("section.panel").forEach((panel) => {
+        panel.classList.toggle("on", panel.id === "panel-" + id);
+      });
+    }
+
+    function renderDots(status) {
+      const lab = status.lab || {};
+      const hubOk = !!(status.hub && status.hub.ok);
+      const ity = status.ity || {};
+      const ffmpeg = !!(status.pc && status.pc.ffmpeg);
+      const items = [
+        { ok: hubOk, warn: !hubOk && !!(status.hubUrl), bad: false, label: hubOk ? "VPS đã nối" : (status.hubUrl ? "VPS chưa nối kho" : "Chưa điền hubUrl") },
+        { ok: !!ity.configured, warn: !ity.configured, label: ity.configured ? ("ITY " + (ity.accounts || 1) + " tài khoản") : "Chưa có ITY" },
+        { ok: ffmpeg, bad: !ffmpeg, label: ffmpeg ? "ffmpeg sẵn sàng" : "Thiếu ffmpeg" },
+        { ok: n(lab.filesOnDisk) > 0, warn: n(lab.filesOnDisk) === 0, label: n(lab.filesOnDisk) ? (lab.filesOnDisk + " file trên đĩa") : "Chưa có file trên đĩa" },
+        { ok: n(lab.filesAnalyzed) > 0, warn: n(lab.filesOnDisk) > 0 && n(lab.filesAnalyzed) === 0, label: n(lab.filesAnalyzed) ? ("Đã phân tích " + lab.filesAnalyzed) : "Chưa phân tích" },
+        { ok: !!status.watching, label: status.watching ? "Đang theo dõi" : "Chưa theo dõi" },
+      ];
+      $("dots").innerHTML = "<span class=\"dot ok\">bản " + esc(status.version || "?") + "</span>" +
+        items.map((item) => "<span class=\"dot " + (item.ok ? "ok" : item.bad ? "bad" : "warn") + "\"><i></i>" + esc(item.label) + "</span>").join("");
+    }
+
+    function mergedFiles(status) {
+      const lab = status.lab || {};
+      const reports = {};
+      (lab.recent || []).forEach((row) => { reports[row.name] = row; });
+      const disk = lab.diskFiles || [];
+      const names = new Set(disk.map((item) => item.name).concat(Object.keys(reports)));
+      const rows = [];
+      names.forEach((name) => {
+        const diskRow = disk.find((item) => item.name === name) || {};
+        const report = reports[name] || {};
+        const analyzed = !!(diskRow.analyzed || report.quality || report.callScore || report.what);
+        rows.push({
+          name,
+          analyzed,
+          pending: diskRow.pending || !analyzed,
+          sizeLabel: diskRow.sizeLabel || "",
+          mtime: diskRow.mtime || 0,
+          durationLabel: report.durationLabel || "",
+          snrDb: report.snrDb,
+          quality: report.quality,
+          callScore: report.callScore,
+          outcome: report.outcome || "",
+          clips: report.clips,
+          lessons: report.lessons,
+          what: report.what || (analyzed ? "đã đo audio" : "chưa phân tích"),
+          status: analyzed ? (report.status || "đã phân tích") : "chưa phân tích",
+        });
+      });
+      rows.sort((a, b) => (b.mtime || 0) - (a.mtime || 0));
+      return rows;
+    }
+
+    function showDetail(row) {
+      selectedName = row.name;
+      const box = $("fileDetail");
+      box.hidden = false;
+      const canPlay = /\.(wav|mp3|m4a|ogg|aac|flac|webm)$/i.test(row.name);
+      box.innerHTML =
+        "<p><b>" + esc(row.name) + "</b> · " + esc(row.status) + (row.sizeLabel ? " · " + esc(row.sizeLabel) : "") + "</p>" +
+        "<p class=\"muted\">" + esc(row.what || "") + "</p>" +
+        (canPlay ? "<audio controls preload=\"none\" src=\"/v1/pc/audio/" + encodeURIComponent(row.name) + "\"></audio>" : "");
+    }
+
+    function renderFiles(status) {
+      const rows = mergedFiles(status).filter((row) => {
+        if (fileFilter === "pending" && !row.pending) return false;
+        if (fileFilter === "analyzed" && !row.analyzed) return false;
+        if (!fileQuery) return true;
+        const blob = (row.name + " " + row.what + " " + row.outcome + " " + row.status).toLowerCase();
+        return blob.includes(fileQuery);
+      });
+      document.querySelectorAll("[data-filter]").forEach((btn) => {
+        btn.classList.toggle("primary", btn.getAttribute("data-filter") === fileFilter);
+      });
+      $("fileRows").innerHTML = rows.length
+        ? rows.map((row) => "<tr class=\"pick" + (row.name === selectedName ? " on" : "") + "\" data-name=\"" + esc(row.name) + "\">" + [
+          esc(row.name),
+          esc(row.status),
+          esc(row.durationLabel || "—"),
+          esc(row.snrDb == null || row.snrDb === "" ? "—" : row.snrDb),
+          esc(row.quality == null || row.quality === "" ? "—" : row.quality),
+          esc(row.callScore == null || row.callScore === "" ? "—" : row.callScore),
+          esc(row.outcome || "—"),
+          esc(row.clips == null ? "—" : row.clips),
+          esc(row.lessons == null ? "—" : row.lessons),
+          esc(row.what || ""),
+        ].map((cell) => "<td>" + cell + "</td>").join("") + "</tr>").join("")
+        : "<tr><td colspan=\"10\" class=\"muted\">Chưa có file.</td></tr>";
     }
 
     function renderLab(status) {
@@ -240,15 +398,22 @@
       } else {
         wrap.hidden = true;
       }
+      $("pipe").innerHTML = [
+        "<div><b>" + esc(lab.filesOnDisk || 0) + "</b><span>1. File trên PC</span></div>",
+        "<div><b>" + esc(lab.filesAnalyzed || 0) + "</b><span>2. Đã phân tích</span></div>",
+        "<div><b>" + esc(lab.filesPending || 0) + "</b><span>3. Còn chờ</span></div>",
+      ].join("");
       $("heroStats").innerHTML = [
         stat("File trên PC", lab.filesOnDisk || 0),
         stat("Tải mới phiên này", lab.filesDownloadedSession || 0),
+        stat("Đã có sẵn, bỏ qua", lab.filesSkippedSession || 0),
         stat("Đã phân tích", lab.filesAnalyzed || 0),
         stat("Chờ phân tích", lab.filesPending || 0),
         stat("Sẵn sàng", lab.filesReady || 0),
         stat("Cần duyệt", lab.filesNeedsReview || 0),
         stat("Lỗi tải", lab.filesFailedSession || 0),
         stat("Dung lượng trên đĩa", lab.bytesOnDiskLabel || "0 B"),
+        stat("Báo cáo trên máy", lab.reportsCount || lab.filesAnalyzed || 0),
       ].join("");
       $("metricStats").innerHTML = [
         stat("Điểm chất lượng TB", lab.avgQuality || 0),
@@ -279,42 +444,34 @@
       $("sampleLines").innerHTML = samples.length
         ? samples.map((line) => "<li>" + esc(line) + "</li>").join("")
         : "";
-      const rows = lab.recent || [];
-      $("fileRows").innerHTML = rows.length
-        ? rows.map((row) => "<tr>" + [
-          esc(row.name || ""),
-          esc(row.durationLabel || row.durationSec || ""),
-          esc(row.snrDb),
-          esc(row.quality),
-          esc(row.callScore),
-          esc(row.outcome || "—"),
-          esc(row.status || "—"),
-          esc(row.clips),
-          esc(row.lessons),
-          esc(row.what || ""),
-        ].map((cell) => "<td>" + cell + "</td>").join("") + "</tr>").join("")
-        : "<tr><td colspan=\"10\" class=\"muted\">Chưa có file.</td></tr>";
+      renderFiles(status);
       return running;
     }
 
     function render(status) {
-      pill($("verPill"), "bản " + (status.version || "?"), "ok");
+      lastStatus = status;
+      renderDots(status);
+      const verdict = status.verdict || {};
+      const box = $("verdictBox");
+      box.className = "verdict" + (verdict.tone ? " " + verdict.tone : "");
+      $("verdictTitle").textContent = verdict.title || "Đang kiểm tra máy…";
+      $("verdictDetail").textContent = verdict.detail || "";
       $("hubLine").textContent = status.hub && status.hub.ok
         ? "Đã nối VPS. Bàn gọi: " + (status.deskUrl || "")
-        : (status.hubUrl ? "Chưa nối được VPS — kiểm tra hubUrl trong pc-call-lab.json" : "Chưa điền hubUrl. Phần mềm vẫn tải file sẵn có trên PC rồi phân tích.");
+        : (status.hubUrl ? "Chưa nối được VPS kho ghi âm — kiểm tra hubUrl trong pc-call-lab.json (VPS hiện tại có thể chưa có API ghi âm)." : "Chưa điền hubUrl. Phần mềm vẫn tải file sẵn có trên PC rồi phân tích.");
+      $("pathLine").innerHTML = "Thư mục ghi âm: <span class=\"path\">" + esc(status.recordingsDir || "") + "</span><br>Báo cáo: <span class=\"path\">" + esc(status.outputDir || "") + "</span>";
       if (status.deskUrl) $("deskLink").href = status.deskUrl;
       const jobs = status.jobs || [];
       $("jobList").innerHTML = jobs.map((job) => {
         const mark = job.ok ? "✓" : "·";
-        return "<li>" + mark + " " + (job.name || job.id) + (job.detail ? " — " + job.detail : "") + "</li>";
+        return "<li><span>" + mark + "</span><span>" + esc(job.name || job.id) + (job.detail ? " — " + esc(job.detail) : "") + "</span></li>";
       }).join("") || "<li>Chưa có việc.</li>";
       $("logBox").textContent = (status.log || []).join("\n") || "Chưa có nhật ký.";
       if (status.restartNeeded) {
-        pill($("updPill"), "đã cập nhật — mở lại phần mềm", "warn");
         $("updateStatus").textContent = "Đã cài bản mới. Đóng cửa sổ này rồi mở lại MO-PHAN-MEM-PC.bat.";
       }
       const running = renderLab(status);
-      setPoll(running ? 1500 : 8000);
+      setPoll(running || status.busy ? 1500 : 8000);
     }
 
     function setPoll(ms) {
@@ -334,14 +491,34 @@
       try {
         const check = await api("/v1/pc/update-check");
         if (check.available) {
-          pill($("updPill"), "có bản mới " + (check.remoteVersion || ""), "warn");
-        } else {
-          pill($("updPill"), "đang dùng bản mới nhất", "ok");
+          $("updateStatus").textContent = "Có bản mới " + (check.remoteVersion || "") + " — bấm Cập nhật phiên bản mới nhất.";
+        } else if (!$("updateStatus").textContent) {
+          $("updateStatus").textContent = "Đang dùng bản mới nhất.";
         }
-      } catch (_e) {
-        pill($("updPill"), "chưa kiểm tra được", "warn");
-      }
+      } catch (_e) {}
     }
+
+    document.querySelectorAll(".tabs [data-tab]").forEach((btn) => {
+      btn.addEventListener("click", () => setTab(btn.getAttribute("data-tab")));
+    });
+    $("fileSearch").addEventListener("input", (ev) => {
+      fileQuery = String(ev.target.value || "").trim().toLowerCase();
+      renderFiles(lastStatus);
+    });
+    document.querySelectorAll("[data-filter]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        fileFilter = btn.getAttribute("data-filter") || "all";
+        renderFiles(lastStatus);
+      });
+    });
+    $("fileRows").addEventListener("click", (ev) => {
+      const row = ev.target.closest("tr[data-name]");
+      if (!row) return;
+      const name = row.getAttribute("data-name");
+      const found = mergedFiles(lastStatus).find((item) => item.name === name);
+      if (found) showDetail(found);
+      renderFiles(lastStatus);
+    });
 
     $("updateBtn").addEventListener("click", async () => {
       $("updateBtn").disabled = true;
@@ -350,18 +527,14 @@
         const done = await api("/v1/pc/update", { method: "POST", body: JSON.stringify({ force: true }) });
         if (done.updated) {
           $("updateStatus").textContent = "Đã cập nhật lên " + ((done.check && done.check.remoteVersion) || done.version || "bản mới") + ". Mở lại phần mềm.";
-          pill($("updPill"), "đã cập nhật — mở lại", "warn");
         } else if (done.ok) {
           $("updateStatus").textContent = "Đang dùng phiên bản mới nhất.";
-          pill($("updPill"), "đang dùng bản mới nhất", "ok");
         } else {
           $("updateStatus").textContent = "Chưa cập nhật được: " + (done.reason || "lỗi");
-          pill($("updPill"), "cập nhật lỗi", "bad");
         }
         await refresh();
       } catch (err) {
         $("updateStatus").textContent = err.message;
-        pill($("updPill"), "cập nhật lỗi", "bad");
       } finally {
         $("updateBtn").disabled = false;
       }
@@ -370,9 +543,10 @@
     $("downloadBtn").addEventListener("click", async () => {
       $("downloadBtn").disabled = true;
       $("updateStatus").textContent = "Đang tải ghi âm về ổ đĩa PC…";
+      setTab("files");
       try {
         await api("/v1/pc/download-now", { method: "POST", body: "{}" });
-        $("updateStatus").textContent = "Đã bắt đầu tải. Số file cập nhật trên bảng phía trên.";
+        $("updateStatus").textContent = "Đã bắt đầu tải. Số file cập nhật trên bảng Ghi âm.";
         await refresh();
       } catch (err) {
         $("updateStatus").textContent = err.message;
@@ -384,6 +558,7 @@
     $("runNowBtn").addEventListener("click", async () => {
       $("runNowBtn").disabled = true;
       $("updateStatus").textContent = "Đang phân tích ghi âm trên PC…";
+      setTab("intel");
       try {
         await api("/v1/pc/run-now", { method: "POST", body: "{}" });
         $("updateStatus").textContent = "Đã chạy một vòng tải + phân tích + đồng bộ.";
@@ -397,6 +572,8 @@
 
     refresh().then(checkOnce).catch((err) => {
       $("updateStatus").textContent = err.message;
+      $("verdictTitle").textContent = "Không đọc được trạng thái máy";
+      $("verdictDetail").textContent = err.message;
     });
     setPoll(8000);
   </script>
