@@ -62,7 +62,7 @@ class PcSoftwareTests(unittest.TestCase):
     def test_jobs_cover_connect_analyze_watch_update(self) -> None:
         ids = {item["id"] for item in software_jobs()}
         self.assertGreaterEqual(len(ids), 10)
-        for need in ("config", "update", "hub", "analyze", "sync", "watch", "desk"):
+        for need in ("config", "update", "hub", "ity", "analyze", "sync", "watch", "desk"):
             self.assertIn(need, ids)
 
     def test_ensure_config_adds_auto_keys(self) -> None:
@@ -75,6 +75,7 @@ class PcSoftwareTests(unittest.TestCase):
             cfg = ensure_config(root)
             self.assertTrue((root / "pc-call-lab.json").is_file())
             self.assertTrue(cfg.get("autoUpdate"))
+            self.assertTrue(cfg.get("autoDownload"))
             self.assertEqual(int(cfg.get("pcPort") or 0), 8103)
             self.assertTrue(Path(str(cfg["_recordingsDir"])).is_dir())
 
@@ -156,16 +157,24 @@ class PcSoftwareTests(unittest.TestCase):
                     page = client.get("/")
                     self.assertEqual(page.status_code, 200)
                     self.assertIn("Cập nhật phiên bản mới nhất", page.text)
+                    self.assertIn("Tải ghi âm ngay", page.text)
+                    self.assertIn("Đã phân tích được", page.text)
                     self.assertIn("Mở file này là đủ", page.text)
                     status = client.get("/v1/pc/status")
                     self.assertEqual(status.status_code, 200)
                     body = status.json()
                     self.assertTrue(body.get("ok"))
                     self.assertEqual(body.get("version"), "0.2.0")
+                    self.assertIn("lab", body)
+                    self.assertIn("download", body)
                     jobs = {item["id"] for item in body.get("catalog") or []}
                     self.assertIn("update", jobs)
+                    self.assertIn("ity", jobs)
                     health = client.get("/health")
                     self.assertEqual(health.json().get("software"), "pc")
+                    lab = client.get("/v1/pc/lab")
+                    self.assertEqual(lab.status_code, 200)
+                    self.assertIn("filesOnDisk", lab.json().get("lab") or {})
         finally:
             pcs.SOFTWARE = prev
 
@@ -186,6 +195,8 @@ class PcSoftwareTests(unittest.TestCase):
             self.assertIn("Cập nhật phiên bản mới nhất", desk.text)
             self.assertIn("MO-PHAN-MEM-PC.bat", desk.text)
             self.assertIn("pcUpdateBtn", desk.text)
+            self.assertIn("pcDownloadBtn", desk.text)
+            self.assertTrue(body.get("autoDownload"))
 
 
 if __name__ == "__main__":

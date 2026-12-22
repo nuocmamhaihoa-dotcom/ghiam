@@ -170,11 +170,31 @@ def parse_accounts_file(path: Path) -> list[tuple[str, str]]:
 
 
 def accounts_from_env() -> list[tuple[str, str]]:
-    user = os.environ.get("ITY_USERNAME") or os.environ.get("ITY_USER") or ""
-    pwd = os.environ.get("ITY_PASSWORD") or os.environ.get("ITY_PASS") or ""
-    if not user or not pwd:
-        return []
-    return [(user, pwd)]
+    found: list[tuple[str, str]] = []
+    seen: set[str] = set()
+
+    def add(user: str, pwd: str) -> None:
+        name = (user or "").strip()
+        secret = pwd or ""
+        if name and secret and name not in seen:
+            seen.add(name)
+            found.append((name, secret))
+
+    add(
+        os.environ.get("ITY_USERNAME") or os.environ.get("ITY_USER") or "",
+        os.environ.get("ITY_PASSWORD") or os.environ.get("ITY_PASS") or "",
+    )
+    add(
+        os.environ.get("ITY_USERNAME_2") or os.environ.get("ITY_USER_2") or "",
+        os.environ.get("ITY_PASSWORD_2") or os.environ.get("ITY_PASS_2") or "",
+    )
+    accounts_file = os.environ.get("ITY_ACCOUNTS_FILE") or ""
+    if accounts_file:
+        path = Path(accounts_file)
+        if path.is_file():
+            for user, pwd in parse_accounts_file(path):
+                add(user, pwd)
+    return found
 
 
 def download_ity_to_folder(
@@ -185,6 +205,7 @@ def download_ity_to_folder(
     page_size: int = 50,
     retries: int = 4,
     sleep_ms: int = 150,
+    progress: Any = None,
 ) -> dict[str, int]:
     """Tải WAV ITY về thư mục local trên PC. Không đẩy hub."""
     accounts = accounts_from_env()
@@ -194,7 +215,28 @@ def download_ity_to_folder(
     state_path = folder / "ity_download_state.json"
     state = load_state(state_path)
     imported = skipped = failed = 0
+    listed = 0
+    total_bytes = 0
     timeout = httpx.Timeout(120.0, connect=60.0)
+
+    def emit(*, current: str = "", phase: str = "downloading", total: int = 0) -> None:
+        if progress is None:
+            return
+        payload = {
+            "source": "ity",
+            "phase": phase,
+            "account": current and current.split(":", 1)[0] or "",
+            "listed": listed or total,
+            "downloaded": imported,
+            "imported": imported,
+            "skipped": skipped,
+            "failed": failed,
+            "bytes": total_bytes,
+            "current": current,
+            "total": listed or total,
+        }
+        progress(payload)
+
     with httpx.Client(timeout=timeout, follow_redirects=True) as client:
         for username, password in accounts:
             token = ity_login(client, username, password)
@@ -209,6 +251,9 @@ def download_ity_to_folder(
                     direction=direction,
                     searchby="destination",
                 )
+                if page == 1:
+                    listed += int(total or 0)
+                    emit(current=username, phase="listing", total=total)
                 if not rows:
                     break
                 for row in rows:
@@ -219,14 +264,25 @@ def download_ity_to_folder(
                     meta = folder / f"{uid}.json"
                     if uid in state or dest.is_file():
                         skipped += 1
+                        emit(current=dest.name, total=total)
                         continue
                     if max_records > 0 and imported >= max_records:
                         save_state(state_path, state)
-                        return {"imported": imported, "skipped": skipped, "failed": failed, "total": total}
+                        emit(current=dest.name, phase="idle", total=total)
+                        return {
+                            "imported": imported,
+                            "downloaded": imported,
+                            "skipped": skipped,
+                            "failed": failed,
+                            "total": listed or total,
+                            "listed": listed or total,
+                            "bytes": total_bytes,
+                        }
                     try:
                         url = recording_download_url(client, token, row)
                         audio = download_audio(client, url, retries=retries)
                         dest.write_bytes(audio)
+                        total_bytes += len(audio)
                         meta.write_text(
                             json.dumps(
                                 {
@@ -244,16 +300,27 @@ def download_ity_to_folder(
                         state.add(uid)
                         imported += 1
                         print(f"[{username}] lưu {dest.name} ({len(audio)} bytes)", flush=True)
+                        emit(current=dest.name, total=total)
                     except Exception as exc:  # noqa: BLE001
                         failed += 1
                         print(f"[{username}] ! {uid}: {exc}", file=sys.stderr, flush=True)
+                        emit(current=uid, total=total)
                     if sleep_ms > 0:
                         time.sleep(sleep_ms / 1000.0)
                 if page * page_size >= total:
                     break
                 page += 1
     save_state(state_path, state)
-    return {"imported": imported, "skipped": skipped, "failed": failed}
+    emit(phase="idle")
+    return {
+        "imported": imported,
+        "downloaded": imported,
+        "skipped": skipped,
+        "failed": failed,
+        "total": listed,
+        "listed": listed,
+        "bytes": total_bytes,
+    }
 
 
 def import_account(

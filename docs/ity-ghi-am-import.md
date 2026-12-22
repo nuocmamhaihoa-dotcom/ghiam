@@ -26,7 +26,9 @@ export GHIAM_HUB_URL='http://127.0.0.1:8088'   # URL control plane
 export GHIAM_TOKEN='...'                        # CONTROL_TOKEN nếu hub yêu cầu
 ```
 
-3. Hai tài khoản: chạy script hai lần với `ITY_USERNAME` khác, hoặc tạo file tạm (add vào `.gitignore`):
+Phần mềm PC (`MO-PHAN-MEM-PC.bat`) **tự tải WAV về ổ đĩa** khi mở nếu máy đã có `ITY_USERNAME` / `ITY_PASSWORD` (thêm `ITY_USERNAME_2` / `ITY_PASSWORD_2` cho tài khoản thứ hai). File nằm `data/recordings-in/`, rồi được phân tích trên PC. Không ghi mật khẩu vào JSON.
+
+3. Hai tài khoản: chạy script hai lần với `ITY_USERNAME` khác, hoặc `ITY_USERNAME_2`, hoặc tạo file tạm (add vào `.gitignore`):
 
 ```text
 c89394:mật_khẩu_1

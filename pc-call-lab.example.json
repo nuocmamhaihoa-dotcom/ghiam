@@ -20,11 +20,16 @@
   "cleanAudio": true,
   "denoiseAb": true,
   "lexicon": {},
-  "ityImport": false,
+  "ityImport": true,
   "ityDirection": "outgoing",
+  "ityMaxRecords": 0,
+  "itySleepMs": 80,
   "purpose": "close_order",
   "autoUpdate": true,
+  "autoDownload": true,
   "watchIntervalSec": 8,
+  "downloadIntervalSec": 300,
+  "hubPullLimit": 8000,
   "pcPort": 8103,
   "openBrowser": true
 }

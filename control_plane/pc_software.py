@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import importlib.util
 import json
 import os
 import shutil
@@ -19,6 +18,13 @@ from typing import Any
 import httpx
 
 from control_plane.customers import collapse
+from control_plane.pc_lab_stats import (
+    empty_download,
+    format_bytes,
+    has_ity_credentials,
+    ingest_recordings,
+    lab_dashboard,
+)
 from control_plane.pc_voice_lab import (
     load_config,
     load_state,
@@ -47,7 +53,7 @@ AUTO_JOBS = (
     {"id": "ffmpeg", "name": "Kiểm tra ffmpeg trên máy"},
     {"id": "update", "name": "Kiểm tra và cập nhật phiên bản mới nhất"},
     {"id": "hub", "name": "Kết nối VPS hub"},
-    {"id": "ity", "name": "Tải ghi âm ITY nếu đã bật (chỉ khi có biến môi trường)"},
+    {"id": "ity", "name": "Tự tải ghi âm về ổ đĩa PC (ITY / VPS / file sẵn có)"},
     {"id": "analyze", "name": "Phân tích ghi âm, cắt giọng NV, tái tạo câu"},
     {"id": "sync", "name": "Đẩy báo cáo, clip, render lên VPS"},
     {"id": "watch", "name": "Theo dõi thư mục ghi âm mới và chạy lại"},
@@ -130,7 +136,10 @@ def ensure_config(root: Path | None = None) -> dict[str, Any]:
         shutil.copyfile(example, target)
     cfg = load_config(target if target.is_file() else None)
     cfg.setdefault("autoUpdate", True)
+    cfg.setdefault("autoDownload", True)
     cfg.setdefault("watchIntervalSec", 8)
+    cfg.setdefault("downloadIntervalSec", 300)
+    cfg.setdefault("hubPullLimit", 8000)
     cfg.setdefault("pcPort", 8103)
     cfg.setdefault("openBrowser", True)
     cfg.setdefault("syncToHub", True)
@@ -395,25 +404,17 @@ def apply_update(
 
 
 def maybe_import_ity(recordings_dir: Path, cfg: dict[str, Any]) -> dict[str, Any]:
-    if not cfg.get("ityImport"):
-        return {"ok": True, "skipped": True}
-    user = os.environ.get("ITY_USERNAME") or os.environ.get("ITY_USER") or ""
-    password = os.environ.get("ITY_PASSWORD") or os.environ.get("ITY_PASS") or ""
-    if not user or not password:
-        return {"ok": False, "skipped": True, "reason": "missing_ity_env"}
+    if not cfg.get("autoDownload", True):
+        return {"ok": True, "skipped": True, "reason": "autoDownload=false"}
+    if not has_ity_credentials():
+        return {"ok": True, "skipped": True, "reason": "missing_ity_env"}
     recordings_dir.mkdir(parents=True, exist_ok=True)
     os.environ.setdefault("ITY_DOWNLOAD_DIR", str(recordings_dir))
-    script = ROOT / "scripts" / "import_ity_recordings.py"
-    if not script.is_file():
-        return {"ok": False, "reason": "script_missing"}
-    spec = importlib.util.spec_from_file_location("import_ity_recordings", script)
-    if spec is None or spec.loader is None:
-        return {"ok": False, "reason": "script_unreadable"}
     try:
-        module = importlib.util.module_from_spec(spec)
-        spec.loader.exec_module(module)
-        module.download_ity_to_folder(recordings_dir, direction=str(cfg.get("ityDirection") or "outgoing"))
-        return {"ok": True, "skipped": False}
+        from control_plane.pc_lab_stats import download_ity_recordings
+
+        result = download_ity_recordings(recordings_dir, cfg)
+        return {"ok": bool(result.get("ok")), **result}
     except Exception as exc:  # noqa: BLE001
         return {"ok": False, "reason": str(exc)[:200]}
 
@@ -434,7 +435,12 @@ class PcSoftware:
         self.cfg: dict[str, Any] = {}
         self.watching = False
         self.busy = False
+        self.downloading = False
         self.restart_needed = False
+        self.download: dict[str, Any] = empty_download()
+        self.lab: dict[str, Any] = {}
+        self.last_ingest_at = 0.0
+        self._last_download_note = 0
 
     def note(self, message: str) -> None:
         line = f"{_utc()} {message}"
@@ -462,6 +468,10 @@ class PcSoftware:
         with self.lock:
             logs = list(self.log[-40:])
             jobs = list(self.jobs.values())
+            lab = dict(self.lab)
+            download = dict(self.download)
+            downloading = self.downloading
+        download["running"] = bool(downloading or download.get("running"))
         return {
             "ok": True,
             "name": "Phần mềm PC ghi âm — chốt đơn",
@@ -469,6 +479,7 @@ class PcSoftware:
             "startedAt": self.started_at,
             "watching": self.watching,
             "busy": self.busy,
+            "downloading": downloading,
             "restartNeeded": self.restart_needed,
             "pc": self.pc,
             "hub": self.hub,
@@ -477,6 +488,8 @@ class PcSoftware:
             "lastSummary": self.last_summary,
             "lastSync": self.last_sync,
             "lastUpdate": self.last_update,
+            "lab": lab,
+            "download": download,
             "log": logs,
             "recordingsDir": cfg.get("_recordingsDir") or "",
             "outputDir": cfg.get("_outputDir") or "",
@@ -484,6 +497,43 @@ class PcSoftware:
             "deskUrl": str(self.hub.get("desk") or ""),
             "port": int(cfg.get("pcPort") or 8103),
         }
+
+    def refresh_lab(self) -> dict[str, Any]:
+        cfg = self.cfg or ensure_config(self.root)
+        self.cfg = cfg
+        recordings = Path(str(cfg["_recordingsDir"]))
+        output = Path(str(cfg["_outputDir"]))
+        with self.lock:
+            download = dict(self.download)
+            download["running"] = self.downloading
+        dashboard = lab_dashboard(recordings, output, download=download)
+        with self.lock:
+            self.lab = dashboard
+        return dashboard
+
+    def _on_download_progress(self, state: dict[str, Any]) -> None:
+        with self.lock:
+            self.download = dict(state)
+            self.download["running"] = True
+            downloaded = int(state.get("downloaded") or 0)
+        if downloaded and downloaded - self._last_download_note >= 25:
+            self._last_download_note = downloaded
+            self.note(
+                f"Đang tải về PC: {downloaded} file mới, {int(state.get('skipped') or 0)} đã có, "
+                f"{format_bytes(int(state.get('bytes') or 0))}."
+            )
+        listed = int(state.get("listed") or 0)
+        current = collapse(state.get("current") or "")
+        self.set_job(
+            "ity",
+            ok=True,
+            detail=(
+                f"{state.get('phase') or 'tải'}: mới {downloaded}, đã có {int(state.get('skipped') or 0)}, "
+                f"lỗi {int(state.get('failed') or 0)}"
+                + (f", trên {listed}" if listed else "")
+                + (f" · {current}" if current else "")
+            ),
+        )
 
     def boot(self, *, apply_updates: bool = True, open_browser: bool = False) -> dict[str, Any]:
         self.note("Mở phần mềm — bắt đầu chạy tự động.")
@@ -516,16 +566,78 @@ class PcSoftware:
             self.set_job("update", ok=True, detail="bỏ qua lúc khởi động")
         self.hub = connect_hub(hub_url, token) if hub_url else {"ok": False, "reason": "no_hub"}
         self.set_job("hub", ok=bool(self.hub.get("ok")) or not hub_url, detail="đã nối hub" if self.hub.get("ok") else (str(self.hub.get("reason") or "chưa điền hubUrl")))
-        recordings = Path(str(self.cfg["_recordingsDir"]))
-        try:
-            ity = maybe_import_ity(recordings, self.cfg)
-            self.set_job("ity", ok=bool(ity.get("ok")), detail="bỏ qua" if ity.get("skipped") else str(ity.get("reason") or "đã tải ITY"))
-        except Exception as exc:  # noqa: BLE001
-            self.set_job("ity", ok=False, detail=str(exc)[:160])
-        self.run_cycle()
+        self.refresh_lab()
+        if self.cfg.get("autoDownload", True):
+            self.set_job("ity", ok=True, detail="đang tải ghi âm về ổ đĩa PC…")
+        else:
+            self.set_job("ity", ok=True, detail="autoDownload=false — dùng file đã có trên đĩa")
         if open_browser or (self.cfg.get("openBrowser") and os.environ.get("PC_SOFTWARE_OPEN_BROWSER") != "0"):
             self._open_pages()
         return self.snapshot()
+
+    def ingest_now(self, *, background: bool = False) -> dict[str, Any]:
+        with self.lock:
+            if self.downloading:
+                return {"ok": True, "busy": True, "download": dict(self.download)}
+            self.downloading = True
+            self.download = empty_download()
+            self.download["running"] = True
+            self.download["phase"] = "listing"
+            self._last_download_note = 0
+        if background:
+            threading.Thread(target=self._ingest_run, name="pc-ingest", daemon=True).start()
+            return {"ok": True, "started": True, "download": dict(self.download)}
+        return self._ingest_run()
+
+    def _ingest_run(self) -> dict[str, Any]:
+        cfg = self.cfg or ensure_config(self.root)
+        self.cfg = cfg
+        recordings = Path(str(cfg["_recordingsDir"]))
+        hub_url = collapse(cfg.get("hubUrl") or os.environ.get("GHIAM_HUB_URL") or "")
+        token = collapse(cfg.get("hubToken") or os.environ.get("GHIAM_TOKEN") or os.environ.get("CONTROL_TOKEN") or "")
+        self.note("Đang tải ghi âm về ổ đĩa trên PC.")
+        try:
+            result = ingest_recordings(
+                recordings,
+                cfg,
+                hub_url=hub_url,
+                token=token,
+                progress=self._on_download_progress,
+            )
+            with self.lock:
+                self.download = dict(result)
+                self.download["running"] = False
+            self.last_ingest_at = time.time()
+            downloaded = int(result.get("downloaded") or 0)
+            skipped = int(result.get("skipped") or 0)
+            failed = int(result.get("failed") or 0)
+            listed = int(result.get("listed") or 0)
+            sources = ", ".join(result.get("sources") or []) or "disk"
+            detail = (
+                f"nguồn {sources}: tải mới {downloaded}, đã có {skipped}, lỗi {failed}"
+                + (f", trên {listed} file" if listed else "")
+                + f", {format_bytes(int(result.get('bytes') or 0))}"
+            )
+            if result.get("error") and downloaded == 0 and skipped == 0:
+                self.set_job("ity", ok=False, detail=str(result.get("error"))[:180])
+            else:
+                self.set_job("ity", ok=failed == 0 or downloaded > 0 or skipped > 0, detail=detail)
+            self.note("Tải xong. " + detail)
+            self.refresh_lab()
+            return {"ok": True, **result}
+        except Exception as exc:  # noqa: BLE001
+            with self.lock:
+                self.download["running"] = False
+                self.download["phase"] = "error"
+                self.download["error"] = str(exc)[:200]
+            self.set_job("ity", ok=False, detail=str(exc)[:180])
+            self.note(f"Tải ghi âm lỗi: {exc}")
+            self.refresh_lab()
+            return {"ok": False, "reason": str(exc)[:200], "download": dict(self.download)}
+        finally:
+            with self.lock:
+                self.downloading = False
+                self.download["running"] = False
 
     def run_cycle(self) -> dict[str, Any]:
         if self.busy:
@@ -544,9 +656,16 @@ class PcSoftware:
                 self.note("Đang phân tích ghi âm trên PC.")
                 summary = run_lab(cfg, recordings_dir=recordings, output_dir=output)
                 self.last_summary = summary
+                self.refresh_lab()
+                lab = self.lab or {}
                 n_new = int(summary.get("newRecordings") or 0)
-                n_all = int(summary.get("recordings") or 0)
-                self.set_job("analyze", ok=True, detail=f"{n_new} file mới, tổng {n_all}")
+                n_all = int(lab.get("filesAnalyzed") or summary.get("recordings") or 0)
+                pending = int(lab.get("filesPending") or 0)
+                self.set_job(
+                    "analyze",
+                    ok=True,
+                    detail=f"mới {n_new}, đã phân tích {n_all}, chờ {pending}, điểm TB {lab.get('avgCallScore') or summary.get('avgCallScore') or 0}",
+                )
             hub_url = collapse(cfg.get("hubUrl") or os.environ.get("GHIAM_HUB_URL") or "")
             token = collapse(cfg.get("hubToken") or os.environ.get("GHIAM_TOKEN") or os.environ.get("CONTROL_TOKEN") or "")
             if hub_url and cfg.get("syncToHub", True):
@@ -558,28 +677,46 @@ class PcSoftware:
                 self.set_job("sync", ok=True, detail="chưa có hubUrl — lưu trên PC")
             self.set_job("watch", ok=True, detail="đang theo dõi thư mục ghi âm")
             self.set_job("desk", ok=True, detail=str(self.hub.get("desk") or "bàn local"))
+            self.refresh_lab()
             self.note("Xong một vòng phân tích.")
-            return {"ok": True, "summary": self.last_summary, "sync": self.last_sync}
+            return {"ok": True, "summary": self.last_summary, "lab": self.lab, "sync": self.last_sync}
         except Exception as exc:  # noqa: BLE001
             self.set_job("analyze", ok=False, detail=str(exc)[:200])
             self.note(f"Lỗi: {exc}")
             return {"ok": False, "reason": str(exc)[:200]}
         finally:
+            try:
+                self.refresh_lab()
+            except Exception:  # noqa: BLE001
+                pass
             self.busy = False
 
     def watch_loop(self, interval: float = 8.0) -> None:
         self.watching = True
         cfg = self.cfg or ensure_config(self.root)
+        self.cfg = cfg
         recordings = Path(str(cfg["_recordingsDir"]))
         seen = load_state(Path(str(cfg["_outputDir"])) / "state.json")
         self.note("Theo dõi thư mục ghi âm mới.")
+        if cfg.get("autoDownload", True):
+            self.ingest_now()
+        self.run_cycle()
+        seen = load_state(Path(str(cfg["_outputDir"])) / "state.json")
+        last_ingest = time.time()
         while not self.stop.is_set():
             try:
+                cfg = self.cfg or ensure_config(self.root)
+                download_every = float(cfg.get("downloadIntervalSec") or 300)
+                if cfg.get("autoDownload", True) and time.time() - last_ingest >= max(30.0, download_every):
+                    self.ingest_now()
+                    last_ingest = time.time()
                 fresh = scan_new_recordings(recordings, seen)
                 if fresh:
-                    self.note(f"Có {len(fresh)} file mới.")
+                    self.note(f"Có {len(fresh)} file mới trên đĩa.")
                     self.run_cycle()
                     seen.update(str(item.get("sha256") or "") for item in fresh)
+                else:
+                    self.refresh_lab()
             except Exception as exc:  # noqa: BLE001
                 self.note(f"Watcher lỗi: {exc}")
             self.stop.wait(max(2.0, float(cfg.get("watchIntervalSec") or interval)))

@@ -7,7 +7,7 @@ import uuid
 from pathlib import Path
 from typing import Any
 
-from fastapi import APIRouter, File, Form, Header, HTTPException, UploadFile
+from fastapi import APIRouter, File, Form, Header, HTTPException, Query, UploadFile
 from fastapi.responses import FileResponse
 from pydantic import BaseModel, Field
 
@@ -425,10 +425,13 @@ def calls_recording_audio(recording_id: str, authorization: str | None = Header(
 
 
 @router.get("/v1/calls/recordings")
-def calls_recordings(authorization: str | None = Header(default=None)) -> dict[str, Any]:
+def calls_recordings(
+    authorization: str | None = Header(default=None),
+    limit: int = Query(default=200, ge=1, le=20000),
+) -> dict[str, Any]:
     _auth(authorization)
     _ready()
-    items = list_recordings(settings.call_db_path)
+    items = list_recordings(settings.call_db_path, limit=limit)
     return {"count": len(items), "items": items}
 
 

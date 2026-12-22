@@ -188,10 +188,11 @@
 
     <section id="pcSoftwareBox">
       <h2>Phần mềm trên PC</h2>
-      <p class="muted" id="pcSoftStatus">Mở <b>MO-PHAN-MEM-PC.bat</b> trên máy Windows. Một lần mở là tự kết nối VPS, phân tích ghi âm, theo dõi file mới, đồng bộ kho giọng và kiểm tra bản mới.</p>
+      <p class="muted" id="pcSoftStatus">Mở <b>MO-PHAN-MEM-PC.bat</b> trên máy Windows. Một lần mở là tự tải ghi âm về ổ đĩa, phân tích, theo dõi file mới, đồng bộ kho giọng và kiểm tra bản mới.</p>
       <div class="row">
         <button type="button" class="primary" id="pcUpdateBtn">Cập nhật phiên bản mới nhất</button>
         <button type="button" id="pcRunNowBtn">Phân tích ngay trên PC</button>
+        <button type="button" id="pcDownloadBtn">Tải ghi âm về PC</button>
         <a id="pcSoftLink" href="http://127.0.0.1:8103/" target="_blank" rel="noopener">Mở phần mềm PC</a>
       </div>
       <p class="status" id="pcSoftLog"></p>
@@ -1641,7 +1642,16 @@
       const log = document.getElementById("pcSoftLog");
       try {
         const data = await pcSoftFetch("/v1/pc/status");
-        st.textContent = "PC bản " + (data.version || "") + (data.watching ? " · đang theo dõi ghi âm" : "") + (data.hub && data.hub.ok ? " · đã nối VPS" : "");
+        const lab = data.lab || {};
+        const dl = data.download || {};
+        const counts = " · trên đĩa " + (lab.filesOnDisk || 0)
+          + " · đã phân tích " + (lab.filesAnalyzed || 0)
+          + " · chờ " + (lab.filesPending || 0);
+        st.textContent = "PC bản " + (data.version || "")
+          + (data.watching ? " · đang theo dõi ghi âm" : "")
+          + (data.downloading || dl.running ? " · đang tải về PC" : "")
+          + (data.hub && data.hub.ok ? " · đã nối VPS" : "")
+          + counts;
         log.textContent = data.restartNeeded
           ? "Đã cập nhật. Mở lại MO-PHAN-MEM-PC.bat."
           : ((data.log || []).slice(-1)[0] || "");
@@ -1664,6 +1674,17 @@
         await refreshPcSoft();
       } catch (_e) {
         log.textContent = "Mở MO-PHAN-MEM-PC.bat trên PC này rồi bấm lại. Nút cập nhật nằm trong phần mềm đó.";
+      }
+    });
+    document.getElementById("pcDownloadBtn").addEventListener("click", async () => {
+      const log = document.getElementById("pcSoftLog");
+      log.textContent = "Đang bảo PC tải ghi âm về ổ đĩa…";
+      try {
+        await pcSoftFetch("/v1/pc/download-now", { method: "POST", headers: { "Content-Type": "application/json" }, body: "{}" });
+        log.textContent = "Đã bắt đầu tải ghi âm về PC.";
+        await refreshPcSoft();
+      } catch (_e) {
+        log.textContent = "Mở MO-PHAN-MEM-PC.bat trên PC này rồi bấm lại.";
       }
     });
     document.getElementById("pcRunNowBtn").addEventListener("click", async () => {

@@ -24,7 +24,7 @@
       color: var(--text);
       line-height: 1.45;
     }
-    main { max-width: 920px; margin: 0 auto; padding: 1rem 1rem 3rem; }
+    main { max-width: 1100px; margin: 0 auto; padding: 1rem 1rem 3rem; }
     h1 { font-size: 1.35rem; margin: 0 0 0.25rem; }
     h2 { font-size: 1.05rem; margin: 0 0 0.75rem; }
     .sub { color: var(--muted); margin-bottom: 1rem; }
@@ -73,12 +73,39 @@
     a { color: var(--accent); }
     .muted { color: var(--muted); font-size: 0.92rem; }
     .status { min-height: 1.3em; color: var(--muted); }
+    .stats {
+      display: grid;
+      grid-template-columns: repeat(auto-fill, minmax(148px, 1fr));
+      gap: 0.55rem;
+    }
+    .stat {
+      background: #f8fafc;
+      border: 1px solid var(--line);
+      border-radius: 8px;
+      padding: 0.65rem 0.75rem;
+    }
+    .stat b { display: block; font-size: 1.28rem; line-height: 1.2; }
+    .stat span { color: var(--muted); font-size: 0.78rem; }
+    .bar { height: 8px; background: #e8eef4; border-radius: 99px; overflow: hidden; margin: 0.45rem 0; }
+    .bar > i { display: block; height: 100%; background: var(--accent); width: 0; }
+    .chips span {
+      display: inline-block;
+      margin: 0.15rem 0.25rem 0 0;
+      padding: 0.12rem 0.5rem;
+      background: #eef2f7;
+      border-radius: 999px;
+      font-size: 0.78rem;
+    }
+    .table-wrap { overflow: auto; max-height: 420px; }
+    table { width: 100%; border-collapse: collapse; font-size: 0.8rem; }
+    th, td { border-bottom: 1px solid var(--line); text-align: left; padding: 0.38rem 0.4rem; vertical-align: top; }
+    th { color: var(--muted); font-weight: 600; position: sticky; top: 0; background: #fff; }
   </style>
 </head>
 <body>
   <main>
     <h1>Phần mềm PC ghi âm — chốt đơn</h1>
-    <p class="sub">Mở file này là đủ. Máy tự kết nối VPS, phân tích ghi âm, theo dõi file mới, đồng bộ kho giọng và kiểm tra bản mới.</p>
+    <p class="sub">Mở file này là đủ. Máy tự tải ghi âm về ổ đĩa, phân tích, theo dõi file mới, đồng bộ kho giọng và kiểm tra bản mới.</p>
 
     <section>
       <h2>Cập nhật</h2>
@@ -88,10 +115,57 @@
       </p>
       <div class="row">
         <button type="button" class="primary big" id="updateBtn">Cập nhật phiên bản mới nhất</button>
+        <button type="button" id="downloadBtn">Tải ghi âm ngay</button>
         <button type="button" id="runNowBtn">Chạy phân tích ngay</button>
         <a id="deskLink" href="/" target="_blank" rel="noopener">Mở bàn gọi</a>
       </div>
       <p class="status" id="updateStatus"></p>
+    </section>
+
+    <section>
+      <h2>Tải về PC và phân tích</h2>
+      <p id="downloadLine" class="muted">Đang kiểm tra ổ đĩa…</p>
+      <div class="bar" id="dlBarWrap" hidden><i id="dlBar"></i></div>
+      <div class="stats" id="heroStats"></div>
+    </section>
+
+    <section>
+      <h2>Các chỉ số phân tích</h2>
+      <div class="stats" id="metricStats"></div>
+    </section>
+
+    <section>
+      <h2>Đã phân tích được gì</h2>
+      <p id="learnedLine" class="muted">Chưa có báo cáo.</p>
+      <p class="chips" id="outcomeChips"></p>
+      <p class="chips" id="kindChips"></p>
+      <p class="chips" id="objChips"></p>
+      <ul id="sampleLines"></ul>
+    </section>
+
+    <section>
+      <h2>Từng file đã phân tích</h2>
+      <div class="table-wrap">
+        <table>
+          <thead>
+            <tr>
+              <th>File</th>
+              <th>Thời lượng</th>
+              <th>SNR</th>
+              <th>Chất lượng</th>
+              <th>Điểm gọi</th>
+              <th>Kết quả</th>
+              <th>Trạng thái</th>
+              <th>Clip</th>
+              <th>Bài học</th>
+              <th>Đã phân tích được</th>
+            </tr>
+          </thead>
+          <tbody id="fileRows">
+            <tr><td colspan="10" class="muted">Chưa có file.</td></tr>
+          </tbody>
+        </table>
+      </div>
     </section>
 
     <section>
@@ -107,6 +181,8 @@
   </main>
   <script>
     const $ = (id) => document.getElementById(id);
+    let pollMs = 8000;
+    let pollTimer = null;
 
     async function api(path, opts) {
       const res = await fetch(path, {
@@ -125,11 +201,107 @@
       el.className = "pill" + (kind ? " " + kind : "");
     }
 
+    function n(v) { return Number(v || 0); }
+    function esc(v) {
+      return String(v == null ? "" : v)
+        .replace(/&/g, "&amp;")
+        .replace(/</g, "&lt;")
+        .replace(/>/g, "&gt;")
+        .replace(/"/g, "&quot;");
+    }
+    function chips(obj) {
+      const entries = Object.entries(obj || {});
+      if (!entries.length) return "";
+      return entries.map(([key, val]) => "<span>" + esc(key) + ": " + esc(val) + "</span>").join("");
+    }
+    function stat(label, value) {
+      return "<div class=\"stat\"><b>" + esc(value) + "</b><span>" + esc(label) + "</span></div>";
+    }
+
+    function renderLab(status) {
+      const lab = status.lab || {};
+      const dl = status.download || {};
+      const running = !!(status.downloading || dl.running);
+      const listed = n(dl.listed);
+      const got = n(dl.downloaded) + n(dl.skipped);
+      let line = running
+        ? ("Đang tải về ổ đĩa PC" + (dl.source ? " (" + dl.source + ")" : "") + (dl.current ? " · " + dl.current : "") + "…")
+        : ("Ổ đĩa: " + (lab.filesOnDisk || 0) + " file · " + (lab.bytesOnDiskLabel || "0 B"));
+      if (dl.error) line += " · " + dl.error;
+      $("downloadLine").textContent = line;
+      const wrap = $("dlBarWrap");
+      const bar = $("dlBar");
+      if (running && listed > 0) {
+        wrap.hidden = false;
+        bar.style.width = Math.min(100, Math.round(100 * got / listed)) + "%";
+      } else if (running) {
+        wrap.hidden = false;
+        bar.style.width = "35%";
+      } else {
+        wrap.hidden = true;
+      }
+      $("heroStats").innerHTML = [
+        stat("File trên PC", lab.filesOnDisk || 0),
+        stat("Tải mới phiên này", lab.filesDownloadedSession || 0),
+        stat("Đã phân tích", lab.filesAnalyzed || 0),
+        stat("Chờ phân tích", lab.filesPending || 0),
+        stat("Sẵn sàng", lab.filesReady || 0),
+        stat("Cần duyệt", lab.filesNeedsReview || 0),
+        stat("Lỗi tải", lab.filesFailedSession || 0),
+        stat("Dung lượng trên đĩa", lab.bytesOnDiskLabel || "0 B"),
+      ].join("");
+      $("metricStats").innerHTML = [
+        stat("Điểm chất lượng TB", lab.avgQuality || 0),
+        stat("Điểm cuộc gọi TB", lab.avgCallScore || 0),
+        stat("SNR TB (dB)", lab.avgSnrDb || 0),
+        stat("Tổng thời lượng", lab.durationTotalLabel || "0 giây"),
+        stat("Tỷ lệ nói", lab.avgSpeechRatio || 0),
+        stat("NV nói / hội thoại", lab.avgTalkRatioAgent || 0),
+        stat("Cao độ median (Hz)", lab.medianPitchHz || 0),
+        stat("Clip NV giữ", lab.clipsKept || 0),
+        stat("Clip loại", lab.clipsRejected || 0),
+        stat("Bài học", lab.lessons || 0),
+        stat("Có lời thoại", lab.transcriptFiles || 0),
+        stat("Đã khớp giờ", lab.alignedFiles || 0),
+        stat("Lộ giảm giá", lab.discountLeaks || 0),
+        stat("Tín hiệu mua", lab.buyingSignals || 0),
+        stat("Câu hỏi chưa đáp", lab.unansweredQuestions || 0),
+        stat("Jitter TB", lab.avgJitter || 0),
+      ].join("");
+      const learned = lab.learned || {};
+      $("learnedLine").textContent = lab.filesAnalyzed
+        ? ("Đã phân tích " + lab.filesAnalyzed + " file, " + (learned.lessons || 0) + " bài học, " + (learned.clipsKept || 0) + " clip giọng NV, " + (learned.readyFiles || 0) + " file sẵn sàng dùng.")
+        : "Chưa phân tích được file nào. Đặt WAV vào thư mục ghi âm hoặc chờ tải ITY / VPS.";
+      $("outcomeChips").innerHTML = chips(lab.outcomes) || "";
+      $("kindChips").innerHTML = chips(learned.lessonKinds || lab.lessonKinds) || "";
+      $("objChips").innerHTML = chips(lab.objections) || "";
+      const samples = learned.sampleLines || [];
+      $("sampleLines").innerHTML = samples.length
+        ? samples.map((line) => "<li>" + esc(line) + "</li>").join("")
+        : "";
+      const rows = lab.recent || [];
+      $("fileRows").innerHTML = rows.length
+        ? rows.map((row) => "<tr>" + [
+          esc(row.name || ""),
+          esc(row.durationLabel || row.durationSec || ""),
+          esc(row.snrDb),
+          esc(row.quality),
+          esc(row.callScore),
+          esc(row.outcome || "—"),
+          esc(row.status || "—"),
+          esc(row.clips),
+          esc(row.lessons),
+          esc(row.what || ""),
+        ].map((cell) => "<td>" + cell + "</td>").join("") + "</tr>").join("")
+        : "<tr><td colspan=\"10\" class=\"muted\">Chưa có file.</td></tr>";
+      return running;
+    }
+
     function render(status) {
       pill($("verPill"), "bản " + (status.version || "?"), "ok");
       $("hubLine").textContent = status.hub && status.hub.ok
         ? "Đã nối VPS. Bàn gọi: " + (status.deskUrl || "")
-        : (status.hubUrl ? "Chưa nối được VPS — kiểm tra hubUrl trong pc-call-lab.json" : "Chưa điền hubUrl. Phần mềm vẫn phân tích trên PC.");
+        : (status.hubUrl ? "Chưa nối được VPS — kiểm tra hubUrl trong pc-call-lab.json" : "Chưa điền hubUrl. Phần mềm vẫn tải file sẵn có trên PC rồi phân tích.");
       if (status.deskUrl) $("deskLink").href = status.deskUrl;
       const jobs = status.jobs || [];
       $("jobList").innerHTML = jobs.map((job) => {
@@ -141,6 +313,15 @@
         pill($("updPill"), "đã cập nhật — mở lại phần mềm", "warn");
         $("updateStatus").textContent = "Đã cài bản mới. Đóng cửa sổ này rồi mở lại MO-PHAN-MEM-PC.bat.";
       }
+      const running = renderLab(status);
+      setPoll(running ? 1500 : 8000);
+    }
+
+    function setPoll(ms) {
+      if (pollMs === ms && pollTimer) return;
+      pollMs = ms;
+      if (pollTimer) clearInterval(pollTimer);
+      pollTimer = setInterval(() => { refresh().catch(() => {}); }, pollMs);
     }
 
     async function refresh() {
@@ -186,12 +367,26 @@
       }
     });
 
+    $("downloadBtn").addEventListener("click", async () => {
+      $("downloadBtn").disabled = true;
+      $("updateStatus").textContent = "Đang tải ghi âm về ổ đĩa PC…";
+      try {
+        await api("/v1/pc/download-now", { method: "POST", body: "{}" });
+        $("updateStatus").textContent = "Đã bắt đầu tải. Số file cập nhật trên bảng phía trên.";
+        await refresh();
+      } catch (err) {
+        $("updateStatus").textContent = err.message;
+      } finally {
+        $("downloadBtn").disabled = false;
+      }
+    });
+
     $("runNowBtn").addEventListener("click", async () => {
       $("runNowBtn").disabled = true;
-      $("updateStatus").textContent = "Đang phân tích ghi âm…";
+      $("updateStatus").textContent = "Đang phân tích ghi âm trên PC…";
       try {
         await api("/v1/pc/run-now", { method: "POST", body: "{}" });
-        $("updateStatus").textContent = "Đã chạy một vòng phân tích + đồng bộ.";
+        $("updateStatus").textContent = "Đã chạy một vòng tải + phân tích + đồng bộ.";
         await refresh();
       } catch (err) {
         $("updateStatus").textContent = err.message;
@@ -203,7 +398,7 @@
     refresh().then(checkOnce).catch((err) => {
       $("updateStatus").textContent = err.message;
     });
-    setInterval(() => { refresh().catch(() => {}); }, 8000);
+    setPoll(8000);
   </script>
 </body>
 </html>

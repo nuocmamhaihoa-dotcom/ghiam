@@ -261,7 +261,7 @@ Lần đầu phần mềm:
 1. Tạo `.venv` và cài `requirements.txt` nếu chưa có.
 2. Tạo `pc-call-lab.json` từ file mẫu nếu chưa có. Sửa `recordingsDir` và `hubUrl` khi cần.
 3. Mở giao diện tại `http://127.0.0.1:8103/` với nút **Cập nhật phiên bản mới nhất**.
-4. Tự kiểm tra ffmpeg, nối VPS hub, phân tích ghi âm, đẩy clip/báo cáo lên VPS, theo dõi thư mục file mới.
+4. Tự tải ghi âm về ổ đĩa PC (ITY nếu có tài khoản trên máy, kho trên VPS, file Zoiper sẵn có), hiện số file tải / đã phân tích / đang chờ, phân tích, đẩy clip/báo cáo lên VPS, theo dõi thư mục file mới.
 5. Mở bàn gọi `/ban` trên trình duyệt nếu đã điền `hubUrl`.
 6. Đăng ký tác vụ Windows `GhiamCallDesk` để lần đăng nhập sau tự chạy.
 
@@ -275,12 +275,17 @@ Nút **Cập nhật phiên bản mới nhất** kéo bản mới từ git (`git 
 | `hubUrl` / `hubToken` | trống | Địa chỉ VPS. Có thì tự đồng bộ, không phân tích lại trên server |
 | `autoUpdate` | `true` | Khi mở phần mềm, nếu git sạch và có bản mới thì kéo luôn |
 | `watchIntervalSec` | `8` | Nhịp quét file ghi âm mới |
+| `autoDownload` | `true` | Khi mở phần mềm, tự tải ghi âm về `recordingsDir` rồi phân tích |
+| `downloadIntervalSec` | `300` | Nhịp tải lại ITY / VPS (giây) |
+| `hubPullLimit` | `8000` | Số file tối đa kéo từ VPS một lần |
 | `pcPort` | `8103` | Cổng giao diện phần mềm trên máy này |
 | `openBrowser` | `true` | Tự mở trình duyệt |
 | `syncToHub` | `true` | Đẩy báo cáo, clip, render lên VPS |
-| `ityImport` | `false` | Tải ITY khi có biến môi trường, không ghi mật khẩu vào JSON |
+| `ityImport` | `true` | Tải ITY khi có biến môi trường; không ghi mật khẩu vào JSON |
 
-Không ghi mật khẩu ITY vào `pc-call-lab.json`. Nếu cần tải ghi âm ITY trên PC (mạng Việt Nam), đặt `ITY_USERNAME` / `ITY_PASSWORD` rồi bật `ityImport`.
+Không ghi mật khẩu ITY vào `pc-call-lab.json`. Đặt `ITY_USERNAME` / `ITY_PASSWORD` (thêm `ITY_USERNAME_2` / `ITY_PASSWORD_2` nếu có hai tài khoản) trên máy Windows. File WAV lưu trên đĩa tại `data/recordings-in/`, không chỉ trong RAM.
+
+Giao diện `http://127.0.0.1:8103/` hiện số file đã tải về, số đã phân tích, số đang chờ, SNR, điểm cuộc gọi, clip NV, bài học, kết quả, phản đối, và bảng từng file đã phân tích được gì. Cùng số liệu nằm ở `data/pc-voice-lab/lab-dashboard.json`.
 
 Kết quả nằm trong `data/pc-voice-lab/`. Mở `bao-cao.html` hoặc `summary.json` để xem số file, điểm cuộc gọi, số clip giữ lại.
 

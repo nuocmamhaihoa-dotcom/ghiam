@@ -83,7 +83,14 @@ def pc_file() -> FileResponse:
 
 @app.get("/v1/pc/status")
 def status() -> dict[str, Any]:
-    return engine().snapshot()
+    soft = engine()
+    try:
+        if not soft.cfg:
+            soft.cfg = ensure_config(soft.root)
+        soft.refresh_lab()
+    except Exception:  # noqa: BLE001
+        pass
+    return soft.snapshot()
 
 
 @app.get("/v1/pc/jobs")
@@ -110,8 +117,28 @@ def update(body: UpdateBody | None = None) -> dict[str, Any]:
 
 @app.post("/v1/pc/run-now")
 def run_now() -> dict[str, Any]:
+    engine().ingest_now(background=True)
     done = engine().run_cycle()
     return {"ok": bool(done.get("ok")), **done, "status": engine().snapshot()}
+
+
+@app.post("/v1/pc/download-now")
+def download_now() -> dict[str, Any]:
+    started = engine().ingest_now(background=True)
+    return {"ok": True, **started, "status": engine().snapshot()}
+
+
+@app.get("/v1/pc/lab")
+def lab() -> dict[str, Any]:
+    soft = engine()
+    try:
+        if not soft.cfg:
+            soft.cfg = ensure_config(soft.root)
+        soft.refresh_lab()
+    except Exception:  # noqa: BLE001
+        pass
+    snap = soft.snapshot()
+    return {"ok": True, "lab": snap.get("lab") or {}, "download": snap.get("download") or {}}
 
 
 @app.get("/v1/pc/log")

@@ -249,6 +249,8 @@ def pc_software_info() -> dict[str, Any]:
         "jobs": software_jobs(),
         "oneClick": True,
         "autoOnOpen": True,
+        "autoDownload": True,
+        "labUrl": "http://127.0.0.1:8103/#lab",
     }
 
 

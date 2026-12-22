@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import argparse
+import importlib.util
 import json
 import os
 import sys
@@ -23,18 +24,16 @@ from control_plane.pc_voice_lab import (  # noqa: E402
 
 
 def _maybe_import_ity(recordings_dir: Path, cfg: dict) -> None:
-    if not cfg.get("ityImport"):
+    if not cfg.get("autoDownload", True) and not cfg.get("ityImport"):
         return
     user = os.environ.get("ITY_USERNAME") or os.environ.get("ITY_USER") or ""
     password = os.environ.get("ITY_PASSWORD") or os.environ.get("ITY_PASS") or ""
     if not user or not password:
-        print("ityImport bật nhưng thiếu ITY_USERNAME / ITY_PASSWORD.", file=sys.stderr)
+        print("Tự tải ITY: thiếu ITY_USERNAME / ITY_PASSWORD trên máy.", file=sys.stderr)
         return
     recordings_dir.mkdir(parents=True, exist_ok=True)
     os.environ.setdefault("ITY_DOWNLOAD_DIR", str(recordings_dir))
     print("Tải ghi âm ITY trên PC vào", recordings_dir)
-    import importlib.util
-
     script = ROOT / "scripts" / "import_ity_recordings.py"
     spec = importlib.util.spec_from_file_location("import_ity_recordings", script)
     if spec is None or spec.loader is None:
