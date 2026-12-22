@@ -49,6 +49,7 @@ PRESERVE_RELATIVE = (
     "pc_agent/windows/state",
     "data/pc-voice-lab",
     "data/recordings-in",
+    "models",
 )
 AUTO_JOBS = (
     {"id": "config", "name": "Tạo file kết nối pc-call-lab.json nếu chưa có"},
@@ -472,37 +473,126 @@ def apply_git_update(root: Path) -> dict[str, Any]:
         shutil.rmtree(backup, ignore_errors=True)
 
 
-def apply_zip_update(root: Path, zip_path: Path) -> dict[str, Any]:
+def _zip_source(extract: Path) -> Path:
+    children = [item for item in extract.iterdir()]
+    if len(children) == 1 and children[0].is_dir():
+        return children[0]
+    return extract
+
+
+def _backup_code(root: Path, backup: Path) -> None:
+    skip = {item.split("/")[0] for item in PRESERVE_RELATIVE}
+    skip.update({".git", ".venv", "runtime", "data", "logs"})
+    for item in root.iterdir():
+        if item.name in skip:
+            continue
+        dest = backup / item.name
+        if item.is_dir():
+            shutil.copytree(item, dest, dirs_exist_ok=True)
+        elif item.is_file():
+            shutil.copy2(item, dest)
+
+
+def apply_zip_update(root: Path, zip_path: Path, *, expected_version: str = "") -> dict[str, Any]:
     if not zip_path.is_file():
         return {"ok": False, "reason": "zip_missing"}
     backup = Path(tempfile.mkdtemp(prefix="ghiam-preserve-"))
+    code_backup = Path(tempfile.mkdtemp(prefix="ghiam-code-"))
     extract = Path(tempfile.mkdtemp(prefix="ghiam-extract-"))
+    before = read_version(root)
     try:
-        _copy_preserve(root, backup)
+        if not zipfile.is_zipfile(zip_path):
+            return {"ok": False, "reason": "zip_invalid"}
         with zipfile.ZipFile(zip_path) as archive:
+            bad = archive.testzip()
+            if bad:
+                return {"ok": False, "reason": f"zip_corrupt:{bad}"}
             archive.extractall(extract)
-        source = extract
-        children = [item for item in extract.iterdir()]
-        if len(children) == 1 and children[0].is_dir():
-            source = children[0]
+        source = _zip_source(extract)
+        if not (source / "VERSION").is_file() or not (source / "control_plane").is_dir():
+            return {"ok": False, "reason": "zip_incomplete"}
+        packed = (source / "VERSION").read_text(encoding="utf-8").strip()
+        if expected_version and packed and packed != expected_version:
+            return {"ok": False, "reason": f"zip_version_{packed}"}
+        _copy_preserve(root, backup)
+        _backup_code(root, code_backup)
         skip = {item.split("/")[0] for item in PRESERVE_RELATIVE}
-        skip.update({".git", ".venv"})
+        skip.update({".git", ".venv", "runtime"})
         for item in source.iterdir():
             if item.name in skip:
                 continue
             dest = root / item.name
             if item.is_dir():
                 if dest.exists():
-                    shutil.rmtree(dest, ignore_errors=True)
+                    shutil.rmtree(dest)
                 shutil.copytree(item, dest)
             else:
                 shutil.copy2(item, dest)
         _restore_preserve(root, backup)
+        after = read_version(root)
+        if expected_version and after != expected_version:
+            raise RuntimeError(f"version_mismatch:{after}")
+        if not after or after == "0.0.0":
+            raise RuntimeError("version_missing")
         pip = _pip_install(root)
-        return {"ok": True, "engine": "zip", "version": read_version(root), "pip": pip}
+        return {
+            "ok": True,
+            "engine": "zip",
+            "version": after,
+            "previousVersion": before,
+            "pip": pip,
+            "preserved": [rel for rel in PRESERVE_RELATIVE if (root / rel).exists()],
+        }
+    except Exception as exc:  # noqa: BLE001
+        _backup_code_restore(root, code_backup)
+        _restore_preserve(root, backup)
+        return {"ok": False, "reason": str(exc)[:200], "version": read_version(root), "previousVersion": before}
     finally:
         shutil.rmtree(backup, ignore_errors=True)
+        shutil.rmtree(code_backup, ignore_errors=True)
         shutil.rmtree(extract, ignore_errors=True)
+
+
+def _backup_code_restore(root: Path, backup: Path) -> None:
+    if not backup.is_dir():
+        return
+    for item in backup.iterdir():
+        dest = root / item.name
+        if item.is_dir():
+            if dest.exists():
+                shutil.rmtree(dest, ignore_errors=True)
+            shutil.copytree(item, dest)
+        elif item.is_file():
+            shutil.copy2(item, dest)
+
+
+def schedule_restart(root: Path) -> bool:
+    """Tắt tiến trình hiện tại rồi mở lại phần mềm. Không chạy trong lúc test."""
+    if os.environ.get("PC_SOFTWARE_AUTOSTART", "1") == "0":
+        return False
+    if os.name != "nt":
+        return False
+    launcher = root / "MO-PHAN-MEM-PC.vbs"
+    if not launcher.is_file():
+        launcher = root / "MO-PHAN-MEM-PC.bat"
+    if not launcher.is_file():
+        return False
+    command = (
+        "Start-Sleep -Seconds 2; "
+        f"Start-Process -FilePath '{launcher}' -WorkingDirectory '{root}'"
+    )
+    subprocess.Popen(
+        ["powershell.exe", "-NoProfile", "-WindowStyle", "Hidden", "-Command", command],
+        cwd=str(root),
+        close_fds=True,
+    )
+
+    def _exit() -> None:
+        time.sleep(1.0)
+        os._exit(0)
+
+    threading.Thread(target=_exit, name="pc-restart", daemon=True).start()
+    return True
 
 
 def apply_update(
@@ -544,7 +634,8 @@ def apply_update(
             if dest.stat().st_size < 1000:
                 last_error = "zip_too_small"
                 continue
-            zipped = apply_zip_update(base, dest)
+            expected = str(check.get("remoteVersion") or "")
+            zipped = apply_zip_update(base, dest, expected_version=expected)
             return {**zipped, "updated": bool(zipped.get("ok")), "check": check, "packageUrl": url}
         except Exception as exc:  # noqa: BLE001
             last_error = str(exc)[:200]
@@ -722,7 +813,8 @@ class PcSoftware:
                     self.set_job("update", ok=bool(applied.get("ok")), detail=str(applied.get("reason") or applied.get("engine") or ""))
                     if applied.get("updated"):
                         self.restart_needed = True
-                        self.note("Đã cập nhật. Cần mở lại phần mềm.")
+                        self.note("Đã cập nhật. Đang tự mở lại phần mềm, giữ dữ liệu cũ.")
+                        schedule_restart(self.root)
                         return self.snapshot()
                 else:
                     self.set_job("update", ok=True, detail="đã là bản mới nhất" if not check.get("available") else "chưa cập nhật tự động")
@@ -903,7 +995,9 @@ class PcSoftware:
         self.set_job("update", ok=bool(applied.get("ok")), detail=str(applied.get("reason") or applied.get("engine") or "xong"))
         if applied.get("updated"):
             self.restart_needed = True
-            self.note("Đã cài bản mới. Mở lại phần mềm để dùng.")
+            restarted = schedule_restart(self.root)
+            applied["restarting"] = restarted
+            self.note("Đã cài bản mới. Đang tự mở lại, giữ dữ liệu cũ.")
         elif applied.get("ok"):
             self.note("Đang dùng bản mới nhất.")
         else:

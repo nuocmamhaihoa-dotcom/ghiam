@@ -179,6 +179,8 @@ class PcSoftwareTests(unittest.TestCase):
             (inner / "VERSION").write_text("0.4.0\n", encoding="utf-8")
             (inner / "requirements.txt").write_text("# none\n", encoding="utf-8")
             (inner / "fresh.py").write_text("ok\n", encoding="utf-8")
+            (inner / "control_plane").mkdir()
+            (inner / "control_plane" / "__init__.py").write_text("", encoding="utf-8")
             with zipfile.ZipFile(pack, "w") as archive:
                 for path in inner.rglob("*"):
                     archive.write(path, path.relative_to(inner))
@@ -188,6 +190,16 @@ class PcSoftwareTests(unittest.TestCase):
             self.assertTrue((root / "fresh.py").is_file())
             self.assertEqual((root / "data" / "keep.txt").read_text(encoding="utf-8"), "mine\n")
             self.assertIn("keep", (root / "pc-call-lab.json").read_text(encoding="utf-8"))
+            (root / ".env").write_text("ITY_USERNAME=keep-user\n", encoding="utf-8")
+            (root / "data" / "recordings-in").mkdir(parents=True, exist_ok=True)
+            (root / "data" / "recordings-in" / "cu.wav").write_bytes(b"RIFF")
+            again = apply_zip_update(root, pack, expected_version="0.4.0")
+            self.assertTrue(again.get("ok"), again)
+            self.assertEqual((root / ".env").read_text(encoding="utf-8"), "ITY_USERNAME=keep-user\n")
+            self.assertEqual((root / "data" / "recordings-in" / "cu.wav").read_bytes(), b"RIFF")
+            bad = apply_zip_update(root, pack, expected_version="9.9.9")
+            self.assertFalse(bad.get("ok"))
+            self.assertEqual(read_version(root), "0.4.0")
 
     def test_run_cycle_probes_ffmpeg_without_boot(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:

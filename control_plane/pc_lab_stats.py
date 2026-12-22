@@ -303,6 +303,13 @@ def lab_dashboard(
     snrs = [float((report.get("audio") or {}).get("snrDb") or 0) for report in reports]
     volumes = [float((report.get("audio") or {}).get("meanVolumeDb") or 0) for report in reports if (report.get("audio") or {}).get("meanVolumeDb") is not None]
     speech_ratios = [float((report.get("silence") or {}).get("speechRatio") or 0) for report in reports]
+    silence_ratios = [float((report.get("silence") or {}).get("silenceRatio") or 0) for report in reports]
+    longest_silence = [float((report.get("silence") or {}).get("longestSilenceSec") or 0) for report in reports]
+    clipping = [float((report.get("audio") or {}).get("clippingRatio") or 0) for report in reports]
+    talk_customer = [float((report.get("conversation") or {}).get("talkRatioCustomer") or 0) for report in reports if (report.get("conversation") or {}).get("talkRatioCustomer") is not None]
+    barge = [int((report.get("diarization") or {}).get("bargeInCount") or 0) for report in reports]
+    overlap = [float((report.get("diarization") or {}).get("overlapSec") or 0) for report in reports]
+    stt_conf = [float((report.get("stt") or {}).get("confidence") or 0) for report in reports if (report.get("stt") or {}).get("confidence")]
     durations = [float((report.get("file") or {}).get("durationSec") or 0) for report in reports]
     talk_agent = [float((report.get("conversation") or {}).get("talkRatioAgent") or 0) for report in reports if (report.get("conversation") or {}).get("talkRatioAgent")]
     pitches = [
@@ -384,7 +391,14 @@ def lab_dashboard(
         "medianSnrDb": _median(snrs),
         "avgMeanVolumeDb": _avg(volumes),
         "avgSpeechRatio": _avg(speech_ratios),
+        "avgSilenceRatio": _avg(silence_ratios),
+        "avgLongestSilenceSec": _avg(longest_silence),
+        "avgClippingRatio": _avg(clipping),
         "avgTalkRatioAgent": _avg(talk_agent),
+        "avgTalkRatioCustomer": _avg(talk_customer),
+        "bargeInTotal": sum(barge),
+        "overlapSecTotal": round(sum(overlap), 1),
+        "avgSttConfidence": _avg(stt_conf),
         "durationTotalSec": duration_total,
         "durationTotalLabel": format_duration(duration_total),
         "medianPitchHz": float(summary.get("medianPitchHz") or _median(pitches)),

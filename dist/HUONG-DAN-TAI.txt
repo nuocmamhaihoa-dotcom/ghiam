@@ -1,13 +1,12 @@
-Bộ cài Windows — phần mềm PC ghi âm chốt đơn (bản 0.6.8)
+Bộ cài Windows — phần mềm PC ghi âm chốt đơn (bản 0.6.9)
 
 Tải trên VPS:
 http://14.225.198.188:8088/tai/pc.exe
 http://14.225.198.188:8088/tai
 http://14.225.198.188:8088/tai-pc
 
-Cách cài:
-1. Nếu bộ cài cũ đang báo lỗi ghi file, bấm Hủy bỏ.
-2. Chạy ghiam-phan-mem-pc-setup.exe bản 0.6.8. SmartScreen: Keep / Run anyway.
-3. Bộ cài tự tắt phần mềm cũ rồi mới ghi file. Không cần bấm Bỏ qua.
-4. Mở shortcut Phan mem PC ghi am.
-5. Phần mềm tự kéo file ghi âm từ VPS về data\recordings-in.
+Cách cập nhật không mất dữ liệu:
+1. Mở phần mềm đang cài.
+2. Bấm Cập nhật phiên bản mới nhất.
+3. Phần mềm tự mở lại. Giữ data, báo cáo, pc-call-lab.json và .env.
+4. Nếu đang cài bằng bộ cài cũ và gặp lỗi ghi file, hủy bộ cài đó rồi chạy bản 0.6.9.

@@ -114,11 +114,11 @@ GITHUB_PC_ZIP = (
 )
 GITHUB_PC_ZIP_VERSIONED = (
     "https://github.com/nuocmamhaihoa-dotcom/ghiam/blob/"
-    "cursor/ai-goi-chot-don-ad8d/dist/ghiam-phan-mem-pc-0.6.8.zip"
+    "cursor/ai-goi-chot-don-ad8d/dist/ghiam-phan-mem-pc-0.6.9.zip"
 )
 GITHUB_PC_RAW = (
     "https://raw.githubusercontent.com/nuocmamhaihoa-dotcom/ghiam/"
-    "cursor/ai-goi-chot-don-ad8d/dist/ghiam-phan-mem-pc-0.6.8.zip"
+    "cursor/ai-goi-chot-don-ad8d/dist/ghiam-phan-mem-pc-0.6.9.zip"
 )
 GITHUB_PC_ZIP_RAW = (
     "https://raw.githubusercontent.com/nuocmamhaihoa-dotcom/ghiam/"
@@ -143,7 +143,7 @@ GITHUB_PC_EXE = (
 )
 GITHUB_PC_EXE_VERSIONED = (
     "https://github.com/nuocmamhaihoa-dotcom/ghiam/blob/"
-    "cursor/ai-goi-chot-don-ad8d/dist/ghiam-phan-mem-pc-setup-0.6.8.exe"
+    "cursor/ai-goi-chot-don-ad8d/dist/ghiam-phan-mem-pc-setup-0.6.9.exe"
 )
 GITHUB_PC_EXE_RAW = (
     "https://raw.githubusercontent.com/nuocmamhaihoa-dotcom/ghiam/"
@@ -169,6 +169,7 @@ _PC_DOCS = (
     "ity-ghi-am-import.md",
     "phan-mem-tai-tao-giong.md",
     "nang-cap-8-lop-thi-truong.md",
+    "phan-tich-cuoc-goi-thi-truong.md",
     "ai-goi-nguon-hoc.md",
     "desk-kich-ban-lo-trinh.md",
 )
@@ -217,7 +218,7 @@ https://github.com/nuocmamhaihoa-dotcom/ghiam/blob/cursor/ai-goi-chot-don-ad8d/d
 Không mở file .zip/.exe raw trên tab: trình duyệt sẽ trắng.
 
 Tải zip (nếu không dùng bộ cài):
-https://github.com/nuocmamhaihoa-dotcom/ghiam/blob/cursor/ai-goi-chot-don-ad8d/dist/ghiam-phan-mem-pc-0.6.8.zip
+https://github.com/nuocmamhaihoa-dotcom/ghiam/blob/cursor/ai-goi-chot-don-ad8d/dist/ghiam-phan-mem-pc-0.6.9.zip
 Trang tự tải (HTML):
 https://htmlpreview.github.io/?https://github.com/nuocmamhaihoa-dotcom/ghiam/blob/cursor/ai-goi-chot-don-ad8d/dist/tai.html
 Tải cả mã nguồn (trình duyệt tự lưu file):

@@ -248,6 +248,9 @@
       </div>
       <h3>Câu nhân viên mẫu</h3>
       <ul id="sampleLines"></ul>
+      <h3>Tính năng phân tích đã gắn</h3>
+      <p class="muted">Tổng hợp từ các phần mềm phân tích cuộc gọi: chép lời, tách người nói, chấm điểm, phản đối, tín hiệu mua, chất lượng âm, hộp thư, bài học.</p>
+      <ul id="featureList" class="jobs"></ul>
     </section>
 
     <section class="panel" id="panel-connect">
@@ -478,6 +481,13 @@
         stat("Lộ giảm giá", lab.discountLeaks || 0),
         stat("Tín hiệu mua", lab.buyingSignals || 0),
         stat("Câu hỏi chưa đáp", lab.unansweredQuestions || 0),
+        stat("Tỷ lệ im lặng", lab.avgSilenceRatio || 0),
+        stat("Im lặng dài nhất TB", lab.avgLongestSilenceSec || 0),
+        stat("Tỷ lệ méo tiếng", lab.avgClippingRatio || 0),
+        stat("Khách nói / hội thoại", lab.avgTalkRatioCustomer || 0),
+        stat("Chen lời", lab.bargeInTotal || 0),
+        stat("Chồng tiếng (giây)", lab.overlapSecTotal || 0),
+        stat("Độ tin chép lời", lab.avgSttConfidence || 0),
       ].join("");
       const pc = status.pc || {};
       $("machineStats").innerHTML = [
@@ -497,6 +507,23 @@
       $("objChips").innerHTML = chips(lab.objections);
       $("amdChips").innerHTML = chips(lab.amd);
       $("sentimentChips").innerHTML = chips(lab.sentiment);
+      const features = [
+        "Chép lời tiếng Việt và độ tin",
+        "Tách lượt nhân viên / khách",
+        "Tỷ lệ nói, độc thoại, câu hỏi chưa đáp",
+        "Chủ đề phản đối và tín hiệu mua",
+        "Cảm xúc ngắn và kết quả cuộc gọi",
+        "Hộp thư, máy bận, không nghe",
+        "SNR, méo tiếng, im lặng, chồng tiếng",
+        "Cao độ, jitter, shimmer, tốc độ nói",
+        "Chấm điểm cuộc gọi và bài học",
+        "Cắt clip giọng nhân viên, không lấy giọng khách",
+        "Che số điện thoại trước khi lưu bài học",
+        "Chặn câu tự giảm giá",
+      ];
+      if ($("featureList")) {
+        $("featureList").innerHTML = features.map((line) => "<li><span>✓</span><span>" + esc(line) + "</span></li>").join("");
+      }
       const samples = learned.sampleLines || [];
       $("sampleLines").innerHTML = samples.length
         ? samples.map((line) => "<li>" + esc(line) + "</li>").join("")
@@ -526,7 +553,7 @@
       }).join("") || "<li>Chưa có việc.</li>";
       $("logBox").textContent = (status.log || []).join("\n") || "Chưa có nhật ký.";
       if (status.restartNeeded) {
-        $("updateStatus").textContent = "Đã cài bản mới. Đóng cửa sổ này rồi mở lại MO-PHAN-MEM-PC.bat.";
+        $("updateStatus").textContent = "Đã cài bản mới. Phần mềm đang tự mở lại. Ghi âm, báo cáo và cấu hình cũ được giữ.";
       }
       const running = renderLab(status);
       setPoll(running || status.busy ? 1500 : 8000);
@@ -608,7 +635,7 @@
       try {
         const done = await api("/v1/pc/update", { method: "POST", body: JSON.stringify({ force: true }) });
         if (done.updated) {
-          $("updateStatus").textContent = "Đã cập nhật lên " + ((done.check && done.check.remoteVersion) || done.version || "bản mới") + ". Mở lại phần mềm.";
+          $("updateStatus").textContent = "Đã cập nhật lên " + ((done.check && done.check.remoteVersion) || done.version || "bản mới") + ". Đang tự mở lại. Dữ liệu cũ được giữ.";
         } else if (done.ok) {
           $("updateStatus").textContent = "Đang dùng phiên bản mới nhất.";
         } else {
