@@ -20,7 +20,9 @@ import json
 import os
 import ssl
 import sys
+import threading
 import time
+from concurrent.futures import ThreadPoolExecutor, as_completed
 from pathlib import Path
 from typing import Any
 
@@ -227,18 +229,72 @@ def accounts_from_env() -> list[tuple[str, str]]:
     return found
 
 
+def row_has_talk(row: dict[str, Any]) -> bool:
+    try:
+        billsec = int(row.get("billsec") or 0)
+    except (TypeError, ValueError):
+        billsec = 0
+    status = str(row.get("status") or "").upper()
+    return billsec > 0 or status == "ANSWERED"
+
+
+def sort_download_jobs(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Cuộc gọi có thoại đi trước, mới nhất trước, để file dùng được về sớm."""
+    ordered = list(rows)
+    ordered.sort(key=lambda row: str(row.get("calldate") or ""), reverse=True)
+    ordered.sort(key=lambda row: 0 if row_has_talk(row) else 1)
+    return ordered
+
+
+def list_all_recordings(
+    client: httpx.Client,
+    token: str,
+    *,
+    direction: str,
+    page_size: int,
+) -> tuple[list[dict[str, Any]], int]:
+    rows_all: list[dict[str, Any]] = []
+    seen: set[str] = set()
+    page = 1
+    total = 0
+    limit = max(1, min(int(page_size or 200), 500))
+    while True:
+        rows, total = list_recordings_page(
+            client,
+            token,
+            page=page,
+            limit=limit,
+            direction=direction,
+            searchby="destination",
+        )
+        if not rows:
+            break
+        for row in rows:
+            uid = str(row.get("uniqueid") or "")
+            if not uid or uid in seen:
+                continue
+            seen.add(uid)
+            rows_all.append(row)
+        if page * limit >= total:
+            break
+        page += 1
+    return rows_all, total
+
+
 def download_ity_to_folder(
     folder: Path,
     *,
-    direction: str = "outgoing",
+    direction: str = "all",
     max_records: int = 0,
-    page_size: int = 50,
+    page_size: int = 200,
     retries: int = 4,
-    sleep_ms: int = 150,
+    sleep_ms: int = 0,
+    workers: int = 4,
+    accounts: list[tuple[str, str]] | None = None,
     progress: Any = None,
 ) -> dict[str, int]:
-    """Tải WAV ITY về thư mục local trên PC. Không đẩy hub."""
-    accounts = accounts_from_env()
+    """Tải WAV ITY về thư mục local. Không đẩy hub."""
+    accounts = list(accounts or accounts_from_env())
     if not accounts:
         raise RuntimeError("Thiếu ITY_USERNAME / ITY_PASSWORD.")
     folder.mkdir(parents=True, exist_ok=True)
@@ -247,7 +303,8 @@ def download_ity_to_folder(
     imported = skipped = failed = empty = 0
     listed = 0
     total_bytes = 0
-    timeout = httpx.Timeout(120.0, connect=60.0)
+    lock = threading.Lock()
+    worker_count = max(1, min(int(workers or 1), 8))
 
     def emit(*, current: str = "", phase: str = "downloading", total: int = 0) -> None:
         if progress is None:
@@ -268,85 +325,101 @@ def download_ity_to_folder(
         }
         progress(payload)
 
+    def save_one(username: str, token: str, row: dict[str, Any]) -> str:
+        uid = str(row.get("uniqueid") or "")
+        dest = folder / f"{uid}.wav"
+        meta = folder / f"{uid}.json"
+        with ity_client() as client:
+            url = recording_download_url(client, token, row)
+            audio = download_audio(client, url, retries=retries)
+        dest.write_bytes(audio)
+        meta.write_text(
+            json.dumps(
+                {
+                    "uniqueid": uid,
+                    "phone": row.get("destination") or row.get("source") or "",
+                    "calldate": row.get("calldate"),
+                    "billsec": row.get("billsec"),
+                    "status": row.get("status"),
+                    "direction": row.get("direction") or direction,
+                    "account": username,
+                },
+                ensure_ascii=False,
+            ),
+            encoding="utf-8",
+        )
+        if sleep_ms > 0:
+            time.sleep(sleep_ms / 1000.0)
+        return f"{dest.name}:{len(audio)}"
+
     with ity_client() as client:
         for username, password in accounts:
             token = ity_login(client, username, password)
-            page = 1
-            total = 0
-            while True:
-                rows, total = list_recordings_page(
-                    client,
-                    token,
-                    page=page,
-                    limit=page_size,
-                    direction=direction,
-                    searchby="destination",
-                )
-                if page == 1:
-                    listed += int(total or 0)
-                    emit(current=username, phase="listing", total=total)
-                if not rows:
-                    break
-                for row in rows:
-                    uid = str(row.get("uniqueid") or "")
-                    if not uid:
-                        continue
-                    dest = folder / f"{uid}.wav"
-                    meta = folder / f"{uid}.json"
-                    if uid in state or dest.is_file():
-                        skipped += 1
-                        emit(current=dest.name, total=total)
-                        continue
-                    if max_records > 0 and imported >= max_records:
-                        save_state(state_path, state)
-                        emit(current=dest.name, phase="idle", total=total)
-                        return {
-                            "imported": imported,
-                            "downloaded": imported,
-                            "skipped": skipped,
-                            "failed": failed,
-                            "empty": empty,
-                            "total": listed or total,
-                            "listed": listed or total,
-                            "bytes": total_bytes,
-                        }
-                    try:
-                        url = recording_download_url(client, token, row)
-                        audio = download_audio(client, url, retries=retries)
-                        dest.write_bytes(audio)
-                        total_bytes += len(audio)
-                        meta.write_text(
-                            json.dumps(
-                                {
-                                    "uniqueid": uid,
-                                    "phone": row.get("destination") or row.get("source") or "",
-                                    "calldate": row.get("calldate"),
-                                    "billsec": row.get("billsec"),
-                                    "status": row.get("status"),
-                                    "account": username,
-                                },
-                                ensure_ascii=False,
-                            ),
-                            encoding="utf-8",
-                        )
-                        state.add(uid)
+            emit(current=username, phase="listing")
+            rows, total = list_all_recordings(client, token, direction=direction, page_size=page_size)
+            listed += int(total or len(rows))
+            jobs: list[dict[str, Any]] = []
+            for row in rows:
+                uid = str(row.get("uniqueid") or "")
+                dest = folder / f"{uid}.wav"
+                if uid in state or dest.is_file():
+                    skipped += 1
+                    continue
+                jobs.append(row)
+            jobs = sort_download_jobs(jobs)
+            if max_records > 0:
+                jobs = jobs[: max(0, max_records - imported)]
+            emit(current=username, phase="downloading", total=total)
+
+            def _finish(kind: str, uid: str, detail: str = "") -> None:
+                nonlocal imported, failed, empty, total_bytes
+                with lock:
+                    if kind == "saved":
+                        name, size_text = detail.split(":", 1)
                         imported += 1
-                        print(f"[{username}] lưu {dest.name} ({len(audio)} bytes)", flush=True)
-                        emit(current=dest.name, total=total)
-                    except EmptyRecording:
+                        total_bytes += int(size_text)
+                        state.add(uid)
+                        print(f"[{username}] lưu {name} ({size_text} bytes)", flush=True)
+                        emit(current=name, total=total)
+                    elif kind == "empty":
                         empty += 1
                         state.add(uid)
                         print(f"[{username}] bỏ qua {uid}: ghi âm trống", flush=True)
                         emit(current=uid, total=total)
-                    except Exception as exc:  # noqa: BLE001
+                    else:
                         failed += 1
-                        print(f"[{username}] ! {uid}: {exc}", file=sys.stderr, flush=True)
+                        print(f"[{username}] ! {uid}: {detail}", file=sys.stderr, flush=True)
                         emit(current=uid, total=total)
-                    if sleep_ms > 0:
-                        time.sleep(sleep_ms / 1000.0)
-                if page * page_size >= total:
-                    break
-                page += 1
+                    if (imported + empty) % 25 == 0:
+                        save_state(state_path, state)
+
+            if worker_count == 1 or len(jobs) <= 1:
+                for row in jobs:
+                    uid = str(row.get("uniqueid") or "")
+                    try:
+                        detail = save_one(username, token, row)
+                        _finish("saved", uid, detail)
+                    except EmptyRecording:
+                        _finish("empty", uid)
+                    except Exception as exc:  # noqa: BLE001
+                        _finish("failed", uid, str(exc))
+                    if max_records > 0 and imported >= max_records:
+                        break
+            else:
+                with ThreadPoolExecutor(max_workers=worker_count) as pool:
+                    futures = {pool.submit(save_one, username, token, row): row for row in jobs}
+                    for future in as_completed(futures):
+                        row = futures[future]
+                        uid = str(row.get("uniqueid") or "")
+                        try:
+                            detail = future.result()
+                            _finish("saved", uid, detail)
+                        except EmptyRecording:
+                            _finish("empty", uid)
+                        except Exception as exc:  # noqa: BLE001
+                            _finish("failed", uid, str(exc))
+            if max_records > 0 and imported >= max_records:
+                break
     save_state(state_path, state)
     emit(phase="idle")
     return {
@@ -359,6 +432,62 @@ def download_ity_to_folder(
         "listed": listed,
         "bytes": total_bytes,
     }
+
+
+def hub_existing_names(client: httpx.Client) -> set[str]:
+    names: set[str] = set()
+    offset = 0
+    while offset < 200000:
+        resp = client.get(
+            f"{_hub_url()}/v1/calls/recordings",
+            params={"limit": 500, "offset": offset},
+            headers=_hub_headers(),
+            timeout=60.0,
+        )
+        resp.raise_for_status()
+        body = resp.json()
+        items = list(body.get("items") or [])
+        for item in items:
+            name = str(item.get("originalName") or "").strip()
+            if name:
+                names.add(name)
+        if len(items) < 500:
+            break
+        offset += len(items)
+    return names
+
+
+def ingest_folder_to_hub(folder: Path, *, purpose: str = "close_order") -> dict[str, int]:
+    """Đưa WAV đã tải lên hub, bỏ file đã có theo tên gốc."""
+    uploaded = skipped = failed = 0
+    with httpx.Client(timeout=httpx.Timeout(120.0, connect=20.0), follow_redirects=True) as client:
+        have = hub_existing_names(client)
+        for wav in sorted(folder.glob("*.wav")):
+            if wav.name in have or wav.stat().st_size <= 44:
+                skipped += 1
+                continue
+            phone = ""
+            meta_path = wav.with_suffix(".json")
+            if meta_path.is_file():
+                try:
+                    meta = json.loads(meta_path.read_text(encoding="utf-8"))
+                    phone = str(meta.get("phone") or "")
+                except json.JSONDecodeError:
+                    phone = ""
+            try:
+                hub_upload(
+                    client,
+                    audio_bytes=wav.read_bytes(),
+                    filename=wav.name,
+                    phone=phone,
+                    purpose=purpose,
+                )
+                uploaded += 1
+                have.add(wav.name)
+            except Exception as exc:  # noqa: BLE001
+                failed += 1
+                print(f"hub ! {wav.name}: {exc}", file=sys.stderr, flush=True)
+    return {"uploaded": uploaded, "skipped": skipped, "failed": failed}
 
 
 def import_account(
@@ -540,13 +669,17 @@ def main() -> int:
     parser = argparse.ArgumentParser(description="Nhập ghi âm ITY vào hub gọi chốt đơn ghiam")
     parser.add_argument("--accounts-file", type=Path, help="File user:pass (mỗi dòng), không commit file này")
     parser.add_argument("--state-file", type=Path, default=DEFAULT_STATE)
-    parser.add_argument("--page-size", type=int, default=50)
+    parser.add_argument("--page-size", type=int, default=200)
     parser.add_argument("--max-pages", type=int, default=0, help="0 = hết dữ liệu")
     parser.add_argument("--max-records", type=int, default=0, help="0 = không giới hạn")
-    parser.add_argument("--direction", default="outgoing", choices=("outgoing", "incoming", "all"))
+    parser.add_argument("--direction", default="all", choices=("outgoing", "incoming", "all"))
     parser.add_argument("--searchby", default="destination")
     parser.add_argument("--purpose", default="close_order")
-    parser.add_argument("--sleep-ms", type=int, default=150, help="Nghỉ giữa mỗi file để tránh nghẽn")
+    parser.add_argument("--sleep-ms", type=int, default=0, help="Nghỉ giữa mỗi file để tránh nghẽn")
+    parser.add_argument("--workers", type=int, default=4, help="Số file tải song song")
+    parser.add_argument("--download-dir", type=Path, help="Chỉ tải WAV về thư mục này, không đẩy hub")
+    parser.add_argument("--ingest-hub", action="store_true", help="Sau khi tải, đưa file mới lên hub")
+    parser.add_argument("--watch-sec", type=int, default=0, help="Lặp lại sau N giây. 0 = chạy một lần")
     parser.add_argument("--analyze-each", action="store_true", help="Gọi analyze sau từng file (chậm)")
     parser.add_argument("--analyze-all", action="store_true", help="Sau khi tải xong, analyze-all trên hub")
     parser.add_argument("--retries", type=int, default=4, help="Số lần thử tải file WAV")
@@ -572,6 +705,43 @@ def main() -> int:
     if not accounts:
         print("Thiếu ITY_USERNAME / ITY_PASSWORD hoặc --accounts-file", file=sys.stderr)
         return 2
+
+    if args.accounts_file:
+        for user, pwd in accounts:
+            if not os.environ.get("ITY_USERNAME"):
+                os.environ["ITY_USERNAME"] = user
+                os.environ["ITY_PASSWORD"] = pwd
+            elif user != os.environ.get("ITY_USERNAME") and not os.environ.get("ITY_USERNAME_2"):
+                os.environ["ITY_USERNAME_2"] = user
+                os.environ["ITY_PASSWORD_2"] = pwd
+
+    if args.download_dir:
+        folder = args.download_dir
+        while True:
+            failed = 0
+            try:
+                result = download_ity_to_folder(
+                    folder,
+                    direction=args.direction,
+                    max_records=args.max_records,
+                    page_size=args.page_size,
+                    retries=args.retries,
+                    sleep_ms=args.sleep_ms,
+                    workers=args.workers,
+                    accounts=accounts,
+                )
+                failed = int(result.get("failed") or 0)
+                print(json.dumps(result, ensure_ascii=False), flush=True)
+                if args.ingest_hub:
+                    ingested = ingest_folder_to_hub(folder, purpose=args.purpose)
+                    print(json.dumps(ingested, ensure_ascii=False), flush=True)
+                    failed += int(ingested.get("failed") or 0)
+            except Exception as exc:  # noqa: BLE001
+                failed = 1
+                print(f"vòng tải ITY lỗi: {exc}", file=sys.stderr, flush=True)
+            if args.watch_sec <= 0:
+                return 0 if failed == 0 else 1
+            time.sleep(max(15, args.watch_sec))
 
     state = load_state(args.state_file)
     timeout = httpx.Timeout(120.0, connect=60.0)

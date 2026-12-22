@@ -186,7 +186,8 @@ class PcLabStatsTests(unittest.TestCase):
             )
             cfg = ensure_config(root)
             self.assertTrue(cfg.get("autoDownload"))
-            self.assertEqual(int(cfg.get("downloadIntervalSec") or 0), 300)
+            self.assertEqual(int(cfg.get("downloadIntervalSec") or 0), 60)
+            self.assertEqual(str(cfg.get("ityDirection") or ""), "all")
 
     def test_resolve_hub_token_reads_desk_page(self) -> None:
         class FakeResponse:

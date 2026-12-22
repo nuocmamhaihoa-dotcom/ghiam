@@ -641,15 +641,19 @@ def download_ity_recordings(
         return {"ok": False, "reason": "missing_ity_env", "listed": 0, "downloaded": 0, "skipped": 0, "failed": 0, "bytes": 0}
     folder.mkdir(parents=True, exist_ok=True)
     os.environ.setdefault("ITY_DOWNLOAD_DIR", str(folder))
-    direction = str(cfg.get("ityDirection") or "outgoing")
+    direction = str(cfg.get("ityDirection") or "all")
     max_records = int(cfg.get("ityMaxRecords") or 0)
-    sleep_ms = int(cfg.get("itySleepMs") or 80)
+    sleep_ms = int(cfg.get("itySleepMs") or 0)
+    workers = int(cfg.get("ityWorkers") or 4)
+    page_size = int(cfg.get("ityPageSize") or 200)
     try:
         result = module.download_ity_to_folder(
             folder,
             direction=direction,
             max_records=max_records,
+            page_size=page_size,
             sleep_ms=sleep_ms,
+            workers=workers,
             progress=progress,
         )
     except Exception as exc:  # noqa: BLE001

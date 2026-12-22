@@ -19,6 +19,7 @@ save_state = _mod.save_state
 accounts_from_env = _mod.accounts_from_env
 EmptyRecording = _mod.EmptyRecording
 download_audio = _mod.download_audio
+sort_download_jobs = _mod.sort_download_jobs
 
 
 class ImportItyHelpers(unittest.TestCase):
@@ -86,6 +87,15 @@ class ImportItyHelpers(unittest.TestCase):
         with self.assertRaises(EmptyRecording):
             download_audio(client, "https://recordingfile.ity.vn/records/", retries=4)  # type: ignore[arg-type]
         self.assertEqual(client.calls, 1)
+
+    def test_answered_calls_download_before_empty_ones(self) -> None:
+        rows = [
+            {"uniqueid": "1", "calldate": "2026-12-22T13:40:00", "status": "NO ANSWER", "billsec": 0},
+            {"uniqueid": "2", "calldate": "2026-12-22T13:10:00", "status": "ANSWERED", "billsec": 18},
+            {"uniqueid": "3", "calldate": "2026-12-22T13:30:00", "status": "ANSWERED", "billsec": 9},
+        ]
+        ordered = sort_download_jobs(rows)
+        self.assertEqual([row["uniqueid"] for row in ordered], ["3", "2", "1"])
 
 
 if __name__ == "__main__":

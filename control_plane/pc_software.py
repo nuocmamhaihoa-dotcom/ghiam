@@ -244,8 +244,11 @@ def ensure_config(root: Path | None = None) -> dict[str, Any]:
     cfg.setdefault("autoUpdate", True)
     cfg.setdefault("autoDownload", True)
     cfg.setdefault("watchIntervalSec", 8)
-    cfg.setdefault("downloadIntervalSec", 300)
-    cfg.setdefault("hubPullLimit", 8000)
+    cfg.setdefault("downloadIntervalSec", 60)
+    cfg.setdefault("hubPullLimit", 20000)
+    cfg.setdefault("ityDirection", "all")
+    cfg.setdefault("ityWorkers", 4)
+    cfg.setdefault("ityPageSize", 200)
     cfg.setdefault("pcPort", 8103)
     cfg.setdefault("openBrowser", True)
     cfg.setdefault("syncToHub", True)
@@ -972,11 +975,11 @@ class PcSoftware:
         while not self.stop.is_set():
             try:
                 cfg = self.cfg or ensure_config(self.root)
-                download_every = float(cfg.get("downloadIntervalSec") or 300)
+                download_every = min(60.0, max(30.0, float(cfg.get("downloadIntervalSec") or 60)))
                 if (
                     cfg.get("autoDownload", True)
                     and not self.downloading
-                    and time.time() - last_ingest >= max(30.0, download_every)
+                    and time.time() - last_ingest >= download_every
                 ):
                     self.ingest_now(background=True)
                     last_ingest = time.time()

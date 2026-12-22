@@ -40,7 +40,13 @@ def _maybe_import_ity(recordings_dir: Path, cfg: dict) -> None:
         raise RuntimeError("Không đọc được scripts/import_ity_recordings.py")
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
-    module.download_ity_to_folder(recordings_dir, direction=str(cfg.get("ityDirection") or "outgoing"))
+    module.download_ity_to_folder(
+        recordings_dir,
+        direction=str(cfg.get("ityDirection") or "all"),
+        workers=int(cfg.get("ityWorkers") or 4),
+        page_size=int(cfg.get("ityPageSize") or 200),
+        sleep_ms=int(cfg.get("itySleepMs") or 0),
+    )
 
 
 def main() -> int:
