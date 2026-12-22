@@ -30,6 +30,11 @@ from starlette.middleware.base import BaseHTTPMiddleware
 from control_plane import db
 from control_plane.delivery import (
     DANHBA_NAME,
+    GITHUB_PC_ZIP,
+    GITHUB_PC_ZIP_VERSIONED,
+    HUB_PC_PAGE,
+    HUB_PC_ZIP,
+    HUB_PC_ZIP_VI,
     PACKAGE_NAME,
     PC_NAME,
     PC_PAGE,
@@ -269,6 +274,11 @@ def pc_software_info() -> dict[str, Any]:
         "downloadPathVi": PC_PATH_VI,
         "downloadPage": PC_PAGE,
         "downloadName": pc_download_filename(version),
+        "githubZip": GITHUB_PC_ZIP,
+        "githubZipVersioned": GITHUB_PC_ZIP_VERSIONED,
+        "hubZip": HUB_PC_ZIP,
+        "hubZipVi": HUB_PC_ZIP_VI,
+        "hubPage": HUB_PC_PAGE,
     }
     pkg = ensure_pc_package(ROOT, settings.data_dir)
     if pkg.is_file():
@@ -356,6 +366,9 @@ def delivery_info() -> dict[str, Any]:
             "path": PC_PATH,
             "page": PC_PAGE,
             "launcher": "MO-PHAN-MEM-PC.bat",
+            "githubZip": GITHUB_PC_ZIP,
+            "githubZipVersioned": GITHUB_PC_ZIP_VERSIONED,
+            "hubZip": HUB_PC_ZIP,
         }
     return body
 

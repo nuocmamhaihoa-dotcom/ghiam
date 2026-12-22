@@ -104,6 +104,17 @@ PC_INNER = "ghiam-pc"
 PC_PATH = "/tai/pc.zip"
 PC_PATH_VI = "/tai/phan-mem-pc.zip"
 PC_PAGE = "/tai-pc"
+GITHUB_PC_ZIP = (
+    "https://github.com/nuocmamhaihoa-dotcom/ghiam/raw/"
+    "cursor/ai-goi-chot-don-ad8d/dist/ghiam-phan-mem-pc.zip"
+)
+GITHUB_PC_ZIP_VERSIONED = (
+    "https://github.com/nuocmamhaihoa-dotcom/ghiam/raw/"
+    "cursor/ai-goi-chot-don-ad8d/dist/ghiam-phan-mem-pc-0.4.0.zip"
+)
+HUB_PC_ZIP = "http://14.225.198.188:8088/tai/pc.zip"
+HUB_PC_PAGE = "http://14.225.198.188:8088/tai-pc"
+HUB_PC_ZIP_VI = "http://14.225.198.188:8088/tai/phan-mem-pc.zip"
 _PC_ROOT_FILES = (
     "MO-PHAN-MEM-PC.bat",
     "CHAY-PHAN-TICH-GHI-AM.bat",
@@ -133,6 +144,7 @@ _PC_SKIP_DIR = {
     "tessdata_best",
     "node_modules",
     "ios",
+    "dist",
     "playwright-report",
     "test-results",
     ".mypy_cache",
@@ -159,9 +171,16 @@ _PC_SKIP_FILE = {
 _PC_SKIP_SUFFIX = {".pyc", ".pyo", ".db", ".log", ".part"}
 _PC_GUIDE = """Phần mềm PC ghi âm — chốt đơn
 
+Tải trên PC (GitHub, bấm được ngay):
+https://github.com/nuocmamhaihoa-dotcom/ghiam/raw/cursor/ai-goi-chot-don-ad8d/dist/ghiam-phan-mem-pc-0.4.0.zip
+Link ổn định cùng file:
+https://github.com/nuocmamhaihoa-dotcom/ghiam/raw/cursor/ai-goi-chot-don-ad8d/dist/ghiam-phan-mem-pc.zip
+
+Tải trên VPS hub:
+http://14.225.198.188:8088/tai/pc.zip
+Trang hướng dẫn: http://14.225.198.188:8088/tai-pc
+Đường tiếng Việt: http://14.225.198.188:8088/tai/phan-mem-pc.zip
 Link tải ổn định trên hub: /tai/pc.zip
-Trang hướng dẫn: /tai-pc
-Đường tiếng Việt: /tai/phan-mem-pc.zip
 
 Cài trên Windows 10/11:
 

@@ -201,6 +201,8 @@ class PcSoftwareTests(unittest.TestCase):
             self.assertEqual(body.get("downloadPath"), "/tai/pc.zip")
             self.assertTrue(body.get("autoDownload"))
             self.assertEqual(health.json().get("pcDownload"), "/tai/pc.zip")
+            self.assertIn("ghiam-phan-mem-pc.zip", body.get("githubZip") or "")
+            self.assertIn("14.225.198.188:8088/tai/pc.zip", body.get("hubZip") or "")
 
 
 if __name__ == "__main__":
