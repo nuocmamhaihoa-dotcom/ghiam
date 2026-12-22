@@ -31,22 +31,31 @@ from control_plane import db
 from control_plane.delivery import (
     DANHBA_NAME,
     GITHUB_PC_ARCHIVE,
+    GITHUB_PC_EXE,
+    GITHUB_PC_EXE_RAW,
+    GITHUB_PC_EXE_VERSIONED,
     GITHUB_PC_HTML,
     GITHUB_PC_RAW,
     GITHUB_PC_ZIP,
     GITHUB_PC_ZIP_VERSIONED,
+    HUB_PC_EXE,
     HUB_PC_PAGE,
     HUB_PC_ZIP,
     HUB_PC_ZIP_VI,
     PACKAGE_NAME,
+    PC_EXE_NAME,
+    PC_EXE_PATH,
+    PC_EXE_PATH_VI,
     PC_NAME,
     PC_PAGE,
     PC_PATH,
     PC_PATH_VI,
     ensure_danhba_package,
     ensure_package,
+    ensure_pc_installer,
     ensure_pc_package,
     pc_download_filename,
+    pc_setup_filename,
 )
 from control_plane.people import apply_novel, complete_rows
 from control_plane.version import DANHBA_BUILD, IPHONE_BUILD
@@ -234,6 +243,7 @@ def health() -> dict[str, Any]:
         "softwareVersion": read_version(),
         "pcSoftware": "/v1/pc/software",
         "pcDownload": PC_PATH,
+        "pcDownloadExe": PC_EXE_PATH,
         "pcDownloadPage": PC_PAGE,
     }
 
@@ -277,12 +287,19 @@ def pc_software_info() -> dict[str, Any]:
         "downloadPathVi": PC_PATH_VI,
         "downloadPage": PC_PAGE,
         "downloadName": pc_download_filename(version),
+        "downloadExe": PC_EXE_PATH,
+        "downloadExeVi": PC_EXE_PATH_VI,
+        "downloadExeName": pc_setup_filename(version),
         "githubZip": GITHUB_PC_ZIP,
         "githubZipVersioned": GITHUB_PC_ZIP_VERSIONED,
         "githubRaw": GITHUB_PC_RAW,
         "githubArchive": GITHUB_PC_ARCHIVE,
         "githubHtml": GITHUB_PC_HTML,
+        "githubExe": GITHUB_PC_EXE,
+        "githubExeVersioned": GITHUB_PC_EXE_VERSIONED,
+        "githubExeRaw": GITHUB_PC_EXE_RAW,
         "hubZip": HUB_PC_ZIP,
+        "hubExe": HUB_PC_EXE,
         "hubZipVi": HUB_PC_ZIP_VI,
         "hubPage": HUB_PC_PAGE,
     }
@@ -293,6 +310,14 @@ def pc_software_info() -> dict[str, Any]:
             "bytes": pkg.stat().st_size,
             "sha256": _sha256(pkg),
             "path": PC_PATH,
+        }
+    setup = ensure_pc_installer(ROOT, settings.data_dir)
+    if setup is not None and setup.is_file():
+        body["installer"] = {
+            "name": pc_setup_filename(version),
+            "bytes": setup.stat().st_size,
+            "sha256": _sha256(setup),
+            "path": PC_EXE_PATH,
         }
     return body
 
@@ -374,7 +399,10 @@ def delivery_info() -> dict[str, Any]:
             "launcher": "MO-PHAN-MEM-PC.bat",
             "githubZip": GITHUB_PC_ZIP,
             "githubZipVersioned": GITHUB_PC_ZIP_VERSIONED,
+            "githubExe": GITHUB_PC_EXE,
             "hubZip": HUB_PC_ZIP,
+            "hubExe": HUB_PC_EXE,
+            "exePath": PC_EXE_PATH,
         }
     return body
 
@@ -407,7 +435,7 @@ def danhba_package() -> FileResponse:
 
 @app.get("/tai-pc", response_class=HTMLResponse)
 def pc_download_page() -> HTMLResponse:
-    """Trang tải phần mềm kết nối PC: zip đầy đủ, không cần git."""
+    """Trang tải bộ cài Windows (.exe) và zip phần mềm PC."""
     return _html("tai-pc.html")
 
 
@@ -421,6 +449,20 @@ def pc_software_package() -> FileResponse:
         pkg,
         media_type="application/zip",
         filename=pc_download_filename(read_version()),
+        headers={"Cache-Control": "no-cache"},
+    )
+
+
+@app.get("/tai/pc.exe")
+@app.get("/tai/cai-dat-pc.exe")
+def pc_software_installer() -> FileResponse:
+    pkg = ensure_pc_installer(ROOT, settings.data_dir)
+    if pkg is None or not pkg.is_file() or pkg.name != PC_EXE_NAME:
+        raise HTTPException(status_code=404, detail="installer missing")
+    return FileResponse(
+        pkg,
+        media_type="application/vnd.microsoft.portable-executable",
+        filename=pc_setup_filename(read_version()),
         headers={"Cache-Control": "no-cache"},
     )
 

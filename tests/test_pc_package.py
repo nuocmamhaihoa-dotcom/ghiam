@@ -23,14 +23,19 @@ from fastapi.testclient import TestClient  # noqa: E402
 
 from control_plane.app import app  # noqa: E402
 from control_plane.delivery import (  # noqa: E402
+    GITHUB_PC_EXE,
+    PC_EXE_NAME,
+    PC_EXE_PATH,
     PC_INNER,
     PC_NAME,
     PC_PAGE,
     PC_PATH,
     PC_PATH_VI,
+    ensure_pc_installer,
     ensure_pc_package,
     list_pc_package_files,
     pc_download_filename,
+    pc_setup_filename,
 )
 from control_plane.pc_software import apply_zip_update, read_version  # noqa: E402
 from control_plane.settings import ROOT, settings  # noqa: E402
@@ -51,6 +56,8 @@ class PcPackageTests(unittest.TestCase):
         self.assertFalse(any("__pycache__" in name for name in names))
         self.assertFalse(any(name.endswith(".db") for name in names))
         self.assertFalse(any(name.split("/")[0] == "dist" for name in names))
+        self.assertFalse(any(name.split("/")[0] == "installer" for name in names))
+        self.assertFalse(any(name.split("/")[0] == "runtime" for name in names))
 
     def test_public_pc_zip_download(self) -> None:
         version = read_version()
@@ -58,6 +65,7 @@ class PcPackageTests(unittest.TestCase):
             health = client.get("/health")
             self.assertEqual(health.status_code, 200)
             self.assertEqual(health.json().get("pcDownload"), PC_PATH)
+            self.assertEqual(health.json().get("pcDownloadExe"), PC_EXE_PATH)
             self.assertEqual(health.json().get("pcDownloadPage"), PC_PAGE)
 
             info = client.get("/v1/pc/software")
@@ -66,6 +74,8 @@ class PcPackageTests(unittest.TestCase):
             self.assertEqual(body.get("downloadPath"), PC_PATH)
             self.assertEqual(body.get("downloadPathVi"), PC_PATH_VI)
             self.assertEqual(body.get("downloadPage"), PC_PAGE)
+            self.assertEqual(body.get("downloadExe"), PC_EXE_PATH)
+            self.assertEqual(body.get("githubExe"), GITHUB_PC_EXE)
             self.assertEqual(body.get("launcher"), "MO-PHAN-MEM-PC.bat")
             package = body.get("package") or {}
             self.assertEqual(package.get("path"), PC_PATH)
@@ -75,21 +85,26 @@ class PcPackageTests(unittest.TestCase):
 
             page = client.get("/tai-pc")
             self.assertEqual(page.status_code, 200, page.text)
-            self.assertIn("Tải phần mềm PC (zip đầy đủ)", page.text)
+            self.assertIn("Tải bộ cài Windows (.exe)", page.text)
+            self.assertIn("/tai/pc.exe", page.text)
             self.assertIn("/tai/pc.zip", page.text)
+            self.assertIn("ghiam-phan-mem-pc-setup.exe", page.text)
             self.assertIn("github.com/nuocmamhaihoa-dotcom/ghiam/blob/", page.text)
             self.assertIn("mũi tên tải", page.text)
-            self.assertIn("MO-PHAN-MEM-PC.bat", page.text)
+            self.assertIn("bộ cài", page.text.lower())
 
             tai = client.get("/tai")
             self.assertEqual(tai.status_code, 200)
+            self.assertIn('href="/tai/pc.exe"', tai.text)
             self.assertIn('href="/tai/pc.zip"', tai.text)
-            self.assertIn("Tải phần mềm PC (zip đầy đủ)", tai.text)
+            self.assertIn("Tải bộ cài Windows (.exe)", tai.text)
 
             desk = client.get("/")
             self.assertEqual(desk.status_code, 200)
+            self.assertIn('href="/tai/pc.exe"', desk.text)
             self.assertIn('href="/tai/pc.zip"', desk.text)
             self.assertIn("pcZipLink", desk.text)
+            self.assertIn("pcExeLink", desk.text)
             self.assertIn("/tai-pc", desk.text)
 
             downloaded = client.get(PC_PATH)
@@ -111,11 +126,14 @@ class PcPackageTests(unittest.TestCase):
                 self.assertNotIn("pc-call-lab.json", joined.replace("pc-call-lab.example.json", ""))
                 self.assertNotIn("FbPollerAgent.ps1", joined)
                 guide = archive.read(f"{PC_INNER}/HUONG-DAN.txt").decode("utf-8")
+                self.assertIn("/tai/pc.exe", guide)
                 self.assertIn("/tai/pc.zip", guide)
                 self.assertIn("MO-PHAN-MEM-PC.bat", guide)
                 self.assertIn("không chứa mật khẩu", guide)
                 self.assertIn("github.com/nuocmamhaihoa-dotcom/ghiam/blob/", guide)
                 self.assertIn("mũi tên", guide)
+                self.assertIn("ghiam-phan-mem-pc-setup.exe", guide)
+                self.assertIn("14.225.198.188:8088/tai/pc.exe", guide)
                 self.assertIn("14.225.198.188:8088/tai/pc.zip", guide)
 
             alias = client.get(PC_PATH_VI)
@@ -128,10 +146,36 @@ class PcPackageTests(unittest.TestCase):
             pc = delivery.json().get("pcSoftware") or {}
             self.assertEqual(pc.get("path"), PC_PATH)
             self.assertEqual(pc.get("page"), PC_PAGE)
+            self.assertEqual(pc.get("exePath"), PC_EXE_PATH)
+            self.assertEqual(pc.get("githubExe"), GITHUB_PC_EXE)
+
+            installer = ensure_pc_installer(ROOT, settings.data_dir)
+            exe_res = client.get(PC_EXE_PATH)
+            if installer is not None and installer.is_file():
+                self.assertEqual(exe_res.status_code, 200)
+                self.assertTrue(exe_res.content.startswith(b"MZ"))
+                self.assertIn(
+                    pc_setup_filename(version),
+                    exe_res.headers.get("content-disposition", ""),
+                )
+                alias_exe = client.get("/tai/cai-dat-pc.exe")
+                self.assertEqual(alias_exe.status_code, 200)
+                self.assertTrue(alias_exe.content.startswith(b"MZ"))
+                setup_info = body.get("installer") or {}
+                self.assertEqual(setup_info.get("name"), pc_setup_filename(version))
+                self.assertGreater(int(setup_info.get("bytes") or 0), 1000)
+            else:
+                self.assertEqual(exe_res.status_code, 404)
 
         pkg = ensure_pc_package(ROOT, settings.data_dir)
         self.assertEqual(pkg.name, PC_NAME)
         self.assertTrue(pkg.is_file())
+        dist_exe = ROOT / "dist" / PC_EXE_NAME
+        if dist_exe.is_file():
+            copied = ensure_pc_installer(ROOT, settings.data_dir)
+            self.assertIsNotNone(copied)
+            self.assertTrue(copied.is_file())
+            self.assertTrue(copied.read_bytes()[:2] == b"MZ")
 
     def test_zip_update_from_pc_package(self) -> None:
         pkg = ensure_pc_package(ROOT, settings.data_dir)

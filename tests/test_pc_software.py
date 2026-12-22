@@ -197,12 +197,18 @@ class PcSoftwareTests(unittest.TestCase):
             self.assertIn("pcUpdateBtn", desk.text)
             self.assertIn("pcDownloadBtn", desk.text)
             self.assertIn("pcZipLink", desk.text)
+            self.assertIn("pcExeLink", desk.text)
             self.assertIn("/tai/pc.zip", desk.text)
+            self.assertIn("/tai/pc.exe", desk.text)
             self.assertEqual(body.get("downloadPath"), "/tai/pc.zip")
+            self.assertEqual(body.get("downloadExe"), "/tai/pc.exe")
             self.assertTrue(body.get("autoDownload"))
             self.assertEqual(health.json().get("pcDownload"), "/tai/pc.zip")
+            self.assertEqual(health.json().get("pcDownloadExe"), "/tai/pc.exe")
             self.assertIn("ghiam-phan-mem-pc.zip", body.get("githubZip") or "")
+            self.assertIn("ghiam-phan-mem-pc-setup.exe", body.get("githubExe") or "")
             self.assertIn("14.225.198.188:8088/tai/pc.zip", body.get("hubZip") or "")
+            self.assertIn("14.225.198.188:8088/tai/pc.exe", body.get("hubExe") or "")
 
 
 if __name__ == "__main__":

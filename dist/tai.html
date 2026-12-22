@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
-  <title>Tải phần mềm PC — ghi âm chốt đơn</title>
+  <title>Tải bộ cài PC — ghi âm chốt đơn</title>
   <style>
     :root { --font: -apple-system, "Segoe UI", system-ui, sans-serif; --accent: #0b6bcb; }
     * { box-sizing: border-box; }
@@ -31,28 +31,24 @@
 </head>
 <body>
   <main>
-    <h1>Tải phần mềm kết nối PC</h1>
-    <p>Trang này tải file zip về máy. Không mở file .zip trên tab trình duyệt (sẽ trắng).</p>
+    <h1>Tải bộ cài Windows</h1>
+    <p>Bấm nút xanh để lưu file <b>.exe</b>. Không mở link file thô trên tab (sẽ trắng).</p>
     <div class="card">
-      <p class="meta" id="status">Đang tải ghiam-phan-mem-pc-0.4.0.zip…</p>
-      <button type="button" id="download">Tải lại file zip</button>
-      <a class="btn ghost" id="githubPage" href="https://github.com/nuocmamhaihoa-dotcom/ghiam/blob/cursor/ai-goi-chot-don-ad8d/dist/ghiam-phan-mem-pc-0.4.0.zip">Mở trang GitHub rồi bấm mũi tên tải</a>
-      <a class="btn ghost" href="https://github.com/nuocmamhaihoa-dotcom/ghiam/archive/refs/heads/cursor/ai-goi-chot-don-ad8d.zip">Tải cả mã nguồn (tự lưu file)</a>
+      <p class="meta" id="status">Bấm nút để tải bộ cài.</p>
+      <button type="button" id="download">Tải bộ cài Windows (.exe)</button>
+      <a class="btn ghost" href="https://github.com/nuocmamhaihoa-dotcom/ghiam/blob/cursor/ai-goi-chot-don-ad8d/dist/ghiam-phan-mem-pc-setup.exe">Mở GitHub rồi bấm mũi tên tải .exe</a>
     </div>
     <ol>
-      <li>Giải nén zip, mở thư mục <b>ghiam-pc</b>.</li>
-      <li>Cài Python 3.11+ (tick Add python.exe to PATH) và ffmpeg.</li>
-      <li>Double-click <b>MO-PHAN-MEM-PC.bat</b>.</li>
-      <li>Trong <code>pc-call-lab.json</code> điền hubUrl = <b>http://14.225.198.188:8088</b></li>
-      <li>Giao diện máy: <b>http://127.0.0.1:8103/</b></li>
+      <li>Chạy <b>ghiam-phan-mem-pc-setup.exe</b>.</li>
+      <li>Mở shortcut Desktop <b>Phan mem PC ghi am</b>.</li>
+      <li>Giao diện: <b>http://127.0.0.1:8103/</b> — hubUrl mặc định http://14.225.198.188:8088</li>
     </ol>
   </main>
   <script>
-    const NAME = "ghiam-phan-mem-pc-0.4.0.zip";
+    const NAME = "ghiam-phan-mem-pc-setup-0.5.0.exe";
     const RAW = [
-      "https://raw.githubusercontent.com/nuocmamhaihoa-dotcom/ghiam/cursor/ai-goi-chot-don-ad8d/dist/ghiam-phan-mem-pc-0.4.0.zip",
-      "https://cdn.jsdelivr.net/gh/nuocmamhaihoa-dotcom/ghiam@cursor/ai-goi-chot-don-ad8d/dist/ghiam-phan-mem-pc-0.4.0.zip",
-      new URL("ghiam-phan-mem-pc-0.4.0.zip", location.href).href
+      "https://raw.githubusercontent.com/nuocmamhaihoa-dotcom/ghiam/cursor/ai-goi-chot-don-ad8d/dist/ghiam-phan-mem-pc-setup.exe",
+      new URL("ghiam-phan-mem-pc-setup.exe", location.href).href
     ];
     const statusEl = document.getElementById("status");
     async function saveZip() {
@@ -62,15 +58,9 @@
       for (const url of RAW) {
         try {
           const res = await fetch(url, { cache: "no-store" });
-          if (!res.ok) {
-            lastErr = "HTTP " + res.status;
-            continue;
-          }
+          if (!res.ok) { lastErr = "HTTP " + res.status; continue; }
           const blob = await res.blob();
-          if (blob.size < 1000) {
-            lastErr = "file rỗng";
-            continue;
-          }
+          if (blob.size < 1000) { lastErr = "file rỗng"; continue; }
           const href = URL.createObjectURL(blob);
           const a = document.createElement("a");
           a.href = href;
@@ -80,20 +70,19 @@
           a.remove();
           URL.revokeObjectURL(href);
           statusEl.className = "meta ok";
-          statusEl.textContent = "Đã lưu " + NAME + " (" + Math.round(blob.size / 1024) + " KB). Mở thư mục Tải xuống trên máy.";
+          statusEl.textContent = "Đã lưu " + NAME + " (" + Math.round(blob.size / 1024) + " KB). Mở thư mục Tải xuống.";
           return;
         } catch (err) {
           lastErr = String(err && err.message ? err.message : err);
         }
       }
       statusEl.className = "meta err";
-      statusEl.textContent = "Chưa tải được (" + lastErr + "). Bấm «Mở trang GitHub rồi bấm mũi tên tải».";
+      statusEl.textContent = "Chưa tải được (" + lastErr + "). Bấm «Mở GitHub rồi bấm mũi tên tải .exe».";
     }
     document.getElementById("download").addEventListener("click", function (ev) {
       ev.preventDefault();
       saveZip();
     });
-    saveZip();
   </script>
 </body>
 </html>

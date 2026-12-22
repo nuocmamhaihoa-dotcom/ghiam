@@ -1,19 +1,17 @@
-Link tải phần mềm PC — ghi âm chốt đơn (bản 0.4.0)
+Bộ cài Windows — phần mềm PC ghi âm chốt đơn (bản 0.5.0)
 
-KHÔNG mở link .zip raw trên tab trình duyệt (trang sẽ trắng).
-Mở trang GitHub này rồi bấm nút mũi tên tải (Download raw file) bên phải:
-https://github.com/nuocmamhaihoa-dotcom/ghiam/blob/cursor/ai-goi-chot-don-ad8d/dist/ghiam-phan-mem-pc-0.4.0.zip
+Mở trang GitHub này rồi bấm nút mũi tên tải (Download raw file):
+https://github.com/nuocmamhaihoa-dotcom/ghiam/blob/cursor/ai-goi-chot-don-ad8d/dist/ghiam-phan-mem-pc-setup.exe
 
-Trang HTML tự lưu file zip (không trắng):
-https://htmlpreview.github.io/?https://github.com/nuocmamhaihoa-dotcom/ghiam/blob/cursor/ai-goi-chot-don-ad8d/dist/tai.html
+Cùng file, tên có số bản:
+https://github.com/nuocmamhaihoa-dotcom/ghiam/blob/cursor/ai-goi-chot-don-ad8d/dist/ghiam-phan-mem-pc-setup-0.5.0.exe
 
-Tải cả mã nguồn — trình duyệt tự lưu file:
-https://github.com/nuocmamhaihoa-dotcom/ghiam/archive/refs/heads/cursor/ai-goi-chot-don-ad8d.zip
+Không mở link .exe/.zip raw trên tab — trình duyệt sẽ trắng.
 
-Cài trên PC Windows:
-1. Giải nén zip, mở thư mục ghiam-pc.
-2. Cài Python 3.11+ — tick Add python.exe to PATH.
-3. Cài ffmpeg.
-4. Double-click MO-PHAN-MEM-PC.bat.
-5. pc-call-lab.json: hubUrl = http://14.225.198.188:8088
-6. Giao diện máy: http://127.0.0.1:8103/
+Cách cài:
+1. Chạy ghiam-phan-mem-pc-setup.exe (không cần Administrator).
+2. Mở shortcut "Phan mem PC ghi am" trên Desktop.
+3. Giao diện: http://127.0.0.1:8103/
+4. hubUrl mặc định http://14.225.198.188:8088
+
+Windows SmartScreen có thể hỏi vì file chưa ký số — chọn Keep / Run anyway.

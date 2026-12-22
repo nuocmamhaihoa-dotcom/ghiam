@@ -42,10 +42,32 @@ function Test-LocalPort([int]$ListenPort) {
   return $false
 }
 
+$req = Join-Path $Root "requirements-pc.txt"
+if (-not (Test-Path $req)) { $req = Join-Path $Root "requirements.txt" }
+$embedPy = Join-Path $Root "runtime\python\python.exe"
 $venvPy = Join-Path $Root ".venv\Scripts\python.exe"
-if (-not (Test-Path $venvPy)) {
-  $req = Join-Path $Root "requirements-pc.txt"
-  if (-not (Test-Path $req)) { $req = Join-Path $Root "requirements.txt" }
+if (Test-Path $embedPy) {
+  $fastapi = Join-Path $Root "runtime\python\Lib\site-packages\fastapi"
+  if (-not (Test-Path $fastapi)) {
+    $wheels = Join-Path $Root "runtime\wheels"
+    $getPip = Join-Path $Root "runtime\get-pip.py"
+    Write-Host "Dang cai thu vien vao Python di kem bo cai..."
+    if (Test-Path $getPip) {
+      if (Test-Path $wheels) {
+        & $embedPy $getPip --no-warn-script-location --no-index --find-links $wheels
+      }
+      if ($LASTEXITCODE -ne 0 -or -not (Test-Path (Join-Path $Root "runtime\python\Lib\site-packages\pip"))) {
+        & $embedPy $getPip --no-warn-script-location
+      }
+    }
+    if (Test-Path $wheels) {
+      & $embedPy -m pip install --no-index --find-links $wheels -r $req
+    } else {
+      & $embedPy -m pip install -r $req
+    }
+  }
+  $venvPy = $embedPy
+} elseif (-not (Test-Path $venvPy)) {
   Write-Host "Chua co .venv — dang tao va cai $req"
   py -3 -m venv .venv
   if (-not (Test-Path $venvPy)) {

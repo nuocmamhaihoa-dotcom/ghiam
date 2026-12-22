@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import hashlib
+import shutil
 import zipfile
 from pathlib import Path
 
@@ -104,17 +105,20 @@ PC_INNER = "ghiam-pc"
 PC_PATH = "/tai/pc.zip"
 PC_PATH_VI = "/tai/phan-mem-pc.zip"
 PC_PAGE = "/tai-pc"
+PC_EXE_NAME = "ghiam-phan-mem-pc-setup.exe"
+PC_EXE_PATH = "/tai/pc.exe"
+PC_EXE_PATH_VI = "/tai/cai-dat-pc.exe"
 GITHUB_PC_ZIP = (
     "https://github.com/nuocmamhaihoa-dotcom/ghiam/blob/"
     "cursor/ai-goi-chot-don-ad8d/dist/ghiam-phan-mem-pc.zip"
 )
 GITHUB_PC_ZIP_VERSIONED = (
     "https://github.com/nuocmamhaihoa-dotcom/ghiam/blob/"
-    "cursor/ai-goi-chot-don-ad8d/dist/ghiam-phan-mem-pc-0.4.0.zip"
+    "cursor/ai-goi-chot-don-ad8d/dist/ghiam-phan-mem-pc-0.5.0.zip"
 )
 GITHUB_PC_RAW = (
     "https://raw.githubusercontent.com/nuocmamhaihoa-dotcom/ghiam/"
-    "cursor/ai-goi-chot-don-ad8d/dist/ghiam-phan-mem-pc-0.4.0.zip"
+    "cursor/ai-goi-chot-don-ad8d/dist/ghiam-phan-mem-pc-0.5.0.zip"
 )
 GITHUB_PC_ARCHIVE = (
     "https://github.com/nuocmamhaihoa-dotcom/ghiam/archive/refs/heads/"
@@ -125,6 +129,19 @@ GITHUB_PC_HTML = (
     "https://github.com/nuocmamhaihoa-dotcom/ghiam/blob/"
     "cursor/ai-goi-chot-don-ad8d/dist/tai.html"
 )
+GITHUB_PC_EXE = (
+    "https://github.com/nuocmamhaihoa-dotcom/ghiam/blob/"
+    "cursor/ai-goi-chot-don-ad8d/dist/ghiam-phan-mem-pc-setup.exe"
+)
+GITHUB_PC_EXE_VERSIONED = (
+    "https://github.com/nuocmamhaihoa-dotcom/ghiam/blob/"
+    "cursor/ai-goi-chot-don-ad8d/dist/ghiam-phan-mem-pc-setup-0.5.0.exe"
+)
+GITHUB_PC_EXE_RAW = (
+    "https://raw.githubusercontent.com/nuocmamhaihoa-dotcom/ghiam/"
+    "cursor/ai-goi-chot-don-ad8d/dist/ghiam-phan-mem-pc-setup.exe"
+)
+HUB_PC_EXE = "http://14.225.198.188:8088/tai/pc.exe"
 HUB_PC_ZIP = "http://14.225.198.188:8088/tai/pc.zip"
 HUB_PC_PAGE = "http://14.225.198.188:8088/tai-pc"
 HUB_PC_ZIP_VI = "http://14.225.198.188:8088/tai/phan-mem-pc.zip"
@@ -158,6 +175,8 @@ _PC_SKIP_DIR = {
     "node_modules",
     "ios",
     "dist",
+    "installer",
+    "runtime",
     "playwright-report",
     "test-results",
     ".mypy_cache",
@@ -184,28 +203,32 @@ _PC_SKIP_FILE = {
 _PC_SKIP_SUFFIX = {".pyc", ".pyo", ".db", ".log", ".part"}
 _PC_GUIDE = """Phần mềm PC ghi âm — chốt đơn
 
-Tải trên PC — mở trang GitHub rồi bấm nút mũi tên (Download raw file).
-Không mở link .zip raw trên tab: trình duyệt sẽ trắng.
-https://github.com/nuocmamhaihoa-dotcom/ghiam/blob/cursor/ai-goi-chot-don-ad8d/dist/ghiam-phan-mem-pc-0.4.0.zip
+Bộ cài Windows (.exe) — mở trang GitHub rồi bấm mũi tên tải:
+https://github.com/nuocmamhaihoa-dotcom/ghiam/blob/cursor/ai-goi-chot-don-ad8d/dist/ghiam-phan-mem-pc-setup.exe
+Không mở file .zip/.exe raw trên tab: trình duyệt sẽ trắng.
+
+Tải zip (nếu không dùng bộ cài):
+https://github.com/nuocmamhaihoa-dotcom/ghiam/blob/cursor/ai-goi-chot-don-ad8d/dist/ghiam-phan-mem-pc-0.5.0.zip
 Trang tự tải (HTML):
 https://htmlpreview.github.io/?https://github.com/nuocmamhaihoa-dotcom/ghiam/blob/cursor/ai-goi-chot-don-ad8d/dist/tai.html
 Tải cả mã nguồn (trình duyệt tự lưu file):
 https://github.com/nuocmamhaihoa-dotcom/ghiam/archive/refs/heads/cursor/ai-goi-chot-don-ad8d.zip
 
 Tải trên VPS hub:
+http://14.225.198.188:8088/tai/pc.exe
 http://14.225.198.188:8088/tai/pc.zip
 Trang hướng dẫn: http://14.225.198.188:8088/tai-pc
 Đường tiếng Việt: http://14.225.198.188:8088/tai/phan-mem-pc.zip
-Link tải ổn định trên hub: /tai/pc.zip
+Link tải ổn định trên hub: /tai/pc.exe
 
 Cài trên Windows 10/11:
 
-1. Giải nén file zip. Mở thư mục ghiam-pc.
-2. Cài Python 3.11 trở lên từ python.org. Khi cài, tick Add python.exe to PATH.
-3. Cài ffmpeg và thêm vào PATH (phần mềm vẫn mở nếu chưa có ffmpeg; phân tích ghi âm cần ffmpeg).
-4. Double-click MO-PHAN-MEM-PC.bat. Một lần mở là đủ.
-5. Lần đầu máy tạo .venv và file pc-call-lab.json từ mẫu. Mở file đó, điền hubUrl = địa chỉ VPS (trang bàn gọi /ban).
-6. Giao diện phần mềm: http://127.0.0.1:8103/
+1. Chạy file cài ghiam-phan-mem-pc-setup.exe (không cần Administrator). Bộ cài kèm Python.
+   Hoặc giải nén zip, mở thư mục ghiam-pc, cài Python 3.11+ (tick Add python.exe to PATH).
+2. Cài ffmpeg và thêm vào PATH (phần mềm vẫn mở nếu chưa có ffmpeg; phân tích ghi âm cần ffmpeg).
+3. Mở shortcut Desktop «Phan mem PC ghi am» hoặc double-click MO-PHAN-MEM-PC.bat.
+4. Lần đầu máy tạo pc-call-lab.json từ mẫu nếu chưa có. hubUrl mặc định của bộ cài: http://14.225.198.188:8088
+5. Giao diện phần mềm: http://127.0.0.1:8103/
 
 Khi mở, máy tự tải ghi âm về ổ đĩa, phân tích, theo dõi file mới, đồng bộ kho giọng và kiểm tra bản mới.
 
@@ -216,9 +239,16 @@ Cập nhật: mở phần mềm rồi bấm Cập nhật phiên bản mới nh�
 """
 
 
+def _safe_version(version: str) -> str:
+    return "".join(ch if ch.isalnum() or ch in ".-" else "-" for ch in (version or "0").strip()) or "0"
+
+
 def pc_download_filename(version: str) -> str:
-    safe = "".join(ch if ch.isalnum() or ch in ".-" else "-" for ch in (version or "0").strip())
-    return f"ghiam-phan-mem-pc-{safe or '0'}.zip"
+    return f"ghiam-phan-mem-pc-{_safe_version(version)}.zip"
+
+
+def pc_setup_filename(version: str) -> str:
+    return f"ghiam-phan-mem-pc-setup-{_safe_version(version)}.exe"
 
 
 def _pc_version(root: Path) -> str:
@@ -304,5 +334,27 @@ def ensure_pc_package(root: Path, data_dir: Path) -> Path:
         for rel, path in files:
             archive.write(path, f"{PC_INNER}/{rel}")
     tmp.replace(dest)
+    marker.write_text(stamp, encoding="utf-8")
+    return dest
+
+
+def ensure_pc_installer(root: Path, data_dir: Path) -> Path | None:
+    """Lấy bộ cài .exe đã đóng gói sẵn trong dist/. Không gồm secret."""
+    version = _pc_version(root)
+    candidates = (
+        root / "dist" / pc_setup_filename(version),
+        root / "dist" / PC_EXE_NAME,
+    )
+    src = next((path for path in candidates if path.is_file() and path.stat().st_size > 1000), None)
+    if src is None:
+        return None
+    folder = data_dir / "delivery"
+    folder.mkdir(parents=True, exist_ok=True)
+    dest = folder / PC_EXE_NAME
+    marker = folder / "pc-exe-stamp.txt"
+    stamp = f"{src.name}:{src.stat().st_size}:{src.stat().st_mtime_ns}"
+    if dest.is_file() and marker.is_file() and marker.read_text(encoding="utf-8").strip() == stamp:
+        return dest
+    shutil.copy2(src, dest)
     marker.write_text(stamp, encoding="utf-8")
     return dest

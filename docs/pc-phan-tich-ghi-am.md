@@ -252,11 +252,11 @@ PC đã có pipeline: làm sạch audio, STT local kèm mốc từ, tách vai st
 
 ## 5. Chạy trên PC — một phần mềm, mở là tự chạy
 
-Yêu cầu: Windows 10/11, Python 3.11+, ffmpeg trong PATH.
+Yêu cầu: Windows 10/11. Bộ cài `.exe` kèm Python; ffmpeg trong PATH vẫn cần cho phân tích ghi âm.
 
-**Tải gói đầy đủ trên PC (GitHub):** mở [trang file zip](https://github.com/nuocmamhaihoa-dotcom/ghiam/blob/cursor/ai-goi-chot-don-ad8d/dist/ghiam-phan-mem-pc-0.4.0.zip) rồi bấm nút **mũi tên tải** (Download raw file). Không mở link `.zip` raw trên tab — trình duyệt sẽ trắng. Trang tự tải: [dist/tai.html](https://htmlpreview.github.io/?https://github.com/nuocmamhaihoa-dotcom/ghiam/blob/cursor/ai-goi-chot-don-ad8d/dist/tai.html).
+**Tải bộ cài Windows (.exe):** mở [ghiam-phan-mem-pc-setup.exe](https://github.com/nuocmamhaihoa-dotcom/ghiam/blob/cursor/ai-goi-chot-don-ad8d/dist/ghiam-phan-mem-pc-setup.exe) rồi bấm nút **mũi tên tải**. Không mở link file thô trên tab — trình duyệt sẽ trắng. Chạy setup, mở shortcut Desktop. Hub: `/tai/pc.exe`.
 
-**Tải từ VPS hub:** [http://14.225.198.188:8088/tai/pc.zip](http://14.225.198.188:8088/tai/pc.zip) hoặc trang [http://14.225.198.188:8088/tai-pc](http://14.225.198.188:8088/tai-pc). Giải nén thư mục `ghiam-pc`, double-click `MO-PHAN-MEM-PC.bat`. Không cần git.
+**Tải từ VPS hub:** [http://14.225.198.188:8088/tai/pc.exe](http://14.225.198.188:8088/tai/pc.exe) (bộ cài) hoặc zip [http://14.225.198.188:8088/tai/pc.zip](http://14.225.198.188:8088/tai/pc.zip) / trang [http://14.225.198.188:8088/tai-pc](http://14.225.198.188:8088/tai-pc). Không cần git.
 
 Cách khác: clone repo rồi mở cùng file đó.
 

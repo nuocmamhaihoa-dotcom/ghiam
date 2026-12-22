@@ -37,42 +37,44 @@
 </head>
 <body>
   <main>
-    <h1>Tải phần mềm kết nối PC</h1>
-    <p>Gói zip đầy đủ cho Windows. Bấm nút xanh để lưu file — không mở link .zip trên tab (trang sẽ trắng).</p>
+    <h1>Tải bộ cài Windows</h1>
+    <p>File <b>.exe</b> cài vào máy, tạo shortcut, kèm Python. Không mở link file thô trên tab (trang sẽ trắng) — bấm nút dưới.</p>
     <div class="card">
-      <p class="url" id="zipUrl">https://github.com/nuocmamhaihoa-dotcom/ghiam/blob/cursor/ai-goi-chot-don-ad8d/dist/ghiam-phan-mem-pc-0.4.0.zip</p>
-      <button type="button" id="download">Tải phần mềm PC (zip đầy đủ)</button>
-      <a class="btn ghost" id="githubZip" href="https://github.com/nuocmamhaihoa-dotcom/ghiam/blob/cursor/ai-goi-chot-don-ad8d/dist/ghiam-phan-mem-pc-0.4.0.zip">Mở GitHub rồi bấm mũi tên tải</a>
-      <a class="btn ghost" href="https://github.com/nuocmamhaihoa-dotcom/ghiam/archive/refs/heads/cursor/ai-goi-chot-don-ad8d.zip">Tải cả mã nguồn</a>
+      <p class="url" id="exeUrl">https://github.com/nuocmamhaihoa-dotcom/ghiam/blob/cursor/ai-goi-chot-don-ad8d/dist/ghiam-phan-mem-pc-setup.exe</p>
+      <button type="button" id="downloadExe">Tải bộ cài Windows (.exe)</button>
+      <a class="btn ghost" id="githubExe" href="https://github.com/nuocmamhaihoa-dotcom/ghiam/blob/cursor/ai-goi-chot-don-ad8d/dist/ghiam-phan-mem-pc-setup.exe">Mở GitHub rồi bấm mũi tên tải .exe</a>
+      <button class="ghost" type="button" id="downloadZip">Tải zip (không cài)</button>
       <button class="ghost" id="copyUrl" type="button">Sao chép link trang tải</button>
       <p class="meta" id="metaLine">Đang lấy thông tin gói…</p>
     </div>
     <h2>Cài trên Windows</h2>
     <ol>
-      <li>Giải nén zip, mở thư mục <b>ghiam-pc</b>.</li>
-      <li>Cài Python 3.11+ (tick Add python.exe to PATH) và ffmpeg.</li>
-      <li>Double-click <b>MO-PHAN-MEM-PC.bat</b>. Một lần mở là đủ.</li>
-      <li>Điền <b>hubUrl</b> trong <code>pc-call-lab.json</code> = <b>http://14.225.198.188:8088</b></li>
-      <li>Giao diện máy: <b>http://127.0.0.1:8103/</b></li>
+      <li>Chạy <b>ghiam-phan-mem-pc-setup.exe</b>. Không cần quyền Administrator.</li>
+      <li>Cài xong, mở shortcut <b>Phan mem PC ghi am</b> trên Desktop.</li>
+      <li>Lần đầu máy tự cài thư viện từ gói đi kèm. Giao diện: <b>http://127.0.0.1:8103/</b></li>
+      <li><code>hubUrl</code> mặc định <b>http://14.225.198.188:8088</b></li>
     </ol>
-    <p class="meta">Gói không chứa mật khẩu, token hay file ghi âm. Tài khoản ITY đặt biến môi trường trên máy Windows, không ghi vào JSON.</p>
+    <p class="meta">Gói không chứa mật khẩu, token hay file ghi âm. Windows SmartScreen có thể hỏi — chọn Keep / Run anyway vì file chưa ký số.</p>
     <a class="btn ghost" href="/">Mở bàn gọi chốt đơn</a>
   </main>
   <script>
-    const NAME = "ghiam-phan-mem-pc-0.4.0.zip";
-    const blobPage = "https://github.com/nuocmamhaihoa-dotcom/ghiam/blob/cursor/ai-goi-chot-don-ad8d/dist/ghiam-phan-mem-pc-0.4.0.zip";
-    const sources = [
-      "/tai/pc.zip",
-      "https://raw.githubusercontent.com/nuocmamhaihoa-dotcom/ghiam/cursor/ai-goi-chot-don-ad8d/dist/ghiam-phan-mem-pc-0.4.0.zip",
-      "https://cdn.jsdelivr.net/gh/nuocmamhaihoa-dotcom/ghiam@cursor/ai-goi-chot-don-ad8d/dist/ghiam-phan-mem-pc-0.4.0.zip"
+    const EXE_NAME = "ghiam-phan-mem-pc-setup-0.5.0.exe";
+    const ZIP_NAME = "ghiam-phan-mem-pc-0.5.0.zip";
+    const blobExe = "https://github.com/nuocmamhaihoa-dotcom/ghiam/blob/cursor/ai-goi-chot-don-ad8d/dist/ghiam-phan-mem-pc-setup.exe";
+    const exeSources = [
+      "/tai/pc.exe",
+      "https://raw.githubusercontent.com/nuocmamhaihoa-dotcom/ghiam/cursor/ai-goi-chot-don-ad8d/dist/ghiam-phan-mem-pc-setup.exe"
     ];
-    const zipUrlEl = document.getElementById("zipUrl");
+    const zipSources = [
+      "/tai/pc.zip",
+      "https://raw.githubusercontent.com/nuocmamhaihoa-dotcom/ghiam/cursor/ai-goi-chot-don-ad8d/dist/ghiam-phan-mem-pc-0.5.0.zip"
+    ];
     const metaLine = document.getElementById("metaLine");
-    zipUrlEl.textContent = blobPage;
+    document.getElementById("exeUrl").textContent = blobExe;
 
-    async function saveZip() {
+    async function saveFile(name, sources) {
       metaLine.className = "meta";
-      metaLine.textContent = "Đang tải " + NAME + "…";
+      metaLine.textContent = "Đang tải " + name + "…";
       let lastErr = "không tải được";
       for (const url of sources) {
         try {
@@ -89,48 +91,49 @@
           const href = URL.createObjectURL(blob);
           const a = document.createElement("a");
           a.href = href;
-          a.download = NAME;
+          a.download = name;
           document.body.appendChild(a);
           a.click();
           a.remove();
           URL.revokeObjectURL(href);
           metaLine.className = "meta ok";
-          metaLine.textContent = "Đã lưu " + NAME + " (" + Math.round(blob.size / 1024).toLocaleString("vi-VN") + " KB). Mở thư mục Tải xuống.";
+          metaLine.textContent = "Đã lưu " + name + " (" + Math.round(blob.size / 1024).toLocaleString("vi-VN") + " KB). Mở thư mục Tải xuống.";
           return;
         } catch (err) {
           lastErr = String(err && err.message ? err.message : err);
         }
       }
       metaLine.className = "meta err";
-      metaLine.textContent = "Chưa tải được. Bấm «Mở GitHub rồi bấm mũi tên tải». (" + lastErr + ")";
+      metaLine.textContent = "Chưa tải được. Bấm «Mở GitHub rồi bấm mũi tên tải .exe». (" + lastErr + ")";
     }
 
-    document.getElementById("download").addEventListener("click", function (ev) {
+    document.getElementById("downloadExe").addEventListener("click", function (ev) {
       ev.preventDefault();
-      saveZip();
+      saveFile(EXE_NAME, exeSources);
+    });
+    document.getElementById("downloadZip").addEventListener("click", function (ev) {
+      ev.preventDefault();
+      saveFile(ZIP_NAME, zipSources);
     });
     document.getElementById("copyUrl").addEventListener("click", async () => {
       const button = document.getElementById("copyUrl");
       try {
-        await navigator.clipboard.writeText(blobPage);
+        await navigator.clipboard.writeText(blobExe);
         button.textContent = "Đã sao chép link trang GitHub";
       } catch (_err) {
-        button.textContent = blobPage;
+        button.textContent = blobExe;
       }
     });
     fetch("/v1/pc/software").then((res) => res.json()).then((data) => {
-      const pkg = data.package || {};
-      const kb = pkg.bytes ? Math.max(1, Math.round(pkg.bytes / 1024)) : 0;
-      const sha = (pkg.sha256 || "").slice(0, 12);
+      const setup = data.installer || {};
+      const kb = setup.bytes ? Math.max(1, Math.round(setup.bytes / 1024)) : 0;
       if (!metaLine.textContent.startsWith("Đã lưu") && !metaLine.textContent.startsWith("Đang tải")) {
         metaLine.textContent =
           "Bản " + (data.version || "") +
-          (kb ? " · " + kb.toLocaleString("vi-VN") + " KB" : "") +
-          (sha ? " · SHA-256 " + sha + "…" : "") +
-          " · " + (pkg.name || NAME);
+          (kb ? " · bộ cài " + kb.toLocaleString("vi-VN") + " KB" : "") +
+          " · " + (setup.name || EXE_NAME);
       }
     }).catch(() => {});
-    saveZip();
   </script>
 </body>
 </html>
