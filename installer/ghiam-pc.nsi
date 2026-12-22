@@ -18,6 +18,12 @@ RequestExecutionLevel user
 !include "MUI2.nsh"
 !include "FileFunc.nsh"
 
+; Phan mem dang chay se khoa file .pyd, bo cai khong ghi de duoc.
+!macro StopRunningApp
+  DetailPrint "Dang tat phan mem cu de ghi de file..."
+  ExecWait '"$SYSDIR\WindowsPowerShell\v1.0\powershell.exe" -NoProfile -WindowStyle Hidden -ExecutionPolicy Bypass -Command "$$ErrorActionPreference=\"SilentlyContinue\"; schtasks /End /TN GhiamCallDesk | Out-Null; Get-CimInstance Win32_Process | Where-Object { ($$_.ExecutablePath -like \"$INSTDIR*\") -or ($$_.CommandLine -like \"*$INSTDIR*\") } | ForEach-Object { Stop-Process -Id $$_.ProcessId -Force }; Start-Sleep -Seconds 2"'
+!macroend
+
 Name "Phan mem PC ghi am"
 OutFile "${OUTFILE}"
 InstallDir "$LOCALAPPDATA\GhiamPC"
@@ -45,8 +51,10 @@ VIAddVersionKey /LANG=0 "ProductVersion" "${VERSION}"
 VIAddVersionKey /LANG=0 "LegalCopyright" "Ghiam"
 
 Section "Cai dat" SecMain
+  !insertmacro StopRunningApp
   SetOutPath "$INSTDIR"
   SetOverwrite on
+  AllowSkipFiles off
   File /r "${STAGING}/*"
 
   CreateDirectory "$SMPROGRAMS\GhiamPC"
@@ -69,6 +77,7 @@ Section "Cai dat" SecMain
 SectionEnd
 
 Section "Uninstall"
+  !insertmacro StopRunningApp
   Delete "$DESKTOP\Phan mem PC ghi am.lnk"
   RMDir /r "$SMPROGRAMS\GhiamPC"
   Delete "$INSTDIR\Uninstall.exe"
