@@ -119,6 +119,12 @@ class PcPackageTests(unittest.TestCase):
                 self.assertIn(f"{PC_INNER}/control_plane/pc_app.py", names)
                 self.assertIn(f"{PC_INNER}/control_plane/static/pc.html", names)
                 self.assertIn(f"{PC_INNER}/pc_agent/windows/Start-CallDesk.ps1", names)
+                launcher = archive.read(f"{PC_INNER}/pc_agent/windows/Start-CallDesk.ps1")
+                self.assertTrue(launcher.startswith(b"\xef\xbb\xbf"))
+                launcher_body = launcher[3:]
+                self.assertTrue(all(byte < 128 for byte in launcher_body))
+                self.assertNotIn("—".encode("utf-8"), launcher)
+                self.assertNotIn(b"$Args", launcher)
                 self.assertIn(f"{PC_INNER}/pc-call-lab.example.json", names)
                 joined = " ".join(names)
                 self.assertNotIn("server.env", joined)

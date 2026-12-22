@@ -1,4 +1,5 @@
-# Mot phan mem PC: mo la tu chay phan tich, theo doi, dong bo hub, cap nhat ban moi.
+﻿# Mot phan mem PC: mo la tu chay phan tich, theo doi, dong bo hub, cap nhat ban moi.
+# ASCII + UTF-8 BOM + CRLF so Windows PowerShell 5.1 parses this file.
 [CmdletBinding()]
 param(
   [switch]$NoBrowser,
@@ -19,13 +20,27 @@ $logFile = Join-Path $logDir "start-calldesk.log"
 function Write-Log([string]$Message) {
   $line = ("{0} {1}" -f (Get-Date -Format "yyyy-MM-dd HH:mm:ss"), $Message)
   Write-Host $Message
-  Add-Content -Path $logFile -Value $line -Encoding UTF8
+  Add-Content -Path $logFile -Value $line -Encoding ASCII
 }
 
-function Invoke-Native([string]$File, [string[]]$Args) {
-  & $File @Args
+function Invoke-Native([string]$File, [string[]]$ArgumentList) {
+  & $File @ArgumentList
   if ($null -eq $LASTEXITCODE) { return 0 }
   return [int]$LASTEXITCODE
+}
+
+function Test-LocalPort([int]$ListenPort) {
+  try {
+    $client = New-Object System.Net.Sockets.TcpClient
+    $iar = $client.BeginConnect("127.0.0.1", $ListenPort, $null, $null)
+    $ok = $iar.AsyncWaitHandle.WaitOne(400)
+    if ($ok -and $client.Connected) {
+      $client.Close()
+      return $true
+    }
+    $client.Close()
+  } catch { }
+  return $false
 }
 
 try {
@@ -41,28 +56,9 @@ try {
     try {
       $cfg = Get-Content $config -Raw -Encoding UTF8 | ConvertFrom-Json
       if ($cfg.pcPort) { $port = [int]$cfg.pcPort }
-      if (-not $cfg.hubUrl) {
-        $cfg | Add-Member -NotePropertyName hubUrl -NotePropertyValue "http://14.225.198.188:8088" -Force
-        $cfg | ConvertTo-Json -Depth 8 | Set-Content -Path $config -Encoding UTF8
-        Write-Log "Da dien hubUrl mac dinh vao pc-call-lab.json"
-      }
     } catch {
-      Write-Log "Khong doc duoc pc-call-lab.json — dung cong $port"
+      Write-Log "Khong doc duoc pc-call-lab.json, dung cong $port"
     }
-  }
-
-  function Test-LocalPort([int]$ListenPort) {
-    try {
-      $client = New-Object System.Net.Sockets.TcpClient
-      $iar = $client.BeginConnect("127.0.0.1", $ListenPort, $null, $null)
-      $ok = $iar.AsyncWaitHandle.WaitOne(400)
-      if ($ok -and $client.Connected) {
-        $client.Close()
-        return $true
-      }
-      $client.Close()
-    } catch { }
-    return $false
   }
 
   $req = Join-Path $Root "requirements-pc.txt"
@@ -77,6 +73,7 @@ try {
       $wheels = Join-Path $Root "runtime\wheels"
       $getPip = Join-Path $Root "runtime\get-pip.py"
       Write-Log "Dang cai thu vien vao Python di kem bo cai..."
+      $code = 0
       if (Test-Path $getPip) {
         if (Test-Path $wheels) {
           $code = Invoke-Native $embedPy @($getPip, "--no-warn-script-location", "--no-index", "--find-links", $wheels)
@@ -96,7 +93,7 @@ try {
     }
     $venvPy = $embedPy
   } elseif (-not (Test-Path $venvPy)) {
-    Write-Log "Chua co .venv — dang tao va cai $req"
+    Write-Log "Chua co .venv, dang tao va cai $req"
     py -3 -m venv .venv
     if (-not (Test-Path $venvPy)) {
       python -m venv .venv
@@ -123,7 +120,7 @@ try {
   }
   $ffmpeg = Get-Command ffmpeg -ErrorAction SilentlyContinue
   if (-not $ffmpeg) {
-    Write-Log "Chua thay ffmpeg — dang tai ban Windows..."
+    Write-Log "Chua thay ffmpeg, dang tai ban Windows..."
     $zip = Join-Path $env:TEMP "ghiam-ffmpeg-essentials.zip"
     $extract = Join-Path $Root "runtime\ffmpeg-extract"
     try {
@@ -152,13 +149,13 @@ try {
   if (-not $SkipTask) {
     $taskName = "GhiamCallDesk"
     $ps1 = Join-Path $PSScriptRoot "Start-CallDesk.ps1"
-    $action = New-ScheduledTaskAction -Execute "powershell.exe" -Argument "-NoProfile -WindowStyle Hidden -ExecutionPolicy Bypass -File `"$ps1`" -SkipTask"
-    $trigger = New-ScheduledTaskTrigger -AtLogOn
-    $settings = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -StartWhenAvailable -RestartCount 3 -RestartInterval (New-TimeSpan -Minutes 1)
-    $principal = New-ScheduledTaskPrincipal -UserId $env:USERNAME -LogonType Interactive -RunLevel Limited
     try {
+      $action = New-ScheduledTaskAction -Execute "powershell.exe" -Argument "-NoProfile -WindowStyle Hidden -ExecutionPolicy Bypass -File `"$ps1`" -SkipTask"
+      $trigger = New-ScheduledTaskTrigger -AtLogOn
+      $settings = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -StartWhenAvailable -RestartCount 3 -RestartInterval (New-TimeSpan -Minutes 1)
+      $principal = New-ScheduledTaskPrincipal -UserId $env:USERNAME -LogonType Interactive -RunLevel Limited
       Register-ScheduledTask -TaskName $taskName -Action $action -Trigger $trigger -Settings $settings -Principal $principal -Force | Out-Null
-      Write-Log "Da dang ky tu chay khi dang nhap Windows ($taskName)."
+      Write-Log "Da dang ky tu chay khi dang nhap Windows."
     } catch {
       Write-Log ("Khong dang ky duoc tac vu tu chay: " + $_.Exception.Message)
     }
@@ -179,7 +176,7 @@ try {
   $env:PC_SOFTWARE_AUTOSTART = "1"
   $env:GHIAM_PC_PORT = "$port"
 
-  Write-Log "Dang mo phan mem — moi viec chay tu dong."
+  Write-Log "Dang mo phan mem, moi viec chay tu dong."
   & $venvPy -m control_plane.pc_app
   $code = 0
   if ($null -ne $LASTEXITCODE) { $code = [int]$LASTEXITCODE }

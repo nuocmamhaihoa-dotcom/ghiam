@@ -6,27 +6,28 @@
   <title>Phần mềm PC — ghi âm chốt đơn</title>
   <style>
     :root {
-      --bg: #eef2f6;
-      --card: #fff;
-      --line: #d5dee8;
-      --text: #15202b;
-      --muted: #5b6773;
-      --accent: #0b6bcb;
-      --accent-2: #084e96;
-      --ok: #0b7a45;
-      --ok-bg: #e5f7ed;
-      --warn: #9a4b00;
-      --warn-bg: #fff3e0;
-      --bad: #b42318;
-      --bad-bg: #fde8e8;
-      --shadow: 0 8px 24px rgba(21, 32, 43, 0.06);
+      --bg: #0e1724;
+      --bg-2: #132033;
+      --card: #17263a;
+      --line: #2a3d55;
+      --text: #eef4fb;
+      --muted: #9aadc2;
+      --accent: #3aa0ff;
+      --accent-2: #1d7fe0;
+      --ok: #3ddc84;
+      --ok-bg: #123526;
+      --warn: #ffb020;
+      --warn-bg: #3a2a10;
+      --bad: #ff6b6b;
+      --bad-bg: #3a1717;
+      --shadow: 0 12px 32px rgba(0, 0, 0, 0.28);
     }
     * { box-sizing: border-box; }
     html { scroll-behavior: smooth; }
     body {
       margin: 0;
       font-family: "Segoe UI", system-ui, -apple-system, sans-serif;
-      background: var(--bg);
+      background: radial-gradient(1200px 500px at 10% -10%, #1b3b63 0%, var(--bg) 55%);
       color: var(--text);
       line-height: 1.45;
     }
@@ -36,63 +37,63 @@
       padding: 0.62rem 1rem;
       border-radius: 10px;
       border: 1px solid var(--line);
-      background: #fff;
+      background: #1c2e44;
+      color: var(--text);
       cursor: pointer;
     }
-    button.primary { background: var(--accent); color: #fff; border-color: var(--accent); font-weight: 700; }
+    button.primary { background: var(--accent-2); color: #fff; border-color: var(--accent-2); font-weight: 700; }
     button.big { font-size: 1.05rem; padding: 0.8rem 1.15rem; }
     button:disabled { opacity: 0.5; cursor: not-allowed; }
-    .top {
-      background: #0b1f33;
-      color: #fff;
-      padding: 1rem 1.1rem 1.1rem;
-    }
-    .top-inner, .wrap { max-width: 1180px; margin: 0 auto; }
-    .top h1 { font-size: 1.28rem; margin: 0 0 0.2rem; }
-    .sub { color: #c5d0dc; margin: 0; font-size: 0.95rem; }
-    .dots { display: flex; flex-wrap: wrap; gap: 0.45rem; margin-top: 0.75rem; }
+    .top { padding: 1.15rem 1.1rem 0.4rem; }
+    .top-inner, .wrap, main { max-width: 1220px; margin: 0 auto; }
+    .brand { display: flex; justify-content: space-between; gap: 1rem; align-items: flex-start; flex-wrap: wrap; }
+    .top h1 { font-size: 1.45rem; margin: 0 0 0.2rem; }
+    .sub { color: var(--muted); margin: 0; font-size: 0.95rem; }
+    .dots { display: flex; flex-wrap: wrap; gap: 0.45rem; margin-top: 0.85rem; }
     .dot {
       display: inline-flex; align-items: center; gap: 0.35rem;
-      background: rgba(255,255,255,0.08); border: 1px solid rgba(255,255,255,0.12);
+      background: rgba(255,255,255,0.05); border: 1px solid var(--line);
       border-radius: 999px; padding: 0.18rem 0.6rem; font-size: 0.8rem;
     }
     .dot i { width: 8px; height: 8px; border-radius: 50%; background: #8a97a6; }
-    .dot.ok i { background: #3ddc84; }
-    .dot.warn i { background: #ffb020; }
-    .dot.bad i { background: #ff6b6b; }
+    .dot.ok i { background: var(--ok); }
+    .dot.warn i { background: var(--warn); }
+    .dot.bad i { background: var(--bad); }
     .actions {
       position: sticky; top: 0; z-index: 5;
-      background: rgba(238, 242, 246, 0.94);
-      backdrop-filter: blur(8px);
+      background: rgba(14, 23, 36, 0.92);
+      backdrop-filter: blur(10px);
       border-bottom: 1px solid var(--line);
     }
-    .actions .wrap { display: flex; flex-wrap: wrap; gap: 0.5rem; align-items: center; padding: 0.7rem 1.1rem; }
+    .actions .wrap { display: flex; flex-wrap: wrap; gap: 0.5rem; align-items: center; padding: 0.75rem 1.1rem; }
     .status { color: var(--muted); font-size: 0.92rem; min-height: 1.2em; flex: 1 1 220px; }
-    main { max-width: 1180px; margin: 0 auto; padding: 1rem 1.1rem 3rem; }
+    main { padding: 1rem 1.1rem 3rem; }
     .verdict {
-      border-radius: 14px; padding: 1rem 1.15rem; margin-bottom: 1rem;
+      border-radius: 16px; padding: 1rem 1.15rem; margin-bottom: 1rem;
       border: 1px solid var(--line); background: var(--card); box-shadow: var(--shadow);
     }
-    .verdict.ok { background: var(--ok-bg); border-color: #b7e6c9; }
-    .verdict.warn { background: var(--warn-bg); border-color: #f0d2a8; }
-    .verdict.bad { background: var(--bad-bg); border-color: #f3b4b0; }
-    .verdict h2 { margin: 0 0 0.25rem; font-size: 1.15rem; }
+    .verdict.ok { background: var(--ok-bg); border-color: #1f6a45; }
+    .verdict.warn { background: var(--warn-bg); border-color: #7a5a1d; }
+    .verdict.bad { background: var(--bad-bg); border-color: #7a2d2d; }
+    .verdict h2 { margin: 0 0 0.25rem; font-size: 1.2rem; }
     .verdict p { margin: 0; color: var(--muted); }
-    .pipe {
-      display: grid; grid-template-columns: repeat(3, 1fr); gap: 0.55rem; margin: 1rem 0;
+    .kpis {
+      display: grid; grid-template-columns: repeat(4, 1fr); gap: 0.65rem; margin: 0 0 1rem;
     }
-    .pipe div {
-      background: var(--card); border: 1px solid var(--line); border-radius: 12px; padding: 0.75rem 0.85rem;
+    .kpi {
+      background: var(--card); border: 1px solid var(--line); border-radius: 14px;
+      padding: 0.9rem 1rem; box-shadow: var(--shadow);
     }
-    .pipe b { display: block; font-size: 1.35rem; }
-    .pipe span { color: var(--muted); font-size: 0.8rem; }
+    .kpi b { display: block; font-size: 1.7rem; line-height: 1.15; }
+    .kpi span { color: var(--muted); font-size: 0.82rem; }
+    .kpi small { display: block; color: var(--muted); margin-top: 0.2rem; }
     .tabs { display: flex; flex-wrap: wrap; gap: 0.35rem; margin: 0 0 0.85rem; }
     .tabs button[aria-selected="true"] { background: var(--accent-2); color: #fff; border-color: var(--accent-2); }
     section.panel {
       display: none;
       background: var(--card);
       border: 1px solid var(--line);
-      border-radius: 14px;
+      border-radius: 16px;
       padding: 1rem 1.1rem 1.2rem;
       box-shadow: var(--shadow);
       margin-bottom: 1rem;
@@ -100,61 +101,63 @@
     section.panel.on { display: block; }
     h3 { font-size: 1.02rem; margin: 0 0 0.7rem; }
     .stats { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 0.55rem; }
-    .stat { background: #f6f9fc; border: 1px solid var(--line); border-radius: 10px; padding: 0.65rem 0.75rem; }
-    .stat b { display: block; font-size: 1.25rem; line-height: 1.2; }
+    .stat { background: #122033; border: 1px solid var(--line); border-radius: 10px; padding: 0.65rem 0.75rem; }
+    .stat b { display: block; font-size: 1.2rem; line-height: 1.2; }
     .stat span { color: var(--muted); font-size: 0.78rem; }
-    .bar { height: 10px; background: #e4ecf3; border-radius: 99px; overflow: hidden; margin: 0.55rem 0 0.2rem; }
+    .bar { height: 10px; background: #0d1826; border-radius: 99px; overflow: hidden; margin: 0.55rem 0 0.2rem; }
     .bar > i { display: block; height: 100%; background: var(--accent); width: 0; }
     .chips span, .pill {
       display: inline-block; margin: 0.15rem 0.25rem 0 0; padding: 0.12rem 0.5rem;
-      background: #eef2f7; border-radius: 999px; font-size: 0.78rem;
+      background: #122033; border-radius: 999px; font-size: 0.78rem;
     }
-    .pill.ok { background: var(--ok-bg); color: var(--ok); }
-    .pill.warn { background: var(--warn-bg); color: var(--warn); }
-    .pill.bad { background: var(--bad-bg); color: var(--bad); }
     .filters { display: flex; flex-wrap: wrap; gap: 0.45rem; margin-bottom: 0.7rem; }
-    .filters input {
-      flex: 1 1 220px; min-height: 42px; border: 1px solid var(--line); border-radius: 10px;
-      padding: 0.45rem 0.7rem; font: inherit;
+    .filters input, .form input {
+      min-height: 42px; border: 1px solid var(--line); border-radius: 10px;
+      padding: 0.45rem 0.7rem; font: inherit; background: #122033; color: var(--text);
     }
-    .table-wrap { overflow: auto; max-height: 480px; }
+    .filters input { flex: 1 1 220px; }
+    .table-wrap { overflow: auto; max-height: 520px; }
     table { width: 100%; border-collapse: collapse; font-size: 0.82rem; }
     th, td { border-bottom: 1px solid var(--line); text-align: left; padding: 0.42rem 0.4rem; vertical-align: top; }
-    th { color: var(--muted); font-weight: 650; position: sticky; top: 0; background: #fff; }
+    th { color: var(--muted); font-weight: 650; position: sticky; top: 0; background: var(--card); }
     tr.pick { cursor: pointer; }
-    tr.pick:hover, tr.pick.on { background: #f3f8ff; }
+    tr.pick:hover, tr.pick.on { background: #1b314c; }
     .detail {
-      margin-top: 0.8rem; padding: 0.8rem; border: 1px dashed var(--line); border-radius: 12px; background: #f8fbff;
+      margin-top: 0.8rem; padding: 0.8rem; border: 1px dashed var(--line); border-radius: 12px; background: #122033;
     }
     .jobs { list-style: none; margin: 0; padding: 0; }
-    .form { display: grid; gap: 0.55rem; max-width: 520px; margin: 0.8rem 0 1rem; }
+    .form { display: grid; gap: 0.55rem; max-width: 560px; margin: 0.8rem 0 1rem; }
     .form label { display: grid; gap: 0.2rem; font-size: 0.9rem; }
-    .form input {
-      min-height: 42px; border: 1px solid var(--line); border-radius: 10px;
-      padding: 0.45rem 0.7rem; font: inherit;
-    }
     .jobs li {
       display: grid; grid-template-columns: 18px 1fr; gap: 0.45rem;
       padding: 0.45rem 0; border-bottom: 1px solid var(--line);
     }
     pre {
-      white-space: pre-wrap; background: #0b1f33; color: #d7e6f5; border-radius: 10px;
-      padding: 0.8rem; font-size: 0.78rem; max-height: 320px; overflow: auto; margin: 0;
+      white-space: pre-wrap; background: #0b1420; color: #d7e6f5; border-radius: 10px;
+      padding: 0.8rem; font-size: 0.78rem; max-height: 360px; overflow: auto; margin: 0;
     }
     .muted { color: var(--muted); font-size: 0.92rem; }
     .path { font-family: ui-monospace, Consolas, monospace; font-size: 0.82rem; word-break: break-all; }
     audio { width: 100%; margin-top: 0.5rem; }
-    @media (max-width: 720px) {
-      .pipe { grid-template-columns: 1fr; }
-      .top h1 { font-size: 1.12rem; }
+    .split { display: grid; grid-template-columns: 1fr 1fr; gap: 0.8rem; }
+    @media (max-width: 900px) {
+      .kpis, .split { grid-template-columns: 1fr 1fr; }
+    }
+    @media (max-width: 640px) {
+      .kpis, .split { grid-template-columns: 1fr; }
+      .top h1 { font-size: 1.18rem; }
     }
   </style>
 </head>
 <body>
   <header class="top">
     <div class="top-inner">
-      <h1>Phần mềm PC ghi âm — chốt đơn</h1>
-      <p class="sub">Mở file này là đủ. Máy tự tải ghi âm về ổ đĩa, phân tích, theo dõi file mới, đồng bộ kho giọng và kiểm tra bản mới.</p>
+      <div class="brand">
+        <div>
+          <h1>Phần mềm PC ghi âm — chốt đơn</h1>
+          <p class="sub">Mở là tự tải ghi âm về ổ đĩa PC, phân tích chi tiết, theo dõi file mới và cập nhật bản mới.</p>
+        </div>
+      </div>
       <div class="dots" id="dots"></div>
     </div>
   </header>
@@ -172,7 +175,7 @@
       <h2 id="verdictTitle">Đang kiểm tra máy…</h2>
       <p id="verdictDetail">Đọc ổ đĩa, ITY và VPS.</p>
     </section>
-    <div class="pipe" id="pipe"></div>
+    <div class="kpis" id="kpis"></div>
     <p class="muted" id="downloadLine">Đang kiểm tra ổ đĩa…</p>
     <div class="bar" id="dlBarWrap" hidden><i id="dlBar"></i></div>
 
@@ -185,10 +188,12 @@
     </nav>
 
     <section class="panel on" id="panel-overview">
-      <h3>Tải về PC và phân tích</h3>
+      <h3>Tải về PC</h3>
       <div class="stats" id="heroStats"></div>
-      <h3 style="margin-top:1.1rem">Các chỉ số phân tích</h3>
+      <h3 style="margin-top:1.1rem">Chỉ số phân tích</h3>
       <div class="stats" id="metricStats"></div>
+      <h3 style="margin-top:1.1rem">Máy đang chạy</h3>
+      <div class="stats" id="machineStats"></div>
     </section>
 
     <section class="panel" id="panel-files">
@@ -226,9 +231,22 @@
     <section class="panel" id="panel-intel">
       <h3>Đã phân tích được gì</h3>
       <p id="learnedLine" class="muted">Chưa có báo cáo.</p>
-      <p class="chips" id="outcomeChips"></p>
-      <p class="chips" id="kindChips"></p>
-      <p class="chips" id="objChips"></p>
+      <div class="split">
+        <div>
+          <h3>Kết quả cuộc gọi</h3>
+          <p class="chips" id="outcomeChips"></p>
+          <h3>Loại bài học</h3>
+          <p class="chips" id="kindChips"></p>
+        </div>
+        <div>
+          <h3>Chủ đề phản đối</h3>
+          <p class="chips" id="objChips"></p>
+          <h3>AMD / cảm xúc</h3>
+          <p class="chips" id="amdChips"></p>
+          <p class="chips" id="sentimentChips"></p>
+        </div>
+      </div>
+      <h3>Câu nhân viên mẫu</h3>
       <ul id="sampleLines"></ul>
     </section>
 
@@ -237,7 +255,7 @@
       <p id="hubLine" class="muted">Đang kiểm tra kết nối…</p>
       <p class="path" id="pathLine"></p>
       <h3>Tài khoản để tải ghi âm</h3>
-      <p class="muted">ITY tải file về ổ đĩa PC. Mã hub lấy trên VPS nếu cần kéo kho. Không ghi mật khẩu vào JSON.</p>
+      <p class="muted">ITY tải file về ổ đĩa PC. Mã hub dùng khi cần kéo kho VPS. Mật khẩu chỉ lưu trên máy này.</p>
       <form class="form" id="connectForm">
         <label>hubUrl <input id="hubUrlInput" name="hubUrl" autocomplete="off" /></label>
         <label>Mã hub (hubToken) <input id="hubTokenInput" name="hubToken" type="password" autocomplete="off" placeholder="để trống nếu đã lưu" /></label>
@@ -286,16 +304,16 @@
         .replace(/"/g, "&quot;");
     }
     function chips(obj) {
-      const entries = Object.entries(obj || {});
-      if (!entries.length) return "";
+      const entries = Object.entries(obj || {}).filter(([key]) => key);
+      if (!entries.length) return "<span>Chưa có</span>";
       return entries.map(([key, val]) => "<span>" + esc(key) + ": " + esc(val) + "</span>").join("");
     }
     function stat(label, value) {
       return "<div class=\"stat\"><b>" + esc(value) + "</b><span>" + esc(label) + "</span></div>";
     }
-    function fmtTime(sec) {
-      if (!sec) return "—";
-      try { return new Date(sec * 1000).toLocaleString("vi-VN"); } catch (_e) { return String(sec); }
+    function kpi(value, label, note) {
+      return "<div class=\"kpi\"><b>" + esc(value) + "</b><span>" + esc(label) + "</span>" +
+        (note ? "<small>" + esc(note) + "</small>" : "") + "</div>";
     }
 
     function setTab(id) {
@@ -397,6 +415,8 @@
     function renderLab(status) {
       const lab = status.lab || {};
       const dl = status.download || {};
+      const ity = dl.ity || {};
+      const hub = dl.hub || {};
       const running = !!(status.downloading || dl.running);
       const listed = n(dl.listed);
       const got = n(dl.downloaded) + n(dl.skipped);
@@ -416,31 +436,40 @@
       } else {
         wrap.hidden = true;
       }
-      $("pipe").innerHTML = [
-        "<div><b>" + esc(lab.filesOnDisk || 0) + "</b><span>1. File trên PC</span></div>",
-        "<div><b>" + esc(lab.filesAnalyzed || 0) + "</b><span>2. Đã phân tích</span></div>",
-        "<div><b>" + esc(lab.filesPending || 0) + "</b><span>3. Còn chờ</span></div>",
+      $("kpis").innerHTML = [
+        kpi(lab.filesOnDisk || 0, "File đã tải về PC", lab.bytesOnDiskLabel || "0 B"),
+        kpi(lab.filesDownloadedSession || 0, "Tải mới phiên này", "ITY " + n(ity.downloaded) + " · VPS " + n(hub.downloaded)),
+        kpi(lab.filesAnalyzed || 0, "File đã phân tích", (lab.filesPending || 0) + " còn chờ"),
+        kpi(lab.avgCallScore || 0, "Điểm cuộc gọi TB", "Chất lượng " + (lab.avgQuality || 0)),
       ].join("");
       $("heroStats").innerHTML = [
         stat("File trên PC", lab.filesOnDisk || 0),
         stat("Tải mới phiên này", lab.filesDownloadedSession || 0),
         stat("Đã có sẵn, bỏ qua", lab.filesSkippedSession || 0),
+        stat("Lỗi tải", lab.filesFailedSession || 0),
+        stat("ITY tải mới", ity.downloaded || 0),
+        stat("VPS tải mới", hub.downloaded || 0),
         stat("Đã phân tích", lab.filesAnalyzed || 0),
         stat("Chờ phân tích", lab.filesPending || 0),
         stat("Sẵn sàng", lab.filesReady || 0),
         stat("Cần duyệt", lab.filesNeedsReview || 0),
-        stat("Lỗi tải", lab.filesFailedSession || 0),
         stat("Dung lượng trên đĩa", lab.bytesOnDiskLabel || "0 B"),
         stat("Báo cáo trên máy", lab.reportsCount || lab.filesAnalyzed || 0),
       ].join("");
       $("metricStats").innerHTML = [
         stat("Điểm chất lượng TB", lab.avgQuality || 0),
+        stat("Điểm chất lượng giữa", lab.medianQuality || 0),
         stat("Điểm cuộc gọi TB", lab.avgCallScore || 0),
+        stat("Điểm cuộc gọi giữa", lab.medianCallScore || 0),
         stat("SNR TB (dB)", lab.avgSnrDb || 0),
+        stat("SNR giữa (dB)", lab.medianSnrDb || 0),
+        stat("Âm lượng TB (dB)", lab.avgMeanVolumeDb || 0),
         stat("Tổng thời lượng", lab.durationTotalLabel || "0 giây"),
         stat("Tỷ lệ nói", lab.avgSpeechRatio || 0),
         stat("NV nói / hội thoại", lab.avgTalkRatioAgent || 0),
         stat("Cao độ median (Hz)", lab.medianPitchHz || 0),
+        stat("Jitter TB", lab.avgJitter || 0),
+        stat("Shimmer TB", lab.avgShimmer || 0),
         stat("Clip NV giữ", lab.clipsKept || 0),
         stat("Clip loại", lab.clipsRejected || 0),
         stat("Bài học", lab.lessons || 0),
@@ -449,19 +478,29 @@
         stat("Lộ giảm giá", lab.discountLeaks || 0),
         stat("Tín hiệu mua", lab.buyingSignals || 0),
         stat("Câu hỏi chưa đáp", lab.unansweredQuestions || 0),
-        stat("Jitter TB", lab.avgJitter || 0),
+      ].join("");
+      const pc = status.pc || {};
+      $("machineStats").innerHTML = [
+        stat("Máy", pc.hostname || "—"),
+        stat("CPU", pc.cpuCount || "—"),
+        stat("RAM (GB)", pc.ramGb || "—"),
+        stat("GPU", pc.gpuName || "không có"),
+        stat("ffmpeg", pc.ffmpeg ? "có" : "thiếu"),
+        stat("Luồng phân tích", pc.workers || "—"),
       ].join("");
       const learned = lab.learned || {};
       $("learnedLine").textContent = lab.filesAnalyzed
         ? ("Đã phân tích " + lab.filesAnalyzed + " file, " + (learned.lessons || 0) + " bài học, " + (learned.clipsKept || 0) + " clip giọng NV, " + (learned.readyFiles || 0) + " file sẵn sàng dùng.")
-        : "Chưa phân tích được file nào. Đặt WAV vào thư mục ghi âm hoặc chờ tải ITY / VPS.";
-      $("outcomeChips").innerHTML = chips(lab.outcomes) || "";
-      $("kindChips").innerHTML = chips(learned.lessonKinds || lab.lessonKinds) || "";
-      $("objChips").innerHTML = chips(lab.objections) || "";
+        : "Chưa phân tích được file nào. Vào tab Kết nối lưu ITY, hoặc đặt WAV vào thư mục ghi âm.";
+      $("outcomeChips").innerHTML = chips(lab.outcomes);
+      $("kindChips").innerHTML = chips(learned.lessonKinds || lab.lessonKinds);
+      $("objChips").innerHTML = chips(lab.objections);
+      $("amdChips").innerHTML = chips(lab.amd);
+      $("sentimentChips").innerHTML = chips(lab.sentiment);
       const samples = learned.sampleLines || [];
       $("sampleLines").innerHTML = samples.length
         ? samples.map((line) => "<li>" + esc(line) + "</li>").join("")
-        : "";
+        : "<li class=\"muted\">Chưa có câu mẫu.</li>";
       renderFiles(status);
       return running;
     }
@@ -589,7 +628,7 @@
       setTab("files");
       try {
         await api("/v1/pc/download-now", { method: "POST", body: "{}" });
-        $("updateStatus").textContent = "Đã bắt đầu tải. Số file cập nhật trên bảng Ghi âm.";
+        $("updateStatus").textContent = "Đã bắt đầu tải. Số file cập nhật trên bảng.";
         await refresh();
       } catch (err) {
         $("updateStatus").textContent = err.message;

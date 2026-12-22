@@ -1,15 +1,15 @@
-Bộ cài Windows — phần mềm PC ghi âm chốt đơn (bản 0.6.1)
+Bộ cài Windows — phần mềm PC ghi âm chốt đơn (bản 0.6.2)
 
 Tải trên VPS (bấm nút, trang không trắng):
 http://14.225.198.188:8088/tai/pc.exe
 http://14.225.198.188:8088/tai
 http://14.225.198.188:8088/tai-pc
 
-Mở trang GitHub này rồi bấm nút mũi tên tải (Download raw file):
+Mở trang GitHub này rồi bấm nút mũi tên tải:
 https://github.com/nuocmamhaihoa-dotcom/ghiam/blob/cursor/ai-goi-chot-don-ad8d/dist/ghiam-phan-mem-pc-setup.exe
 
 Cùng file, tên có số bản:
-https://github.com/nuocmamhaihoa-dotcom/ghiam/blob/cursor/ai-goi-chot-don-ad8d/dist/ghiam-phan-mem-pc-setup-0.6.1.exe
+https://github.com/nuocmamhaihoa-dotcom/ghiam/blob/cursor/ai-goi-chot-don-ad8d/dist/ghiam-phan-mem-pc-setup-0.6.2.exe
 
 Không mở link .exe/.zip raw trên tab — trình duyệt sẽ trắng.
 

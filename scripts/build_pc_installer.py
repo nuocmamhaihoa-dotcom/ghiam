@@ -68,6 +68,10 @@ def _stage_app(staging: Path, hub_url: str) -> None:
         dest = staging / rel
         dest.parent.mkdir(parents=True, exist_ok=True)
         shutil.copy2(path, dest)
+    ps1 = staging / "pc_agent" / "windows" / "Start-CallDesk.ps1"
+    if ps1.is_file():
+        text = ps1.read_text(encoding="utf-8-sig").replace("\r\n", "\n").replace("\n", "\r\n")
+        ps1.write_bytes(b"\xef\xbb\xbf" + text.encode("ascii"))
     guide = ROOT / "dist" / "HUONG-DAN-TAI.txt"
     if guide.is_file():
         shutil.copy2(guide, staging / "HUONG-DAN.txt")
