@@ -327,7 +327,11 @@
     if (status === "done") return "Xong";
     if (status === "error") return "Lỗi";
     if (status === "uploading") return "Đang tải lên";
-    if (status === "pc") return checking ? "PC đang kiểm" : "PC đang đọc";
+    if (status === "pc") {
+      if (item && item.progress_stage === "hold") return "PC tải sẵn";
+      if (item && item.progress_stage === "download") return checking ? "PC đang kiểm" : "PC đang tải";
+      return checking ? "PC đang kiểm" : "PC đang đọc";
+    }
     return status;
   }
 
@@ -699,7 +703,7 @@
     if (queueScope) {
       queueScope.textContent = statSpan === "all"
         ? "Đang hiện mọi video."
-        : "Đang hiện video của hôm nay, cùng video máy chủ hoặc PC đang đọc.";
+        : "Đang hiện video của hôm nay, cùng video đang chờ, máy chủ hoặc PC đang đọc.";
     }
     applySpanDates(phones.day || "");
     var reader = document.getElementById("reader");
@@ -708,10 +712,11 @@
         ? "Hàng đợi còn video nhưng bộ đọc trên máy chủ chưa chạy."
         : "Bộ đọc trên máy chủ chưa chạy.";
       reader.className = "note warn";
-    } else if (body.running > 0 || body.queued > 0 || (body.pc || 0) > 0) {
+    } else if (body.running > 0 || body.queued > 0 || (body.pc || 0) > 0 || (body.pc_hold || 0) > 0) {
       var pcNote = (body.pc || 0) > 0 ? " PC đang đọc " + body.pc + " video." : "";
+      var holdNote = (body.pc_hold || 0) > 0 ? " Đã tải sẵn " + body.pc_hold + " video." : "";
       var checkNote = (body.checking || 0) > 0 ? " Đang kiểm " + body.checking + " video." : "";
-      reader.textContent = "Máy chủ đang đọc " + body.running + " video. " + body.queued + " video nằm trong hàng chờ đợi PC." + pcNote + checkNote + " Tắt trang, việc đọc vẫn tiếp tục.";
+      reader.textContent = "Máy chủ đang đọc " + body.running + " video. " + body.queued + " video nằm trong hàng chờ đợi PC." + pcNote + holdNote + checkNote + " Tắt trang, việc đọc vẫn tiếp tục.";
       reader.className = "note ok";
     } else {
       reader.textContent = "Bộ đọc đang chạy. Video mới vào hàng chờ, PC đang nối sẽ nhận và đọc.";

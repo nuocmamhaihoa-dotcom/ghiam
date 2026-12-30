@@ -737,13 +737,34 @@ class VideoStoreTests(unittest.TestCase):
         everything = {item["device"]: item for item in whole["items"]}
         self.assertEqual(
             (today["Ly13"]["uploaded"], today["Ly13"]["done"], today["Ly13"]["errors"], today["Ly13"]["waiting"]),
-            (0, 0, 0, 0),
+            (0, 0, 0, 1),
         )
         self.assertEqual(
             (everything["Ly13"]["uploaded"], everything["Ly13"]["done"], everything["Ly13"]["errors"], everything["Ly13"]["waiting"]),
             (3, 1, 1, 1),
         )
         self.assertEqual(device_day(self.db, now, span="khac")["span"], "today")
+
+    def test_waiting_today_counts_queued_videos_from_earlier_days(self) -> None:
+        now = datetime(2026, 12, 30, 10, 0, tzinfo=timezone.utc)
+        old = self._add("cu.mp4", "old-wait-day")
+        fresh = self._add("moi.mp4", "new-wait-day")
+        with connect(self.db) as conn:
+            conn.execute(
+                "UPDATE videos SET status = 'queued', created_at = '2026-12-27T03:00:00+00:00' WHERE id = ?",
+                (old,),
+            )
+            conn.execute(
+                "UPDATE videos SET status = 'queued', created_at = '2026-12-30T03:00:00+00:00' WHERE id = ?",
+                (fresh,),
+            )
+        today = device_day(self.db, now)
+        self.assertEqual(today["totals"]["uploaded"], 1)
+        self.assertEqual(today["totals"]["waiting"], 2)
+        self.assertEqual(
+            {item["name"] for item in list_videos(self.db, span="today", now=now)},
+            {"cu.mp4", "moi.mp4"},
+        )
 
     def test_today_and_all_time_cover_rows_queue_and_carriers(self) -> None:
         now = datetime(2026, 10, 17, 7, 0, tzinfo=timezone.utc)
@@ -829,21 +850,21 @@ class VideoStoreTests(unittest.TestCase):
         phone_all = {item["device"]: item for item in whole["items"]}["Ly13"]
         self.assertEqual(
             (phone_today["uploaded"], phone_today["done"], phone_today["waiting"], phone_today["running"]),
-            (2, 1, 1, 0),
+            (2, 1, 2, 1),
         )
         self.assertEqual(
             (phone_today["saved"], phone_today["review"], phone_today["unopened"], phone_today["matched"], phone_today["differed"]),
             (1, 1, 1, 0, 1),
         )
         self.assertEqual(today["totals"]["saved"], 1)
-        self.assertEqual(today["totals"]["waiting"], 1)
+        self.assertEqual(today["totals"]["waiting"], 2)
         self.assertEqual(
             (phone_all["uploaded"], phone_all["done"], phone_all["waiting"], phone_all["running"], phone_all["saved"], phone_all["matched"]),
             (5, 2, 2, 1, 2, 1),
         )
         self.assertEqual(whole["totals"]["unopened"], 1)
         today_names = {item["name"] for item in list_videos(self.db, device="Ly13", span="today", now=now)}
-        self.assertEqual(today_names, {"moi.mp4", "cho-moi.mp4", "dang-doc.mp4"})
+        self.assertEqual(today_names, {"moi.mp4", "cho-moi.mp4", "cho-cu.mp4", "dang-doc.mp4"})
         self.assertEqual(len(list_videos(self.db, device="Ly13", span="all", now=now)), 5)
         self.assertEqual(coverage_counts(self.db, span="today", now=now)["carriers"][0]["total"], 3)
         self.assertEqual(sum(item["total"] for item in coverage_counts(self.db, span="all", now=now)["carriers"]), 4)
@@ -1457,6 +1478,8 @@ class PcClaimTests(unittest.TestCase):
         self.assertIsNone(claim_pc(self.db, "May-A"))
         self.assertIsNone(claim_pc(self.db, "May-B"))
         self.assertEqual(self._video(fifth)["status"], "queued")
+        self.assertEqual(stats(self.db)["pc"], 2)
+        self.assertEqual(stats(self.db)["pc_hold"], 2)
         self.assertIsNone(claim(self.db, 21))
 
     def test_vps_yields_when_a_pc_is_ready(self) -> None:
@@ -1482,14 +1505,29 @@ class PcClaimTests(unittest.TestCase):
                 job = claim_pc(self.db, "May-Om")
                 assert job is not None
                 self.assertEqual(int(job["id"]), name_id)
-        self.assertEqual(stats(self.db)["pc"], 3)
+        self.assertEqual(stats(self.db)["pc"], 1)
+        self.assertEqual(stats(self.db)["pc_hold"], 2)
         self.assertEqual(release_extra_pc_holds(self.db), 1)
-        self.assertEqual(stats(self.db)["pc"], 2)
+        self.assertEqual(stats(self.db)["pc"], 1)
+        self.assertEqual(stats(self.db)["pc_hold"], 1)
         self.assertEqual(stats(self.db)["queued"], 1)
         self.assertEqual(self._video(ids[-1])["status"], "queued")
         other = claim_pc(self.db, "May-Nhan")
         assert other is not None
         self.assertEqual(int(other["id"]), ids[-1])
+
+    def test_pc_prefetch_does_not_count_as_reading(self) -> None:
+        reading = self._add("doc.mp4", "count-read")
+        held = self._add("san.mp4", "count-hold")
+        current = claim_pc(self.db, "May-Dem")
+        nxt = claim_pc(self.db, "May-Dem")
+        assert current is not None and nxt is not None
+        self.assertTrue(touch_pc(self.db, reading, str(current["lease"]), "read", 4, 20))
+        self.assertTrue(touch_pc(self.db, held, str(nxt["lease"]), "hold", 1, 1))
+        counted = stats(self.db)
+        self.assertEqual(counted["pc"], 1)
+        self.assertEqual(counted["pc_hold"], 1)
+        self.assertEqual(counted["queued"], 0)
 
     def test_finish_records_who_read_the_video(self) -> None:
         video_id = self._add("a.mp4", "who-pc")
@@ -1584,6 +1622,8 @@ class PcClaimTests(unittest.TestCase):
         self.assertEqual(release_stale_pc(self.db), 0)
         self.assertEqual(self._video(waiting)["status"], "pc")
         self.assertEqual(self._video(reading)["status"], "pc")
+        self.assertEqual(stats(self.db)["pc"], 1)
+        self.assertEqual(stats(self.db)["pc_hold"], 1)
         self.assertTrue(release_pc(self.db, waiting, str(nxt["lease"]), "return"))
         self.assertEqual(self._video(waiting)["status"], "queued")
         self.assertEqual(self._video(reading)["status"], "pc")

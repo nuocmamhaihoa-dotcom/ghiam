@@ -970,7 +970,7 @@ def list_videos(
 
     Chuỗi device rỗng là các video tải trước khi có tên điện thoại.
     span=today chỉ lấy video của ngày giờ Việt Nam: tải lên trong ngày, đọc xong hoặc lỗi
-    trong ngày, cộng video máy chủ hoặc PC đang đọc lúc này.
+    trong ngày, cộng video đang chờ, đang tải lên, máy chủ hoặc PC đang đọc lúc này.
     """
     clauses: list[str] = []
     params: list[object] = []
@@ -981,7 +981,7 @@ def list_videos(
         _day, start, end = vn_day_bounds(now)
         clauses.append(
             "((created_at >= ? AND created_at < ?) OR (finished_at >= ? AND finished_at < ?) "
-            "OR status IN ('running', 'pc'))"
+            "OR status IN ('queued', 'uploading', 'running', 'pc'))"
         )
         params.extend((start, end, start, end))
     sql = """
@@ -1016,13 +1016,27 @@ def list_videos(
     return items
 
 
+def _pc_reading_and_hold(conn: sqlite3.Connection) -> tuple[int, int]:
+    """PC đang đọc: mỗi máy một video. Video tải sẵn không tính vào ô PC đang đọc."""
+    held = 0
+    helpers: set[str] = set()
+    for row in conn.execute("SELECT helper FROM videos WHERE status = 'pc'"):
+        held += 1
+        helpers.add(str(row["helper"] or ""))
+    reading = len(helpers)
+    return reading, max(0, held - reading)
+
+
 def stats(db_path: Path, *, readonly: bool = False) -> dict[str, int]:
-    counts = {"queued": 0, "running": 0, "done": 0, "error": 0, "uploading": 0, "pc": 0}
+    counts = {"queued": 0, "running": 0, "done": 0, "error": 0, "uploading": 0, "pc": 0, "pc_hold": 0}
     buckets = {"saved": 0, "review": 0, "unopened": 0}
     with connect(db_path, readonly=readonly) as conn:
         for row in conn.execute("SELECT status, COUNT(*) AS n FROM videos GROUP BY status"):
             if row["status"] in counts:
                 counts[row["status"]] = int(row["n"])
+        reading, hold = _pc_reading_and_hold(conn)
+        counts["pc"] = reading
+        counts["pc_hold"] = hold
         for row in conn.execute("SELECT bucket, n FROM result_counts"):
             if row["bucket"] == BUCKET_OK:
                 buckets["saved"] = int(row["n"])
@@ -1080,8 +1094,8 @@ def device_day(
 
     span=today đếm theo ngày giờ Việt Nam. Đã tải là file đã vào hàng chờ trong ngày.
     Lỗi là video đọc hỏng hoặc tải lại bị đứt trong ngày. Đọc xong là video kết thúc trong ngày.
-    Đang chờ là video đang chờ hoặc đang tải lên trong ngày.
-    Máy chủ đang đọc và PC đang đọc là video bắt đầu hoặc được tải lên trong ngày và vẫn đang đọc.
+    Đang chờ, máy chủ đang đọc và PC đang đọc là tình trạng lúc này, không theo ngày tải:
+    video tải hôm trước mà vẫn nằm trong hàng chờ vẫn tính Đang chờ.
     Đã lưu, cần xem, chưa mở hồ sơ và thiếu tên theo lúc dòng được ghi hoặc sửa.
     Khớp và lệch theo lúc kiểm. Dòng kiểm từ trước chưa có mốc thì theo lúc dòng được ghi.
     span=all đếm mọi video đã vào hàng chờ, mọi video đang chờ, mọi video đang đọc và mọi dòng kết quả.
@@ -1114,13 +1128,11 @@ def device_day(
             ")"
         )
         done_when = "status = 'done' AND finished_at >= ? AND finished_at < ?"
-        waiting_when = "status IN ('queued', 'uploading') AND created_at >= ? AND created_at < ?"
-        running_when = (
-            "status = 'running' AND ((started_at >= ? AND started_at < ?) OR (created_at >= ? AND created_at < ?))"
-        )
-        pc_when = "status = 'pc' AND ((started_at >= ? AND started_at < ?) OR (created_at >= ? AND created_at < ?))"
-        # uploaded 2, lỗi 4, đọc xong 2, đang chờ 2, máy chủ 4, PC 4.
-        params = (start, end) * 9
+        waiting_when = "status IN ('queued', 'uploading')"
+        running_when = "status = 'running'"
+        pc_when = "status = 'pc'"
+        # uploaded 2, lỗi 4, đọc xong 2. Đang chờ / đang đọc không theo ngày tải.
+        params = (start, end) * 4
         wrote_day = f"{wrote} >= ? AND {wrote} < ?"
         check_day = (
             "((COALESCE(r.checked_at, '') != '' AND r.checked_at >= ? AND r.checked_at < ?) "
