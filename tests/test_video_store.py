@@ -48,6 +48,7 @@ from control_plane.video_store import (
     upload_room,
     drop_stale_uploads,
     prune_old_videos,
+    promote_matching_reviews,
     pc_queue_ready,
     pc_video_path,
     defer_for_disk,
@@ -184,6 +185,38 @@ class VideoStoreTests(unittest.TestCase):
         self.assertEqual(found["0332001753"]["username"], "@khactam60")
         self.assertEqual(found["0332001753"]["bucket"], "Đã lưu")
         self.assertEqual(stats(self.db)["results"], 3)
+
+    def test_a_later_full_row_fills_a_saved_row_that_was_missing_a_name(self) -> None:
+        first = self._add("a.mp4", "a")
+        finish(self.db, first, Table(rows=[Row("0900000012", "", "@trong")]))
+        second = self._add("b.mp4", "b")
+        finish(self.db, second, Table(rows=[Row("0900000012", "Trong Van", "@trong")]))
+        found = {item["phone"]: item for item in search_results(self.db, limit=10)}
+        self.assertEqual(found["0900000012"]["name"], "Trong Van")
+        self.assertEqual(found["0900000012"]["username"], "@trong")
+        self.assertEqual(found["0900000012"]["bucket"], "Đã lưu")
+
+    def test_uncertain_name_review_becomes_saved_when_the_handle_matches(self) -> None:
+        video_id = self._add("a.mp4", "a")
+        finish(
+            self.db,
+            video_id,
+            Table(
+                review=[
+                    Review("0919313090", "Truc", "khác", "@truc99", "tên đọc chưa chắc"),
+                    Review("0900000002", "Phương Anh", "Phương An", "@anhphonglacuatao", "tên đọc chưa chắc"),
+                    Review("0900000003", "Nam", "Nam", "@nam.ok", "số đọc chưa chắc"),
+                    Review("0900000004", "Lan", "Lan", "@lan99", "nhiều số cùng tên"),
+                ]
+            ),
+        )
+        self.assertGreater(promote_matching_reviews(self.db), 0)
+        found = {item["phone"]: item for item in search_results(self.db, limit=20)}
+        self.assertEqual(found["0919313090"]["bucket"], "Đã lưu")
+        self.assertEqual(found["0900000002"]["bucket"], "Cần xem")
+        self.assertEqual(found["0900000003"]["bucket"], "Cần xem")
+        self.assertEqual(found["0900000004"]["bucket"], "Cần xem")
+        self.assertEqual(promote_matching_reviews(self.db), 0)
 
     def test_close_names_in_one_video_merge_and_other_videos_stay_apart(self) -> None:
         first = self._add("a.mp4", "a")
@@ -1849,7 +1882,8 @@ class FullCheckTests(unittest.TestCase):
         page = {item["phone"]: item for item in result_page(self.db, limit=20)["items"]}
         self.assertEqual(page["0900000093"]["checked"], "ok")
         self.assertEqual(page["0900000093"]["name"], "Mot")
-        self.assertNotIn("0900000099", page)
+        self.assertEqual(page["0900000099"]["name"], "Moi")
+        self.assertEqual(page["0900000099"]["bucket"], "Đã lưu")
         self.assertEqual(page["0900000094"]["checked"], "diff")
         self.assertEqual(page["0900000094"]["name"], "Hai")
         self.assertEqual(page["0900000094"]["username"], "@hai94")
