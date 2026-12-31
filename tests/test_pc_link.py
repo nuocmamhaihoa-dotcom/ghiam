@@ -235,6 +235,8 @@ class LinkTests(unittest.TestCase):
         source = CONNECTOR_FILE.read_text(encoding="utf-8")
         self.assertIn("socket.gethostname", source)
         self.assertIn('{"name": name, "version": str(CONNECTOR_VERSION)}', source)
+        self.assertIn("PC_HOLD_LIMIT = 2", source)
+        self.assertIn("Mỗi PC đọc một video và tải sẵn video kế", source)
         self.assertIn("PYTHONPATH", source)
         self.assertIn("--no-index", source)
         self.assertIn("--no-deps", source)
@@ -355,6 +357,7 @@ class CacheTests(unittest.TestCase):
         self.assertEqual(pc_connector.waiting_cache_bytes([40, 30, 20], False), 50)
         self.assertEqual(pc_connector.waiting_cache_bytes([40], False), 0)
         self.assertEqual(pc_connector.waiting_cache_bytes([40, 30], True), 70)
+        self.assertEqual(pc_connector.PC_HOLD_LIMIT, 2)
         self.assertEqual(pc_connector.PC_CACHE_BYTES, 50 * 1024 * 1024 * 1024)
 
     def test_a_saved_video_is_ready_again_without_downloading(self) -> None:

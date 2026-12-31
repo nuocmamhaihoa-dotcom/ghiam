@@ -1383,7 +1383,7 @@ async def pc_wait(body: PcWaitBody, authorization: str | None = Header(default=N
             ):
                 await run_in_threadpool(pc_mark_idle, settings.video_db_path, body.name)
             return {"ready": ready, **gate}
-        await asyncio.sleep(0.25)
+        await asyncio.sleep(0.5)
 
 
 @router.post("/v1/pc/videos/{video_id}/heartbeat")

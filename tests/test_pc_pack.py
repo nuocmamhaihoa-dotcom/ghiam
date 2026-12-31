@@ -52,7 +52,7 @@ class PackSourceTests(unittest.TestCase):
         )
         self.assertIn("exclude 'control_data/'", script)
         self.assertIn("codeload.github.com", script)
-        self.assertIn("cursor/iphone-unlimited-queue-ed01", script)
+        self.assertIn("cursor/stable-pc-queue-ed01", script)
         self.assertIn("SSH_PUBKEY", script)
         self.assertIn('cd "$APP_DIR"', script)
         self.assertIn("systemctl restart fb-poller-hub fb-poller-video", script)

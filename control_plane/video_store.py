@@ -71,11 +71,16 @@ PC_LEASE_SECONDS = 900
 PC_DONE_HOLD_SECONDS = 300
 # PC hỏng chừng này video liền nhau thì không nhận video nữa, cho đến khi trang bấm cho đọc lại.
 PC_FAIL_LIMIT = 3
-# Mỗi PC giữ tối đa 50 GB video đang chờ đọc, ngoài video đang đọc.
-# Video đang đọc không tính vào 50 GB. Đọc xong thì PC xóa file đó.
+# Mỗi PC: một video đang đọc và một video tải sẵn. Video còn lại ở hàng chờ cho PC khác.
+PC_HOLD_LIMIT = 2
+# Trần đĩa trên PC, ngoài video đang đọc. Máy chủ không giao quá PC_HOLD_LIMIT video.
 PC_CACHE_BYTES = 50 * 1024 * 1024 * 1024
 # Video hỏng trên chừng này PC thì chỉ để máy chủ đọc.
 PC_VIDEO_FAIL_LIMIT = 2
+# PC đang cài, đọc thử, hết đĩa hoặc hết RAM thì chưa nhận video. Máy chủ không nhường hàng chờ.
+_PC_NOT_READY = frozenset({"setup", "testing", "test-failed", "wait-disk", "wait-ram"})
+# Bước đang đọc thật, không phải đang tải hay đang giữ sẵn.
+_PC_READING_STAGES = frozenset({"extract", "scan", "read", "send"})
 
 
 def utcnow() -> str:
@@ -378,6 +383,7 @@ def _ensure_pc_columns(conn: sqlite3.Connection) -> None:
         conn.execute("ALTER TABLE videos ADD COLUMN lease TEXT NOT NULL DEFAULT ''")
     if "lease_at" not in columns:
         conn.execute("ALTER TABLE videos ADD COLUMN lease_at TEXT")
+    conn.execute("CREATE INDEX IF NOT EXISTS idx_videos_status_helper ON videos(status, helper)")
 
 
 def _ensure_check_columns(conn: sqlite3.Connection) -> None:
@@ -1339,11 +1345,19 @@ def set_priority(db_path: Path, video_id: int, urgent: bool) -> bool:
 
 
 def claim(db_path: Path, pid: int) -> dict[str, object] | None:
-    """Nhận video đang chờ. Video PC mất nhịp hoặc đọc xong mà không gửi kết quả thì trả về hàng chờ."""
+    """Nhận video đang chờ. Video PC mất nhịp hoặc đọc xong mà không gửi kết quả thì trả về hàng chờ.
+
+    Có PC đang nối và nhận được video thì máy chủ không lấy video thường. Máy chủ chỉ đọc
+    video đã hỏng trên đủ số PC, hoặc khi không có PC nào sẵn sàng.
+    """
     with connect(db_path) as conn:
         conn.execute("BEGIN IMMEDIATE")
         _release_stale_pc(conn)
-        row = conn.execute(_waiting_sql()).fetchone()
+        _release_extra_pc_holds_in(conn)
+        if _ready_pcs_exist(conn):
+            row = conn.execute(_waiting_sql(f"WHERE pc_fails >= {PC_VIDEO_FAIL_LIMIT}")).fetchone()
+        else:
+            row = conn.execute(_waiting_sql()).fetchone()
         if row is None:
             conn.execute("COMMIT")
             return None
@@ -1370,7 +1384,13 @@ def claim(db_path: Path, pid: int) -> dict[str, object] | None:
         }
 
 
-def _return_pc_videos(conn: sqlite3.Connection, rows: list[sqlite3.Row], note: str) -> int:
+def _return_pc_videos(
+    conn: sqlite3.Connection,
+    rows: list[sqlite3.Row],
+    note: str,
+    *,
+    remember: bool = True,
+) -> int:
     """Đưa các video PC về hàng chờ. Không tính chuỗi lỗi: PC tắt giữa chừng hoặc kẹt sau khi đọc xong."""
     if not rows:
         return 0
@@ -1391,13 +1411,22 @@ def _return_pc_videos(conn: sqlite3.Connection, rows: list[sqlite3.Row], note: s
         helper = str(row["helper"] or "")
         if not helper:
             continue
-        conn.execute(
-            """
-            UPDATE pcs SET last_error = ?, last_error_at = ?, video_id = NULL
-            WHERE name = ? AND (video_id IS NULL OR video_id = ?)
-            """,
-            (note.format(id=int(row["id"])), now, helper, int(row["id"])),
-        )
+        if remember:
+            conn.execute(
+                """
+                UPDATE pcs SET last_error = ?, last_error_at = ?, video_id = NULL
+                WHERE name = ? AND (video_id IS NULL OR video_id = ?)
+                """,
+                (note.format(id=int(row["id"])), now, helper, int(row["id"])),
+            )
+        else:
+            conn.execute(
+                """
+                UPDATE pcs SET video_id = NULL
+                WHERE name = ? AND (video_id IS NULL OR video_id = ?)
+                """,
+                (helper, int(row["id"])),
+            )
     return cur.rowcount
 
 
@@ -1519,10 +1548,132 @@ def _release_pc_slot(conn: sqlite3.Connection, helper: str, video_id: int, now: 
 
 
 def cache_has_room(held_bytes: int, video_bytes: int, *, reading: bool, limit: int = PC_CACHE_BYTES) -> bool:
-    """Video đang đọc nhận dù lớn hơn 50 GB. Video chờ chỉ nhận khi cộng vào vẫn không quá 50 GB."""
+    """Video đang đọc nhận dù lớn hơn trần đĩa. Video chờ chỉ nhận khi cộng vào vẫn không quá trần."""
     if not reading:
         return True
     return max(0, int(held_bytes)) + max(0, int(video_bytes)) <= limit
+
+
+def hold_has_room(held: int, limit: int | None = None) -> bool:
+    """PC còn ô để nhận video. Một đang đọc, một tải sẵn."""
+    cap = PC_HOLD_LIMIT if limit is None else limit
+    return max(0, int(held)) < max(1, int(cap))
+
+
+def _pc_holding_count(conn: sqlite3.Connection, name: str) -> int:
+    row = conn.execute(
+        "SELECT COUNT(*) AS n FROM videos WHERE status = 'pc' AND helper = ?",
+        (name,),
+    ).fetchone()
+    return int(row["n"] or 0)
+
+
+def _ready_pcs_exist(conn: sqlite3.Connection, now: datetime | None = None) -> bool:
+    """Có PC đang nối và được phép đọc. Máy chủ nhường hàng chờ, kể cả khi PC đang đủ hai video.
+
+    PC đang cài, đọc thử, hết đĩa, hết RAM, tạm dừng, ngoài giờ hoặc bị loại thì không tính.
+    """
+    from control_plane.pc_fleet import ONLINE_SECONDS, schedule_open
+
+    moment = now or datetime.now(timezone.utc)
+    cutoff = (moment - timedelta(seconds=ONLINE_SECONDS)).isoformat()
+    rows = conn.execute(
+        """
+        SELECT schedule, state FROM pcs
+        WHERE COALESCE(excluded, 0) = 0
+          AND COALESCE(paused, 0) = 0
+          AND last_seen IS NOT NULL AND last_seen != ''
+          AND last_seen >= ?
+        """,
+        (cutoff,),
+    ).fetchall()
+    for row in rows:
+        if str(row["state"] or "") in _PC_NOT_READY:
+            continue
+        if schedule_open(str(row["schedule"] or ""), moment):
+            return True
+    return False
+
+
+def pcs_ready_to_read(db_path: Path, now: datetime | None = None) -> bool:
+    """Có PC đang nối và được phép đọc. Dùng khi máy chủ quyết định có nhường hàng chờ không."""
+    init_db(db_path)
+    with connect(db_path) as conn:
+        return _ready_pcs_exist(conn, now)
+
+
+def _keep_pc_video_ids(rows: list[sqlite3.Row], limit: int | None = None) -> set[int]:
+    """Giữ video đang đọc và một video tải sẵn. Phần còn lại trả về hàng chờ."""
+    cap = PC_HOLD_LIMIT if limit is None else limit
+    if len(rows) <= cap:
+        return {int(row["id"]) for row in rows}
+    keep: list[int] = []
+    reading = next(
+        (row for row in rows if str(row["progress_stage"] or "") in _PC_READING_STAGES),
+        None,
+    )
+    if reading is not None:
+        keep.append(int(reading["id"]))
+    for row in rows:
+        video_id = int(row["id"])
+        if video_id in keep:
+            continue
+        keep.append(video_id)
+        if len(keep) >= cap:
+            break
+    return set(keep)
+
+
+def _release_extra_pc_holds_in(conn: sqlite3.Connection) -> int:
+    """PC giữ quá hai video thì trả phần tải sẵn về hàng chờ, để PC khác nhận ngay."""
+    released = 0
+    helpers = conn.execute(
+        """
+        SELECT helper FROM videos
+        WHERE status = 'pc' AND helper != ''
+        GROUP BY helper
+        HAVING COUNT(*) > ?
+        """,
+        (PC_HOLD_LIMIT,),
+    ).fetchall()
+    for item in helpers:
+        helper = str(item["helper"])
+        videos = conn.execute(
+            """
+            SELECT id, helper, progress_stage FROM videos
+            WHERE status = 'pc' AND helper = ?
+            ORDER BY started_at, id
+            """,
+            (helper,),
+        ).fetchall()
+        keep = _keep_pc_video_ids(videos)
+        extra = [row for row in videos if int(row["id"]) not in keep]
+        if not extra:
+            continue
+        released += _return_pc_videos(
+            conn,
+            extra,
+            "PC giữ sẵn nhiều video. Video {id} trả về hàng chờ cho máy khác.",
+            remember=False,
+        )
+        shown = next((int(row["id"]) for row in videos if int(row["id"]) in keep), 0)
+        if shown:
+            _note_pc_video(conn, helper, utcnow(), shown)
+        else:
+            conn.execute(
+                "UPDATE pcs SET video_id = NULL, state = 'idle' WHERE name = ?",
+                (helper,),
+            )
+    return released
+
+
+def release_extra_pc_holds(db_path: Path) -> int:
+    """Video tải sẵn vượt mức mỗi PC trả về hàng chờ. Không tính lỗi."""
+    with connect(db_path) as conn:
+        conn.execute("BEGIN IMMEDIATE")
+        released = _release_extra_pc_holds_in(conn)
+        conn.execute("COMMIT")
+        return released
 
 
 def _cache_holding(conn: sqlite3.Connection, name: str) -> tuple[int, int]:
@@ -1551,9 +1702,17 @@ def pc_queue_ready(db_path: Path, helper: str) -> bool:
     name = clean_device(helper) or "PC"
     init_db(db_path)
     with connect(db_path) as conn:
+        if not hold_has_room(_pc_holding_count(conn, name)):
+            return False
         row = conn.execute(
-            _waiting_sql(f"WHERE pc_fails < {PC_VIDEO_FAIL_LIMIT} AND pc_last_fail != ?"),
-            (name,),
+            """
+            SELECT path, size_bytes FROM videos
+            WHERE status = 'queued' AND path != ''
+              AND COALESCE(pc_fails, 0) < ?
+              AND COALESCE(pc_last_fail, '') != ?
+            LIMIT 1
+            """,
+            (PC_VIDEO_FAIL_LIMIT, name),
         ).fetchone()
         if row is None:
             return False
@@ -1579,13 +1738,18 @@ def claim_pc(db_path: Path, helper: str) -> dict[str, object] | None:
     """Đưa một video đang chờ cho PC. Trạng thái pc, bộ đọc trên máy chủ không nhận.
 
     PC không nhận lại video nó vừa đọc hỏng. Video đã hỏng trên hai PC thì chỉ để máy chủ
-    đọc: lỗi có thể nằm ở video chứ không ở PC. Ngoài video đang đọc, PC chỉ nhận thêm
-    video cho đến khi đủ 50 GB video chờ.
+    đọc: lỗi có thể nằm ở video chứ không ở PC. Mỗi PC giữ tối đa một video đang đọc và
+    một video tải sẵn. Video còn lại ở hàng chờ cho PC khác. Trần đĩa 50 GB vẫn chặn máy
+    không còn chỗ.
     """
     name = clean_device(helper) or "PC"
     with connect(db_path) as conn:
         conn.execute("BEGIN IMMEDIATE")
         _release_stale_pc(conn)
+        _release_extra_pc_holds_in(conn)
+        if not hold_has_room(_pc_holding_count(conn, name)):
+            conn.execute("COMMIT")
+            return None
         for _ in range(20):
             row = conn.execute(
                 _waiting_sql(f"WHERE pc_fails < {PC_VIDEO_FAIL_LIMIT} AND pc_last_fail != ?"),
@@ -1607,6 +1771,9 @@ def claim_pc(db_path: Path, helper: str) -> dict[str, object] | None:
                 continue
             held, active = _cache_holding(conn, name)
             if not cache_has_room(held, int(row["size_bytes"] or 0), reading=bool(active), limit=PC_CACHE_BYTES):
+                conn.execute("COMMIT")
+                return None
+            if not hold_has_room(_pc_holding_count(conn, name)):
                 conn.execute("COMMIT")
                 return None
             lease = secrets.token_hex(16)
