@@ -318,6 +318,18 @@ class VideoStoreTests(unittest.TestCase):
         warehouse = [item["phone"] for item in iter_results_warehouse(self.db, ResultFilter())]
         self.assertEqual(visible, ["0900000021"])
         self.assertEqual(warehouse, ["0900000021", "0900000022"])
+        stream = iter_results_warehouse(self.db, ResultFilter())
+        first = next(stream)
+        held: list[str] = []
+
+        def _rest() -> None:
+            held.extend(item["phone"] for item in stream)
+
+        worker = threading.Thread(target=_rest)
+        worker.start()
+        worker.join()
+        self.assertEqual(first["phone"], "0900000021")
+        self.assertEqual(held, ["0900000022"])
 
     def test_username_case_is_one_id_and_search_ignores_case(self) -> None:
         first = self._add("a.mp4", "a")

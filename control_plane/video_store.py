@@ -2967,12 +2967,19 @@ def result_page(
     return {"items": items, "total": total, "before": next_before, "revision": revision}
 
 
+def _stream_conn(db_path: Path) -> sqlite3.Connection:
+    """Kết nối đọc file tải về. Starlette có thể gọi từng dòng trên luồng khác nhau."""
+    conn = sqlite3.connect(str(db_path), timeout=30, isolation_level=None, check_same_thread=False)
+    conn.row_factory = sqlite3.Row
+    conn.execute("PRAGMA query_only=ON;")
+    conn.execute("PRAGMA busy_timeout=30000;")
+    return _with_fold(conn)
+
+
 def iter_results_warehouse(db_path: Path, filters: ResultFilter) -> Iterator[dict[str, object]]:
     """Mọi dòng đã quét trong kho, không bỏ @id trùng. Dùng khi tải bản đầy đủ 100%."""
     where, params = _result_where(filters)
-    conn = _with_fold(sqlite3.connect(str(db_path), timeout=30, isolation_level=None))
-    conn.row_factory = sqlite3.Row
-    conn.execute("PRAGMA query_only=ON;")
+    conn = _stream_conn(db_path)
     conn.execute("BEGIN")
     try:
         cursor = conn.execute(
@@ -3002,9 +3009,7 @@ def iter_results(db_path: Path, filters: ResultFilter) -> Iterator[dict[str, obj
     Cùng quy tắc với trang kết quả: mỗi @id chỉ ra một lần, là lần quét đầu.
     """
     where, params = _visible_where(filters)
-    conn = _with_fold(sqlite3.connect(str(db_path), timeout=30, isolation_level=None))
-    conn.row_factory = sqlite3.Row
-    conn.execute("PRAGMA query_only=ON;")
+    conn = _stream_conn(db_path)
     conn.execute("BEGIN")
     try:
         cursor = conn.execute(
@@ -3030,11 +3035,7 @@ def iter_results(db_path: Path, filters: ResultFilter) -> Iterator[dict[str, obj
 
 def _count_conn(db_path: Path) -> sqlite3.Connection:
     """Đọc số dòng xuất file, thấy cả dữ liệu WAL, không ghi đĩa."""
-    conn = sqlite3.connect(str(db_path), timeout=30, isolation_level=None)
-    conn.row_factory = sqlite3.Row
-    conn.execute("PRAGMA query_only=ON;")
-    conn.execute("PRAGMA busy_timeout=30000;")
-    return _with_fold(conn)
+    return _stream_conn(db_path)
 
 
 def count_results_warehouse(db_path: Path, filters: ResultFilter) -> int:
@@ -3372,9 +3373,7 @@ def import_results(db_path: Path, rows: list[dict[str, str]]) -> dict[str, int]:
 
 def iter_backup(db_path: Path) -> Iterator[str]:
     """Ảnh chụp nhất quán các dòng đã commit. Người gọi giữ kết nối đến hết vòng lặp."""
-    conn = sqlite3.connect(str(db_path), timeout=30, isolation_level=None)
-    conn.row_factory = sqlite3.Row
-    conn.execute("PRAGMA query_only=ON;")
+    conn = _stream_conn(db_path)
     conn.execute("BEGIN")
     try:
         yield "Số điện thoại,Tên,Username,Loại,Lý do,Video,Đọc bởi,Kiểm\n"
