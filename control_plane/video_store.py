@@ -3028,6 +3028,41 @@ def iter_results(db_path: Path, filters: ResultFilter) -> Iterator[dict[str, obj
         conn.close()
 
 
+def _count_conn(db_path: Path) -> sqlite3.Connection:
+    """Đọc số dòng xuất file, thấy cả dữ liệu WAL, không ghi đĩa."""
+    conn = sqlite3.connect(str(db_path), timeout=30, isolation_level=None)
+    conn.row_factory = sqlite3.Row
+    conn.execute("PRAGMA query_only=ON;")
+    conn.execute("PRAGMA busy_timeout=30000;")
+    return _with_fold(conn)
+
+
+def count_results_warehouse(db_path: Path, filters: ResultFilter) -> int:
+    """Số dòng kho đầy đủ, cùng điều kiện với iter_results_warehouse."""
+    where, params = _result_where(filters)
+    conn = _count_conn(db_path)
+    try:
+        return int(
+            conn.execute(
+                f"SELECT COUNT(*) AS n FROM results r LEFT JOIN videos v ON v.id = r.video_id {where}",
+                params,
+            ).fetchone()["n"]
+        )
+    finally:
+        conn.close()
+
+
+def count_visible_results(db_path: Path, filters: ResultFilter) -> int:
+    """Số dòng đang hiện trên bảng, mỗi @id một lần."""
+    where, params = _visible_where(filters)
+    conn = _count_conn(db_path)
+    try:
+        stamp = _result_stamp(conn, where, params)
+        return _visible_total(conn, db_path, where, params, stamp)
+    finally:
+        conn.close()
+
+
 def search_results(db_path: Path, query: str = "", limit: int = 50) -> list[dict[str, object]]:
     """Tìm theo đầu số hoặc đầu username. Dòng mới nhất ở trên."""
     page = result_page(db_path, query, limit)

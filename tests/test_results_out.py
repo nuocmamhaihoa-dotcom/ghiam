@@ -173,6 +173,7 @@ class FilterExportTests(unittest.TestCase):
             self.assertEqual(len(warehouse), 3)
             csv_text = "".join(iter_warehouse_csv(db, ResultFilter()))
             self.assertEqual(len(csv_text.strip().splitlines()), len(warehouse))
+            self.assertIn('""0900000001""', csv_text)
 
     def test_export_follows_the_filter(self) -> None:
         rows = sheet_rows(export_xlsx(self.db, ResultFilter(device="May A")))
@@ -254,6 +255,8 @@ class FilterExportTests(unittest.TestCase):
         self.assertEqual([item["phone"] for item in scanned["items"]], ["0901111222"])
 
     def test_xlsx_round_trip_and_shared_strings(self) -> None:
+        excel_csv = 'Số điện thoại,Tên,Username\n"=""0901234567""",An,@an_01\n'
+        self.assertEqual(parse_import(excel_csv.encode("utf-8"), "ket-qua.csv")[0]["phone"], "0901234567")
         parsed = parse_import(export_xlsx(self.db, ResultFilter()), "ket-qua.xlsx")
         phones = {row["phone"] for row in parsed}
         self.assertIn("0901234567", phones)

@@ -63,8 +63,8 @@ from control_plane.results_out import (
     api_key_ok,
     create_api_key,
     IMPORT_MAX_BYTES,
+    iter_export_csv,
     iter_warehouse_csv,
-    export_xlsx,
     list_api_keys,
     parse_import,
     revoke_api_key,
@@ -91,6 +91,8 @@ from control_plane.video_store import (
     finish,
     get_meta,
     init_db,
+    count_results_warehouse,
+    count_visible_results,
     coverage_counts,
     import_results,
     iter_backup,
@@ -897,9 +899,47 @@ def export_ticket(authorization: str | None = Header(default=None)) -> dict[str,
     return {"url": f"/v1/results/export/{make_ticket(time.time(), EXPORT_TICKET)}"}
 
 
+def _csv_download(lines, filename: str, rows: int) -> StreamingResponse:
+    """Gửi CSV từng khối. Nén gzip trên đường truyền; trình duyệt lưu file .csv."""
+
+    def chunks():
+        compressor = zlib.compressobj(6, zlib.DEFLATED, 16 + zlib.MAX_WBITS)
+        first = True
+        pending = bytearray()
+        for line in lines:
+            payload = line.encode("utf-8")
+            if first:
+                payload = b"\xef\xbb\xbf" + payload
+                first = False
+            pending.extend(payload)
+            if len(pending) >= 65536:
+                data = compressor.compress(bytes(pending))
+                pending.clear()
+                if data:
+                    yield data
+        if pending:
+            data = compressor.compress(bytes(pending))
+            if data:
+                yield data
+        tail = compressor.flush()
+        if tail:
+            yield tail
+
+    return StreamingResponse(
+        chunks(),
+        media_type="text/csv; charset=utf-8",
+        headers={
+            "Content-Disposition": f'attachment; filename="{filename}"',
+            "Content-Encoding": "gzip",
+            "Cache-Control": "no-store",
+            "X-Export-Rows": str(int(rows)),
+        },
+    )
+
+
 @router.post("/v1/results/export/warehouse/ticket")
 def warehouse_export_ticket(authorization: str | None = Header(default=None)) -> dict[str, str]:
-    """Vé tải CSV nén kho đầy đủ: mọi dòng đã quét, không bỏ @id trùng."""
+    """Vé tải CSV kho đầy đủ: mọi dòng đã quét, không bỏ @id trùng."""
     _auth(authorization)
     return {"url": f"/v1/results/export/warehouse/{make_ticket(time.time(), WAREHOUSE_EXPORT_TICKET)}"}
 
@@ -908,30 +948,11 @@ def warehouse_export_ticket(authorization: str | None = Header(default=None)) ->
 def warehouse_export_download(ticket: str) -> StreamingResponse:
     if not ticket_ok(ticket, time.time(), WAREHOUSE_EXPORT_TICKET):
         raise HTTPException(status_code=404, detail="Liên kết tải đã hết hạn. Bấm tải kho đầy đủ lại.")
-    init_db(settings.video_db_path)
-
-    def chunks():
-        compressor = zlib.compressobj(6, zlib.DEFLATED, 16 + zlib.MAX_WBITS)
-        first = True
-        for line in iter_warehouse_csv(settings.video_db_path, ResultFilter()):
-            payload = line.encode("utf-8")
-            if first:
-                payload = b"\xef\xbb\xbf" + payload
-                first = False
-            data = compressor.compress(payload)
-            if data:
-                yield data
-        tail = compressor.flush()
-        if tail:
-            yield tail
-
+    chosen = ResultFilter()
+    rows = count_results_warehouse(settings.video_db_path, chosen)
     stamp = time.strftime("%Y%m%d-%H%M")
-    filename = f"kho-day-du-ket-qua-{stamp}.csv.gz"
-    return StreamingResponse(
-        chunks(),
-        media_type="application/gzip",
-        headers={"Content-Disposition": f'attachment; filename="{filename}"', "Cache-Control": "no-store"},
-    )
+    filename = f"kho-day-du-ket-qua-{stamp}.csv"
+    return _csv_download(iter_warehouse_csv(settings.video_db_path, chosen), filename, rows)
 
 
 @router.get("/v1/results/export/{ticket}")
@@ -947,17 +968,12 @@ def export_download(
     reader: str = "",
 ) -> Response:
     if not ticket_ok(ticket, time.time(), EXPORT_TICKET):
-        raise HTTPException(status_code=404, detail="Liên kết tải đã hết hạn. Bấm tải Excel lại.")
-    init_db(settings.video_db_path)
+        raise HTTPException(status_code=404, detail="Liên kết tải đã hết hạn. Bấm tải lại.")
     chosen = _filters(q, day_from, day_to, device, video, bucket, checked, reader)
-    payload = export_xlsx(settings.video_db_path, chosen)
+    rows = count_visible_results(settings.video_db_path, chosen)
     stamp = time.strftime("%Y%m%d-%H%M")
-    filename = f"toan-bo-ket-qua-{stamp}.xlsx" if chosen.empty() else f"ket-qua-{stamp}.xlsx"
-    return Response(
-        content=payload,
-        media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-        headers={"Content-Disposition": f'attachment; filename="{filename}"', "Cache-Control": "no-store"},
-    )
+    filename = f"toan-bo-ket-qua-{stamp}.csv" if chosen.empty() else f"ket-qua-{stamp}.csv"
+    return _csv_download(iter_export_csv(settings.video_db_path, chosen), filename, rows)
 
 
 @router.get("/v1/results/missing")

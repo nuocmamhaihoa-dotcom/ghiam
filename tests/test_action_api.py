@@ -50,6 +50,13 @@ def _forget_stats_snapshot() -> None:
     stats_api._EMPLOYEE_CACHE.clear()
 
 
+def _csv_text(response) -> str:
+    payload = response.content
+    if payload[:2] == b"\x1f\x8b":
+        payload = gzip.decompress(payload)
+    return payload.decode("utf-8-sig")
+
+
 class ActionApiTests(unittest.TestCase):
     def setUp(self) -> None:
         _forget_stats_snapshot()
@@ -1355,11 +1362,11 @@ class PcReaderApiTests(unittest.TestCase):
         self.assertTrue(_raw_transfer(ticket["url"]))
         excel = self.client.get(ticket["url"], params={"video": video_id})
         self.assertEqual(excel.status_code, 200)
-        self.assertIn(".xlsx", excel.headers["content-disposition"])
-        with zipfile.ZipFile(io.BytesIO(excel.content)) as archive:
-            sheet = archive.read("xl/worksheets/sheet1.xml").decode("utf-8")
+        self.assertIn(".csv", excel.headers["content-disposition"])
+        sheet = _csv_text(excel)
         self.assertIn("0977000111", sheet)
         self.assertIn("Đặng Thị Xuân", sheet)
+        self.assertEqual(excel.headers.get("x-export-rows"), "1")
         self.assertEqual(self.client.get("/v1/results/export/1-abc").status_code, 404)
         self.assertEqual(self.client.post("/v1/results/export/ticket").status_code, 401)
         made = self.client.post("/v1/api-keys", headers=self.headers, json={"name": "Kế toán"}).json()
@@ -1448,28 +1455,25 @@ class PcReaderApiTests(unittest.TestCase):
         self.assertEqual(still["items"][0]["username"], "@giu")
         ticket = self.client.post("/v1/results/export/ticket", headers=self.headers).json()
 
-        def sheet_text(payload: bytes) -> str:
-            with zipfile.ZipFile(io.BytesIO(payload)) as archive:
-                return archive.read("xl/worksheets/sheet1.xml").decode("utf-8")
-
         warehouse_ticket = self.client.post(
             "/v1/results/export/warehouse/ticket", headers=self.headers
         ).json()
         everything = self.client.get(warehouse_ticket["url"])
         self.assertEqual(everything.status_code, 200)
         self.assertIn("kho-day-du-ket-qua", everything.headers["content-disposition"])
-        self.assertIn(".csv.gz", everything.headers["content-disposition"])
-        whole = gzip.decompress(everything.content).decode("utf-8-sig")
+        self.assertIn(".csv", everything.headers["content-disposition"])
+        whole = _csv_text(everything)
         self.assertIn("0908888777", whole)
         self.assertIn("0977111222", whole)
         visible_all = self.client.get(ticket["url"])
         self.assertEqual(visible_all.status_code, 200)
         self.assertIn("toan-bo-ket-qua", visible_all.headers["content-disposition"])
+        self.assertIn(".csv", visible_all.headers["content-disposition"])
         narrowed = self.client.get(ticket["url"], params={"reader": "May Nap", "day_from": "2020-01-01", "day_to": "2020-01-01"})
         self.assertEqual(narrowed.status_code, 200)
         self.assertIn("ket-qua-", narrowed.headers["content-disposition"])
         self.assertNotIn("toan-bo-ket-qua", narrowed.headers["content-disposition"])
-        text = sheet_text(narrowed.content)
+        text = _csv_text(narrowed)
         self.assertIn("0908888777", text)
         self.assertNotIn("0977111222", text)
 
