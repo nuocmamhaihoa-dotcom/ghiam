@@ -109,7 +109,7 @@
       <button id="downloadAll" class="primary" type="button">Tải kho đầy đủ 100%</button>
       <button id="downloadFiltered" class="ghost" type="button">Tải theo bộ lọc</button>
     </p>
-    <p class="note">Tải kho đầy đủ 100% gồm mọi dòng đã quét, kể cả @id trùng. Tải theo bộ lọc chỉ lấy dòng đang hiện trên bảng (mỗi @id một lần).</p>
+    <p class="note">Tải kho đầy đủ 100% là file CSV nén (.csv.gz) gồm mọi dòng đã quét, kể cả @id trùng. Tải theo bộ lọc là Excel theo bảng đang lọc (mỗi @id một lần).</p>
     <p id="downloadNote" class="note"></p>
   </section>
 
@@ -400,7 +400,7 @@
 
   async function download(filtered) {
     var note = document.getElementById("downloadNote");
-    note.textContent = filtered ? "Đang tạo file theo bộ lọc..." : "Đang tạo file Excel kho đầy đủ...";
+    note.textContent = filtered ? "Đang tạo file theo bộ lọc..." : "Đang tạo file CSV kho đầy đủ (có thể vài phút)...";
     note.className = "note";
     var path = filtered ? "/v1/results/export/ticket" : "/v1/results/export/warehouse/ticket";
     var response = await api(path, { method: "POST" });
@@ -413,7 +413,7 @@
     var query = filtered ? queryString("") : "";
     note.textContent = filtered
       ? "Trình duyệt đang tải file Excel theo bộ lọc."
-      : "Trình duyệt đang tải file Excel về máy. Mở thư mục Tải xuống để lấy file.";
+      : "Trình duyệt đang tải file .csv.gz. Giải nén rồi mở bằng Excel hoặc Trang tính.";
     note.className = "note ok";
     window.location.href = body.url + (query ? "?" + query : "");
   }

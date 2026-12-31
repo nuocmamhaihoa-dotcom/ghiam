@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import gzip
 import hashlib
 import io
 import os
@@ -1457,7 +1458,8 @@ class PcReaderApiTests(unittest.TestCase):
         everything = self.client.get(warehouse_ticket["url"])
         self.assertEqual(everything.status_code, 200)
         self.assertIn("kho-day-du-ket-qua", everything.headers["content-disposition"])
-        whole = sheet_text(everything.content)
+        self.assertIn(".csv.gz", everything.headers["content-disposition"])
+        whole = gzip.decompress(everything.content).decode("utf-8-sig")
         self.assertIn("0908888777", whole)
         self.assertIn("0977111222", whole)
         visible_all = self.client.get(ticket["url"])

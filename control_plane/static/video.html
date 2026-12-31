@@ -110,7 +110,7 @@
     <p class="row" style="margin-top:0.7rem">
       <button id="downloadWarehouseTop" class="primary" type="button">Tải kho đầy đủ 100%</button>
     </p>
-    <p class="note">Excel gồm mọi dòng đã quét trong kho, kể cả @id xuất hiện lại ở video sau. Không bỏ sót ai so với cơ sở dữ liệu.</p>
+    <p class="note">File CSV nén (.csv.gz) gồm mọi dòng đã quét trong kho, kể cả @id xuất hiện lại ở video sau. Excel hoặc Google Trang tính mở được sau khi giải nén.</p>
     <p id="warehouseTopNote" class="note"></p>
     <p id="statScope" class="note"></p>
     <p id="reader" class="note"></p>
@@ -246,7 +246,7 @@
       <button id="exportAll" class="primary" type="button">Tải kho đầy đủ 100%</button>
       <button id="exportExcel" class="ghost" type="button">Tải Excel theo bộ lọc</button>
     </p>
-    <p class="note">Nút Tải kho đầy đủ 100% lưu mọi dòng đã quét trong kho, không bỏ @id trùng và không theo bộ lọc đang chọn. Nút Tải Excel theo bộ lọc chỉ lấy dòng đang hiện trên bảng (mỗi @id một lần). File vào thư mục Tải xuống.</p>
+    <p class="note">Nút Tải kho đầy đủ 100% tải CSV nén (.csv.gz) gồm mọi dòng trong kho, không bỏ @id trùng. Nút Tải Excel theo bộ lọc chỉ lấy dòng đang hiện trên bảng (mỗi @id một lần). File vào thư mục Tải xuống.</p>
     <p id="exportNote" class="note"></p>
     <p id="resultVideoNote" class="note"></p>
     <p id="resultCount" class="note"></p>
@@ -2019,7 +2019,7 @@
   });
   async function downloadWarehouse(noteId) {
     var note = document.getElementById(noteId);
-    note.textContent = "Đang tạo file Excel kho đầy đủ...";
+    note.textContent = "Đang tạo file CSV kho đầy đủ (có thể vài phút nếu kho lớn)...";
     note.className = "note";
     var response = await api("/v1/results/export/warehouse/ticket", { method: "POST" });
     if (!response.ok) {
@@ -2028,7 +2028,7 @@
       return;
     }
     var body = await response.json();
-    note.textContent = "Trình duyệt đang tải file Excel về máy. Mở thư mục Tải xuống để lấy file.";
+    note.textContent = "Trình duyệt đang tải file .csv.gz về máy. Giải nén rồi mở bằng Excel hoặc Trang tính.";
     note.className = "note ok";
     window.location.href = body.url;
   }

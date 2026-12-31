@@ -106,6 +106,23 @@ def export_warehouse_xlsx(db_path: Path, filters: ResultFilter) -> bytes:
     return workbook("Kho day du", EXPORT_HEADER, export_warehouse_rows(db_path, filters), EXPORT_WIDTHS)
 
 
+def _csv_line(fields: list[object]) -> str:
+    escaped: list[str] = []
+    for field in fields:
+        text = str(field if field is not None else "")
+        if any(ch in text for ch in ",\"\n\r"):
+            text = '"' + text.replace('"', '""') + '"'
+        escaped.append(text)
+    return ",".join(escaped) + "\n"
+
+
+def iter_warehouse_csv(db_path: Path, filters: ResultFilter) -> Iterator[str]:
+    """Dòng CSV từng bước — an toàn bộ nhớ với hàng trăm nghìn dòng."""
+    yield _csv_line(EXPORT_HEADER)
+    for row in export_warehouse_rows(db_path, filters):
+        yield _csv_line(row)
+
+
 IMPORT_MAX_BYTES = 20 * 1024 * 1024
 _SHEET_NS = {"m": "http://schemas.openxmlformats.org/spreadsheetml/2006/main"}
 _SHEET_T = "{http://schemas.openxmlformats.org/spreadsheetml/2006/main}t"

@@ -18,6 +18,7 @@ from control_plane.results_out import (
     check_public_url,
     create_api_key,
     export_warehouse_xlsx,
+    iter_warehouse_csv,
     export_xlsx,
     list_api_keys,
     parse_import,
@@ -170,6 +171,8 @@ class FilterExportTests(unittest.TestCase):
             warehouse = sheet_rows(export_warehouse_xlsx(db, ResultFilter()))
             self.assertEqual(len(visible), 2)
             self.assertEqual(len(warehouse), 3)
+            csv_text = "".join(iter_warehouse_csv(db, ResultFilter()))
+            self.assertEqual(len(csv_text.strip().splitlines()), len(warehouse))
 
     def test_export_follows_the_filter(self) -> None:
         rows = sheet_rows(export_xlsx(self.db, ResultFilter(device="May A")))

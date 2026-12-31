@@ -63,7 +63,7 @@ from control_plane.results_out import (
     api_key_ok,
     create_api_key,
     IMPORT_MAX_BYTES,
-    export_warehouse_xlsx,
+    iter_warehouse_csv,
     export_xlsx,
     list_api_keys,
     parse_import,
@@ -899,22 +899,37 @@ def export_ticket(authorization: str | None = Header(default=None)) -> dict[str,
 
 @router.post("/v1/results/export/warehouse/ticket")
 def warehouse_export_ticket(authorization: str | None = Header(default=None)) -> dict[str, str]:
-    """Vé tải Excel kho đầy đủ: mọi dòng đã quét, không bỏ @id trùng."""
+    """Vé tải CSV nén kho đầy đủ: mọi dòng đã quét, không bỏ @id trùng."""
     _auth(authorization)
     return {"url": f"/v1/results/export/warehouse/{make_ticket(time.time(), WAREHOUSE_EXPORT_TICKET)}"}
 
 
 @router.get("/v1/results/export/warehouse/{ticket}")
-def warehouse_export_download(ticket: str) -> Response:
+def warehouse_export_download(ticket: str) -> StreamingResponse:
     if not ticket_ok(ticket, time.time(), WAREHOUSE_EXPORT_TICKET):
         raise HTTPException(status_code=404, detail="Liên kết tải đã hết hạn. Bấm tải kho đầy đủ lại.")
     init_db(settings.video_db_path)
-    payload = export_warehouse_xlsx(settings.video_db_path, ResultFilter())
+
+    def chunks():
+        compressor = zlib.compressobj(6, zlib.DEFLATED, 16 + zlib.MAX_WBITS)
+        first = True
+        for line in iter_warehouse_csv(settings.video_db_path, ResultFilter()):
+            payload = line.encode("utf-8")
+            if first:
+                payload = b"\xef\xbb\xbf" + payload
+                first = False
+            data = compressor.compress(payload)
+            if data:
+                yield data
+        tail = compressor.flush()
+        if tail:
+            yield tail
+
     stamp = time.strftime("%Y%m%d-%H%M")
-    filename = f"kho-day-du-ket-qua-{stamp}.xlsx"
-    return Response(
-        content=payload,
-        media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+    filename = f"kho-day-du-ket-qua-{stamp}.csv.gz"
+    return StreamingResponse(
+        chunks(),
+        media_type="application/gzip",
         headers={"Content-Disposition": f'attachment; filename="{filename}"', "Cache-Control": "no-store"},
     )
 
