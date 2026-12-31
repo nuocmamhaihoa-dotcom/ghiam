@@ -287,6 +287,8 @@ class ActionApiTests(unittest.TestCase):
         self.assertIn("hàng chờ đợi PC đọc", response.text)
         self.assertIn("không cướp video của nhau", response.text)
         self.assertIn("Mỗi máy chỉ giữ một video đang đọc và một video tải sẵn", response.text)
+        self.assertIn("PC tải sẵn", response.text)
+        self.assertIn("Đã tải sẵn", response.text)
         self.assertIn("attempt < 360", response.text)
         self.assertIn("scheduleDiskRetry", response.text)
         self.assertIn('id="ket-qua-da-luu"', response.text)
