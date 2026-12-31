@@ -2967,6 +2967,35 @@ def result_page(
     return {"items": items, "total": total, "before": next_before, "revision": revision}
 
 
+def iter_results_warehouse(db_path: Path, filters: ResultFilter) -> Iterator[dict[str, object]]:
+    """Mọi dòng đã quét trong kho, không bỏ @id trùng. Dùng khi tải bản đầy đủ 100%."""
+    where, params = _result_where(filters)
+    conn = _with_fold(sqlite3.connect(str(db_path), timeout=30, isolation_level=None))
+    conn.row_factory = sqlite3.Row
+    conn.execute("PRAGMA query_only=ON;")
+    conn.execute("BEGIN")
+    try:
+        cursor = conn.execute(
+            f"""
+            SELECT r.id, r.phone, r.name, r.username, r.bucket, r.reason, r.video_id, r.created_at,
+                   {READER_SQL} AS helper, COALESCE(r.checked, '') AS checked,
+                   COALESCE(v.device, '') AS device, COALESCE(v.name, '') AS video
+            FROM results r
+            LEFT JOIN videos v ON v.id = r.video_id
+            {where}
+            ORDER BY r.id
+            """,
+            params,
+        )
+        for row in cursor:
+            item = _public_result(row)
+            item["video"] = str(row["video"] or "")
+            yield item
+    finally:
+        conn.execute("ROLLBACK")
+        conn.close()
+
+
 def iter_results(db_path: Path, filters: ResultFilter) -> Iterator[dict[str, object]]:
     """Mọi dòng đang hiện, cũ trước mới sau, để xuất file. Đọc trong một lần chụp nhất quán.
 

@@ -17,6 +17,7 @@ from control_plane.results_out import (
     api_key_ok,
     check_public_url,
     create_api_key,
+    export_warehouse_xlsx,
     export_xlsx,
     list_api_keys,
     parse_import,
@@ -151,6 +152,24 @@ class FilterExportTests(unittest.TestCase):
         self.assertEqual(page["items"][0]["carrier"], "MobiFone")
         with self.assertRaises(ValueError):
             result_page(self.db, filters=ResultFilter(day_from="16/10/2026"))
+
+    def test_warehouse_export_keeps_repeat_usernames(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            db = root / "video.db"
+            init_db(db)
+            for sha, phone in (("dup-a", "0900000001"), ("dup-b", "0900000002")):
+                created = begin_upload(db, name=f"{sha}.mp4", size_bytes=5, sha256=sha)
+                video_id = int(created["id"])
+                path = root / f"{video_id}.mp4"
+                path.write_bytes(b"v")
+                commit_upload(db, video_id, str(path))
+                claim(db, 1)
+                finish(db, video_id, Table(rows=[Row(phone, "Ten", "@mot")]))
+            visible = sheet_rows(export_xlsx(db, ResultFilter()))
+            warehouse = sheet_rows(export_warehouse_xlsx(db, ResultFilter()))
+            self.assertEqual(len(visible), 2)
+            self.assertEqual(len(warehouse), 3)
 
     def test_export_follows_the_filter(self) -> None:
         rows = sheet_rows(export_xlsx(self.db, ResultFilter(device="May A")))

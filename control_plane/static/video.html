@@ -107,6 +107,11 @@
     <a class="report" href="#hang-doi">Đang đọc lúc này</a>
     <div class="stats" id="statsLive"></div>
     <a class="report" href="/tai-pc">Tải phần mềm kết nối PC</a>
+    <p class="row" style="margin-top:0.7rem">
+      <button id="downloadWarehouseTop" class="primary" type="button">Tải kho đầy đủ 100%</button>
+    </p>
+    <p class="note">Excel gồm mọi dòng đã quét trong kho, kể cả @id xuất hiện lại ở video sau. Không bỏ sót ai so với cơ sở dữ liệu.</p>
+    <p id="warehouseTopNote" class="note"></p>
     <p id="statScope" class="note"></p>
     <p id="reader" class="note"></p>
   </section>
@@ -238,10 +243,10 @@
       </label>
     </div>
     <p class="row" style="margin-top:0.7rem">
-      <button id="exportAll" class="primary" type="button">Tải toàn bộ kết quả về PC</button>
+      <button id="exportAll" class="primary" type="button">Tải kho đầy đủ 100%</button>
       <button id="exportExcel" class="ghost" type="button">Tải Excel theo bộ lọc</button>
     </p>
-    <p class="note">Nút Tải toàn bộ kết quả về PC lưu file Excel mọi dòng đã đọc, không theo bộ lọc đang chọn. File vào thư mục Tải xuống của máy tính.</p>
+    <p class="note">Nút Tải kho đầy đủ 100% lưu mọi dòng đã quét trong kho, không bỏ @id trùng và không theo bộ lọc đang chọn. Nút Tải Excel theo bộ lọc chỉ lấy dòng đang hiện trên bảng (mỗi @id một lần). File vào thư mục Tải xuống.</p>
     <p id="exportNote" class="note"></p>
     <p id="resultVideoNote" class="note"></p>
     <p id="resultCount" class="note"></p>
@@ -2012,11 +2017,11 @@
     }
     queueResultReload();
   });
-  document.getElementById("exportAll").addEventListener("click", async function () {
-    var note = document.getElementById("exportNote");
-    note.textContent = "Đang tạo file Excel toàn bộ kết quả...";
+  async function downloadWarehouse(noteId) {
+    var note = document.getElementById(noteId);
+    note.textContent = "Đang tạo file Excel kho đầy đủ...";
     note.className = "note";
-    var response = await api("/v1/results/export/ticket", { method: "POST" });
+    var response = await api("/v1/results/export/warehouse/ticket", { method: "POST" });
     if (!response.ok) {
       note.textContent = await errorDetail(response, "Chưa tải được. Thử lại sau vài giây.");
       note.className = "note warn";
@@ -2026,6 +2031,12 @@
     note.textContent = "Trình duyệt đang tải file Excel về máy. Mở thư mục Tải xuống để lấy file.";
     note.className = "note ok";
     window.location.href = body.url;
+  }
+  document.getElementById("downloadWarehouseTop").addEventListener("click", function () {
+    downloadWarehouse("warehouseTopNote");
+  });
+  document.getElementById("exportAll").addEventListener("click", function () {
+    downloadWarehouse("exportNote");
   });
   document.getElementById("exportExcel").addEventListener("click", async function () {
     var note = document.getElementById("exportNote");

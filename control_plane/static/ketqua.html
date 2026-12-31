@@ -106,9 +106,10 @@
   <section>
     <h2>Tải kết quả</h2>
     <p class="row">
-      <button id="downloadAll" class="primary" type="button">Tải toàn bộ kết quả về PC</button>
+      <button id="downloadAll" class="primary" type="button">Tải kho đầy đủ 100%</button>
       <button id="downloadFiltered" class="ghost" type="button">Tải theo bộ lọc</button>
     </p>
+    <p class="note">Tải kho đầy đủ 100% gồm mọi dòng đã quét, kể cả @id trùng. Tải theo bộ lọc chỉ lấy dòng đang hiện trên bảng (mỗi @id một lần).</p>
     <p id="downloadNote" class="note"></p>
   </section>
 
@@ -399,9 +400,10 @@
 
   async function download(filtered) {
     var note = document.getElementById("downloadNote");
-    note.textContent = filtered ? "Đang tạo file theo bộ lọc..." : "Đang tạo file Excel toàn bộ kết quả...";
+    note.textContent = filtered ? "Đang tạo file theo bộ lọc..." : "Đang tạo file Excel kho đầy đủ...";
     note.className = "note";
-    var response = await api("/v1/results/export/ticket", { method: "POST" });
+    var path = filtered ? "/v1/results/export/ticket" : "/v1/results/export/warehouse/ticket";
+    var response = await api(path, { method: "POST" });
     if (!response.ok) {
       note.textContent = await errorDetail(response, "Chưa tải được. Thử lại sau vài giây.");
       note.className = "note warn";

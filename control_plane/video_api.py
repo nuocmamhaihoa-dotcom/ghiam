@@ -63,6 +63,7 @@ from control_plane.results_out import (
     api_key_ok,
     create_api_key,
     IMPORT_MAX_BYTES,
+    export_warehouse_xlsx,
     export_xlsx,
     list_api_keys,
     parse_import,
@@ -885,14 +886,37 @@ async def results_import(
 
 
 EXPORT_TICKET = "export-ticket"
+WAREHOUSE_EXPORT_TICKET = "warehouse-export-ticket"
 MISSING_TICKET = "missing-ticket"
 
 
 @router.post("/v1/results/export/ticket")
 def export_ticket(authorization: str | None = Header(default=None)) -> dict[str, str]:
-    """Vé tải file Excel. Bộ lọc gửi kèm trên đường dẫn tải, vé chỉ cho biết ai được tải."""
+    """Vé tải file Excel theo bộ lọc (cùng quy tắc hiển thị trang, @id không lặp)."""
     _auth(authorization)
     return {"url": f"/v1/results/export/{make_ticket(time.time(), EXPORT_TICKET)}"}
+
+
+@router.post("/v1/results/export/warehouse/ticket")
+def warehouse_export_ticket(authorization: str | None = Header(default=None)) -> dict[str, str]:
+    """Vé tải Excel kho đầy đủ: mọi dòng đã quét, không bỏ @id trùng."""
+    _auth(authorization)
+    return {"url": f"/v1/results/export/warehouse/{make_ticket(time.time(), WAREHOUSE_EXPORT_TICKET)}"}
+
+
+@router.get("/v1/results/export/warehouse/{ticket}")
+def warehouse_export_download(ticket: str) -> Response:
+    if not ticket_ok(ticket, time.time(), WAREHOUSE_EXPORT_TICKET):
+        raise HTTPException(status_code=404, detail="Liên kết tải đã hết hạn. Bấm tải kho đầy đủ lại.")
+    init_db(settings.video_db_path)
+    payload = export_warehouse_xlsx(settings.video_db_path, ResultFilter())
+    stamp = time.strftime("%Y%m%d-%H%M")
+    filename = f"kho-day-du-ket-qua-{stamp}.xlsx"
+    return Response(
+        content=payload,
+        media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        headers={"Content-Disposition": f'attachment; filename="{filename}"', "Cache-Control": "no-store"},
+    )
 
 
 @router.get("/v1/results/export/{ticket}")

@@ -30,6 +30,7 @@ from control_plane.video_store import (
     connect,
     get_meta,
     iter_results,
+    iter_results_warehouse,
     set_meta,
     utcnow,
 )
@@ -81,6 +82,28 @@ def export_rows(db_path: Path, filters: ResultFilter) -> Iterator[list[object]]:
 
 def export_xlsx(db_path: Path, filters: ResultFilter) -> bytes:
     return workbook("Ket qua", EXPORT_HEADER, export_rows(db_path, filters), EXPORT_WIDTHS)
+
+
+def export_warehouse_rows(db_path: Path, filters: ResultFilter) -> Iterator[list[object]]:
+    for item in iter_results_warehouse(db_path, filters):
+        yield [
+            item["phone"],
+            item["normalized"],
+            item["carrier"],
+            item["name"],
+            item["username"],
+            item["bucket"],
+            item["reason"],
+            item["video_id"] or "",
+            item["device"],
+            item["helper"] or "VPS",
+            _CHECK.get(str(item["checked"]), ""),
+            vn_time(str(item["created_at"])),
+        ]
+
+
+def export_warehouse_xlsx(db_path: Path, filters: ResultFilter) -> bytes:
+    return workbook("Kho day du", EXPORT_HEADER, export_warehouse_rows(db_path, filters), EXPORT_WIDTHS)
 
 
 IMPORT_MAX_BYTES = 20 * 1024 * 1024
