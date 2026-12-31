@@ -2209,6 +2209,33 @@ def _confirm_saved_rows(conn: sqlite3.Connection, video_id: int, table: Table) -
         )
 
 
+def _keep_new_full_rows(conn: sqlite3.Connection, video_id: int, table: Table) -> None:
+    """Lần kiểm tìm thấy người đủ ba ô chưa có trong kho thì ghi vào.
+
+    Dòng đã đủ số, tên và @id không bị đè. Dòng thiếu tên hoặc còn ở cần xem
+    thì được điền cho đủ.
+    """
+    for row in table.rows:
+        phone = _cell(row.phone)
+        name = _cell(row.name)
+        username = _cell(row.username)
+        if not phone or not name or not username:
+            continue
+        existing = conn.execute(
+            "SELECT id, bucket, name, username FROM results WHERE phone = ? AND phone != ''",
+            (phone,),
+        ).fetchone()
+        if existing is not None:
+            existing_full = (
+                int(existing["bucket"]) == BUCKET_OK
+                and _cell(str(existing["name"] or ""))
+                and _cell(str(existing["username"] or ""))
+            )
+            if existing_full:
+                continue
+        _put(conn, phone, name, username, BUCKET_OK, "", video_id, upgrade=True)
+
+
 def _mark_video_done(
     conn: sqlite3.Connection,
     video_id: int,
@@ -2280,7 +2307,8 @@ def finish(db_path: Path, video_id: int, table: Table, lease: str | None = None)
     cũ nằm lại mãi. Dòng đã lưu của video đó được thay bằng dòng đã lưu mới.
     Dòng do video khác tạo ra không bị đụng tới.
 
-    Video đang ở lần kiểm thì không ghi đè. Chỉ đối chiếu các dòng đã đủ ba ô.
+    Video đang ở lần kiểm thì không ghi đè dòng đã đủ ba ô. Chỉ đối chiếu các
+    dòng đó, rồi ghi vào kho người đủ ba ô lần kiểm mới tìm thấy.
 
     Có phiếu thì chỉ ghi khi video vẫn thuộc đúng lượt đó: máy chủ đang đọc,
     hoặc PC đang giữ. Phiếu sai, hoặc video đã sang lượt khác, thì không đổi
@@ -2306,6 +2334,7 @@ def finish(db_path: Path, video_id: int, table: Table, lease: str | None = None)
         ).fetchone()
         if mode is not None and int(mode["check_pass"]) == 1:
             _confirm_saved_rows(conn, video_id, table)
+            _keep_new_full_rows(conn, video_id, table)
             saved = _mark_video_done(conn, video_id, lease, None)
         else:
             conn.execute("DELETE FROM results WHERE video_id = ? AND bucket != ?", (video_id, BUCKET_OK))
@@ -2486,6 +2515,47 @@ def confirm_open_profiles(db_path: Path) -> int:
             return 0
         changed = _confirm_open_profiles(conn)
         conn.execute("INSERT INTO meta (key, value) VALUES ('confirm_profiles', ?)", (utcnow(),))
+        conn.execute("COMMIT")
+    return changed
+
+
+_PROMOTE_REVIEW_REASONS = frozenset(
+    {
+        "tên đọc chưa chắc",
+        "id đọc chưa chắc",
+        "tên gần giống, cần xem",
+        "",
+    }
+)
+
+
+def promote_matching_reviews(db_path: Path) -> int:
+    """Đưa vào đã lưu các dòng cần xem đã đủ ba ô mà @id khớp tên.
+
+    Không đụng dòng số đọc chưa chắc hoặc nhiều số cùng tên. Chạy mỗi lần quét
+    của bộ đọc, vì lần xác nhận hồ sơ cũ chỉ chạy một lần và chỉ nhận một lý do.
+    """
+    changed = 0
+    with connect(db_path) as conn:
+        conn.execute("BEGIN IMMEDIATE")
+        rows = conn.execute(
+            """
+            SELECT id, name, username, reason FROM results
+            WHERE bucket = ? AND phone != '' AND name != '' AND username != ''
+            """,
+            (BUCKET_REVIEW,),
+        ).fetchall()
+        now = utcnow()
+        for row in rows:
+            if str(row["reason"] or "") not in _PROMOTE_REVIEW_REASONS:
+                continue
+            if not handle_matches_name(str(row["username"] or ""), str(row["name"] or "")):
+                continue
+            conn.execute(
+                "UPDATE results SET bucket = ?, reason = '', updated_at = ? WHERE id = ?",
+                (BUCKET_OK, now, int(row["id"])),
+            )
+            changed += 1
         conn.execute("COMMIT")
     return changed
 
@@ -3285,7 +3355,7 @@ def _put(
     if not phone:
         return
     existing = conn.execute(
-        "SELECT id, bucket, username, video_id FROM results WHERE phone = ? AND phone != ''",
+        "SELECT id, bucket, username, name, video_id FROM results WHERE phone = ? AND phone != ''",
         (phone,),
     ).fetchone()
     now = utcnow()
@@ -3304,7 +3374,12 @@ def _put(
     if bucket != BUCKET_OK:
         return
     same_video = int(existing["video_id"]) == video_id
-    if int(existing["bucket"]) == BUCKET_OK and existing["username"] and not same_video:
+    existing_name = _cell(str(existing["name"] or ""))
+    existing_user = _cell(str(existing["username"] or ""))
+    existing_full = int(existing["bucket"]) == BUCKET_OK and existing_name and existing_user
+    if existing_full and not same_video:
+        return
+    if not _cell(name) and not same_video:
         return
     conn.execute(
         """

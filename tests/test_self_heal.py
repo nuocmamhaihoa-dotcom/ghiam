@@ -573,6 +573,28 @@ class SelfHealTests(unittest.TestCase):
         self.assertNotIn("@xong", " ".join(notes))
         self.assertEqual(heal_once(self.db, self.videos, now=moment, frames_dir=frames), [])
 
+    def test_matching_full_review_is_moved_to_saved(self) -> None:
+        video_id, _path = self._add("done")
+        now = utcnow()
+        with connect(self.db) as conn:
+            conn.execute(
+                """
+                INSERT INTO results
+                  (phone, name, username, username_key, bucket, reason, video_id, created_at, updated_at)
+                VALUES ('0919313090', 'Truc', '@truc99', 'truc99', 2, 'tên đọc chưa chắc', ?, ?, ?)
+                """,
+                (video_id, now, now),
+            )
+        notes = self._heal()
+        self.assertTrue(any("dòng đủ 3 ô" in line for line in notes))
+        with connect(self.db) as conn:
+            row = conn.execute(
+                "SELECT bucket, reason FROM results WHERE phone = '0919313090'"
+            ).fetchone()
+        self.assertEqual(int(row["bucket"]), 1)
+        self.assertEqual(str(row["reason"] or ""), "")
+        self.assertFalse(any("dòng đủ 3 ô" in line for line in self._heal()))
+
     def _ids(self) -> set[int]:
         with connect(self.db) as conn:
             return {int(row["id"]) for row in conn.execute("SELECT id FROM videos")}

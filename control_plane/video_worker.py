@@ -32,6 +32,7 @@ from control_plane.video_store import (
     backfill_video_counts,
     claim,
     confirm_open_profiles,
+    promote_matching_reviews,
     drop_orphan_small,
     guard_disk,
     defer_for_disk,
@@ -372,6 +373,7 @@ def main() -> None:
                 keep_newest_videos(db_path)
                 backfill_video_counts(db_path)
                 confirm_open_profiles(db_path)
+                promote_matching_reviews(db_path)
             for index, thread in enumerate(threads):
                 if not thread.is_alive() and not broken.is_set():
                     threads[index] = start_feeder()

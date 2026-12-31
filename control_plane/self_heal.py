@@ -23,6 +23,7 @@ Mỗi lỗi đã gặp có một cách sửa, và lần sau gặp lại thì là
 - Sổ phụ SQLite quá lớn: chốt kiểu không chặn người đang ghi.
 - Video đã xong mà còn trống số điện thoại đã đọc: điền lại từ dòng kết quả.
 - @id cũ chưa có khóa chữ thường: gắn từng cụm, không đổi ngày sửa của dòng.
+- Dòng cần xem đã đủ 3 ô mà @id khớp tên: đưa vào đã lưu. Số đọc chưa chắc không đụng.
 
 PC bị loại sau nhiều lần hỏng không được tự mở lại. Người dùng bấm cho đọc lại trên trang.
 """
@@ -43,6 +44,7 @@ from control_plane.video_store import (
     drop_orphan_small,
     drop_stale_uploads,
     fill_username_keys,
+    promote_matching_reviews,
     recover_dead,
     release_extra_pc_holds,
     release_stale_pc,
@@ -534,6 +536,9 @@ def heal_once(
     keyed = fill_username_keys(db_path)
     if keyed:
         notes.append(f"Gắn khóa @id cho {keyed} dòng cũ. @id khác hoa thường không hiện thêm.")
+    promoted = promote_matching_reviews(db_path)
+    if promoted:
+        notes.append(f"Đưa {promoted} dòng đủ 3 ô khớp tên vào đã lưu.")
     return notes
 
 
