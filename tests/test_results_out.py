@@ -17,6 +17,8 @@ from control_plane.results_out import (
     api_key_ok,
     check_public_url,
     create_api_key,
+    export_warehouse_xlsx,
+    iter_warehouse_csv,
     export_xlsx,
     list_api_keys,
     parse_import,
@@ -152,6 +154,27 @@ class FilterExportTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             result_page(self.db, filters=ResultFilter(day_from="16/10/2026"))
 
+    def test_warehouse_export_keeps_repeat_usernames(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            db = root / "video.db"
+            init_db(db)
+            for sha, phone in (("dup-a", "0900000001"), ("dup-b", "0900000002")):
+                created = begin_upload(db, name=f"{sha}.mp4", size_bytes=5, sha256=sha)
+                video_id = int(created["id"])
+                path = root / f"{video_id}.mp4"
+                path.write_bytes(b"v")
+                commit_upload(db, video_id, str(path))
+                claim(db, 1)
+                finish(db, video_id, Table(rows=[Row(phone, "Ten", "@mot")]))
+            visible = sheet_rows(export_xlsx(db, ResultFilter()))
+            warehouse = sheet_rows(export_warehouse_xlsx(db, ResultFilter()))
+            self.assertEqual(len(visible), 2)
+            self.assertEqual(len(warehouse), 3)
+            csv_text = "".join(iter_warehouse_csv(db, ResultFilter()))
+            self.assertEqual(len(csv_text.strip().splitlines()), len(warehouse))
+            self.assertIn('""0900000001""', csv_text)
+
     def test_export_follows_the_filter(self) -> None:
         rows = sheet_rows(export_xlsx(self.db, ResultFilter(device="May A")))
         self.assertEqual(rows[0][:3], ["Số điện thoại", "Số chuẩn", "Nhà mạng gốc"])
@@ -232,6 +255,8 @@ class FilterExportTests(unittest.TestCase):
         self.assertEqual([item["phone"] for item in scanned["items"]], ["0901111222"])
 
     def test_xlsx_round_trip_and_shared_strings(self) -> None:
+        excel_csv = 'Số điện thoại,Tên,Username\n"=""0901234567""",An,@an_01\n'
+        self.assertEqual(parse_import(excel_csv.encode("utf-8"), "ket-qua.csv")[0]["phone"], "0901234567")
         parsed = parse_import(export_xlsx(self.db, ResultFilter()), "ket-qua.xlsx")
         phones = {row["phone"] for row in parsed}
         self.assertIn("0901234567", phones)

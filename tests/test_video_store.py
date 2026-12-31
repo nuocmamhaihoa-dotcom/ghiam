@@ -63,6 +63,7 @@ from control_plane.video_store import (
     requeue_running,
     ResultFilter,
     iter_results,
+    iter_results_warehouse,
     result_page,
     result_summary,
     retry,
@@ -307,6 +308,28 @@ class VideoStoreTests(unittest.TestCase):
         self.assertEqual([item["phone"] for item in search_results(self.db, "dangtam")], ["0982117072"])
         self.assertEqual([item["phone"] for item in search_results(self.db, "@khac")], ["0332001753"])
         self.assertEqual(search_results(self.db, "0999"), [])
+
+    def test_warehouse_export_lists_every_stored_row(self) -> None:
+        first = self._add("a.mp4", "a")
+        finish(self.db, first, Table(rows=[Row("0900000021", "Mot", "@DangTam")]))
+        second = self._add("b.mp4", "b")
+        finish(self.db, second, Table(rows=[Row("0900000022", "Mot lai", "@dangtam")]))
+        visible = [item["phone"] for item in iter_results(self.db, ResultFilter())]
+        warehouse = [item["phone"] for item in iter_results_warehouse(self.db, ResultFilter())]
+        self.assertEqual(visible, ["0900000021"])
+        self.assertEqual(warehouse, ["0900000021", "0900000022"])
+        stream = iter_results_warehouse(self.db, ResultFilter())
+        first = next(stream)
+        held: list[str] = []
+
+        def _rest() -> None:
+            held.extend(item["phone"] for item in stream)
+
+        worker = threading.Thread(target=_rest)
+        worker.start()
+        worker.join()
+        self.assertEqual(first["phone"], "0900000021")
+        self.assertEqual(held, ["0900000022"])
 
     def test_username_case_is_one_id_and_search_ignores_case(self) -> None:
         first = self._add("a.mp4", "a")

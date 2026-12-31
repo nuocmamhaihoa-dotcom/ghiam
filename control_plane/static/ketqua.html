@@ -106,9 +106,10 @@
   <section>
     <h2>Tải kết quả</h2>
     <p class="row">
-      <button id="downloadAll" class="primary" type="button">Tải toàn bộ kết quả về PC</button>
+      <button id="downloadAll" class="primary" type="button">Tải kho đầy đủ 100%</button>
       <button id="downloadFiltered" class="ghost" type="button">Tải theo bộ lọc</button>
     </p>
+    <p class="note">Tải kho đầy đủ 100% là file CSV gồm mọi dòng đã quét, kể cả @id trùng. Tải theo bộ lọc lấy đúng bảng đang lọc (mỗi @id một lần). Mở file bằng Excel.</p>
     <p id="downloadNote" class="note"></p>
   </section>
 
@@ -397,11 +398,54 @@
     return fallback;
   }
 
+  function csvRowCount(text) {
+    var rows = 0;
+    var quoted = false;
+    for (var i = 0; i < text.length; i++) {
+      var ch = text.charAt(i);
+      if (ch === '"') quoted = !quoted;
+      else if (!quoted && ch === "\n") rows += 1;
+    }
+    if (text && text.charAt(text.length - 1) !== "\n") rows += 1;
+    return Math.max(0, rows - 1);
+  }
+
+  async function saveCsv(url, note) {
+    var response = await fetch(url);
+    if (!response.ok) {
+      note.textContent = await errorDetail(response, "Chưa tải được. Thử lại sau vài giây.");
+      note.className = "note warn";
+      return;
+    }
+    var blob = await response.blob();
+    var text = await blob.text();
+    var got = csvRowCount(text.replace(/^\uFEFF/, ""));
+    var expect = Number(response.headers.get("X-Export-Rows") || "0");
+    var disp = response.headers.get("Content-Disposition") || "";
+    var match = /filename="([^"]+)"/.exec(disp);
+    var name = match ? match[1] : "ket-qua.csv";
+    var link = document.createElement("a");
+    link.href = URL.createObjectURL(blob);
+    link.download = name;
+    document.body.appendChild(link);
+    link.click();
+    link.remove();
+    setTimeout(function () { URL.revokeObjectURL(link.href); }, 30000);
+    if (expect && got !== expect) {
+      note.textContent = "File tải về chưa đủ dòng: nhận " + got.toLocaleString("vi-VN") + " / " + expect.toLocaleString("vi-VN") + ". Bấm tải lại.";
+      note.className = "note warn";
+      return;
+    }
+    note.textContent = "Đã tải " + name + " — " + got.toLocaleString("vi-VN") + " dòng. Mở file bằng Excel.";
+    note.className = "note ok";
+  }
+
   async function download(filtered) {
     var note = document.getElementById("downloadNote");
-    note.textContent = filtered ? "Đang tạo file theo bộ lọc..." : "Đang tạo file Excel toàn bộ kết quả...";
+    note.textContent = filtered ? "Đang tải file theo bộ lọc..." : "Đang tải kho đầy đủ, có thể mất vài phút...";
     note.className = "note";
-    var response = await api("/v1/results/export/ticket", { method: "POST" });
+    var path = filtered ? "/v1/results/export/ticket" : "/v1/results/export/warehouse/ticket";
+    var response = await api(path, { method: "POST" });
     if (!response.ok) {
       note.textContent = await errorDetail(response, "Chưa tải được. Thử lại sau vài giây.");
       note.className = "note warn";
@@ -409,11 +453,7 @@
     }
     var body = await response.json();
     var query = filtered ? queryString("") : "";
-    note.textContent = filtered
-      ? "Trình duyệt đang tải file Excel theo bộ lọc."
-      : "Trình duyệt đang tải file Excel về máy. Mở thư mục Tải xuống để lấy file.";
-    note.className = "note ok";
-    window.location.href = body.url + (query ? "?" + query : "");
+    await saveCsv(body.url + (query ? "?" + query : ""), note);
   }
 
   document.getElementById("query").addEventListener("input", function () {

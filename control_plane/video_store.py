@@ -2967,15 +2967,19 @@ def result_page(
     return {"items": items, "total": total, "before": next_before, "revision": revision}
 
 
-def iter_results(db_path: Path, filters: ResultFilter) -> Iterator[dict[str, object]]:
-    """Mọi dòng đang hiện, cũ trước mới sau, để xuất file. Đọc trong một lần chụp nhất quán.
-
-    Cùng quy tắc với trang kết quả: mỗi @id chỉ ra một lần, là lần quét đầu.
-    """
-    where, params = _visible_where(filters)
-    conn = _with_fold(sqlite3.connect(str(db_path), timeout=30, isolation_level=None))
+def _stream_conn(db_path: Path) -> sqlite3.Connection:
+    """Kết nối đọc file tải về. Starlette có thể gọi từng dòng trên luồng khác nhau."""
+    conn = sqlite3.connect(str(db_path), timeout=30, isolation_level=None, check_same_thread=False)
     conn.row_factory = sqlite3.Row
     conn.execute("PRAGMA query_only=ON;")
+    conn.execute("PRAGMA busy_timeout=30000;")
+    return _with_fold(conn)
+
+
+def iter_results_warehouse(db_path: Path, filters: ResultFilter) -> Iterator[dict[str, object]]:
+    """Mọi dòng đã quét trong kho, không bỏ @id trùng. Dùng khi tải bản đầy đủ 100%."""
+    where, params = _result_where(filters)
+    conn = _stream_conn(db_path)
     conn.execute("BEGIN")
     try:
         cursor = conn.execute(
@@ -2996,6 +3000,67 @@ def iter_results(db_path: Path, filters: ResultFilter) -> Iterator[dict[str, obj
             yield item
     finally:
         conn.execute("ROLLBACK")
+        conn.close()
+
+
+def iter_results(db_path: Path, filters: ResultFilter) -> Iterator[dict[str, object]]:
+    """Mọi dòng đang hiện, cũ trước mới sau, để xuất file. Đọc trong một lần chụp nhất quán.
+
+    Cùng quy tắc với trang kết quả: mỗi @id chỉ ra một lần, là lần quét đầu.
+    """
+    where, params = _visible_where(filters)
+    conn = _stream_conn(db_path)
+    conn.execute("BEGIN")
+    try:
+        cursor = conn.execute(
+            f"""
+            SELECT r.id, r.phone, r.name, r.username, r.bucket, r.reason, r.video_id, r.created_at,
+                   {READER_SQL} AS helper, COALESCE(r.checked, '') AS checked,
+                   COALESCE(v.device, '') AS device, COALESCE(v.name, '') AS video
+            FROM results r
+            LEFT JOIN videos v ON v.id = r.video_id
+            {where}
+            ORDER BY r.id
+            """,
+            params,
+        )
+        for row in cursor:
+            item = _public_result(row)
+            item["video"] = str(row["video"] or "")
+            yield item
+    finally:
+        conn.execute("ROLLBACK")
+        conn.close()
+
+
+def _count_conn(db_path: Path) -> sqlite3.Connection:
+    """Đọc số dòng xuất file, thấy cả dữ liệu WAL, không ghi đĩa."""
+    return _stream_conn(db_path)
+
+
+def count_results_warehouse(db_path: Path, filters: ResultFilter) -> int:
+    """Số dòng kho đầy đủ, cùng điều kiện với iter_results_warehouse."""
+    where, params = _result_where(filters)
+    conn = _count_conn(db_path)
+    try:
+        return int(
+            conn.execute(
+                f"SELECT COUNT(*) AS n FROM results r LEFT JOIN videos v ON v.id = r.video_id {where}",
+                params,
+            ).fetchone()["n"]
+        )
+    finally:
+        conn.close()
+
+
+def count_visible_results(db_path: Path, filters: ResultFilter) -> int:
+    """Số dòng đang hiện trên bảng, mỗi @id một lần."""
+    where, params = _visible_where(filters)
+    conn = _count_conn(db_path)
+    try:
+        stamp = _result_stamp(conn, where, params)
+        return _visible_total(conn, db_path, where, params, stamp)
+    finally:
         conn.close()
 
 
@@ -3308,9 +3373,7 @@ def import_results(db_path: Path, rows: list[dict[str, str]]) -> dict[str, int]:
 
 def iter_backup(db_path: Path) -> Iterator[str]:
     """Ảnh chụp nhất quán các dòng đã commit. Người gọi giữ kết nối đến hết vòng lặp."""
-    conn = sqlite3.connect(str(db_path), timeout=30, isolation_level=None)
-    conn.row_factory = sqlite3.Row
-    conn.execute("PRAGMA query_only=ON;")
+    conn = _stream_conn(db_path)
     conn.execute("BEGIN")
     try:
         yield "Số điện thoại,Tên,Username,Loại,Lý do,Video,Đọc bởi,Kiểm\n"

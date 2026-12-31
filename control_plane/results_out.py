@@ -30,6 +30,7 @@ from control_plane.video_store import (
     connect,
     get_meta,
     iter_results,
+    iter_results_warehouse,
     set_meta,
     utcnow,
 )
@@ -61,6 +62,23 @@ def vn_time(stamp: str) -> str:
     return moment.astimezone(VN_TZ).strftime("%d/%m/%Y %H:%M")
 
 
+def _excel_phone(value: object) -> str:
+    """Giữ số 0 đầu khi mở CSV bằng Excel."""
+    text = str(value or "")
+    if text[:1].isdigit():
+        return f'="{text}"'
+    return text
+
+
+def _plain_phone(value: object) -> str:
+    text = str(value or "").strip()
+    if len(text) >= 4 and text.startswith('="') and text.endswith('"'):
+        return text[2:-1]
+    if text.startswith("'") and text[1:2].isdigit():
+        return text[1:]
+    return text
+
+
 def export_rows(db_path: Path, filters: ResultFilter) -> Iterator[list[object]]:
     for item in iter_results(db_path, filters):
         yield [
@@ -81,6 +99,61 @@ def export_rows(db_path: Path, filters: ResultFilter) -> Iterator[list[object]]:
 
 def export_xlsx(db_path: Path, filters: ResultFilter) -> bytes:
     return workbook("Ket qua", EXPORT_HEADER, export_rows(db_path, filters), EXPORT_WIDTHS)
+
+
+def export_warehouse_rows(db_path: Path, filters: ResultFilter) -> Iterator[list[object]]:
+    for item in iter_results_warehouse(db_path, filters):
+        yield [
+            item["phone"],
+            item["normalized"],
+            item["carrier"],
+            item["name"],
+            item["username"],
+            item["bucket"],
+            item["reason"],
+            item["video_id"] or "",
+            item["device"],
+            item["helper"] or "VPS",
+            _CHECK.get(str(item["checked"]), ""),
+            vn_time(str(item["created_at"])),
+        ]
+
+
+def export_warehouse_xlsx(db_path: Path, filters: ResultFilter) -> bytes:
+    return workbook("Kho day du", EXPORT_HEADER, export_warehouse_rows(db_path, filters), EXPORT_WIDTHS)
+
+
+def _csv_line(fields: list[object]) -> str:
+    escaped: list[str] = []
+    for field in fields:
+        text = str(field if field is not None else "")
+        if any(ch in text for ch in ",\"\n\r"):
+            text = '"' + text.replace('"', '""') + '"'
+        escaped.append(text)
+    return ",".join(escaped) + "\n"
+
+
+def _csv_export_row(row: list[object]) -> list[object]:
+    out = list(row)
+    if out:
+        out[0] = _excel_phone(out[0])
+    if len(out) > 1:
+        out[1] = _excel_phone(out[1])
+    return out
+
+
+def iter_warehouse_csv(db_path: Path, filters: ResultFilter) -> Iterator[str]:
+    """Dòng CSV từng bước — an toàn bộ nhớ với hàng trăm nghìn dòng."""
+    yield _csv_line(EXPORT_HEADER)
+    for row in export_warehouse_rows(db_path, filters):
+        yield _csv_line(_csv_export_row(row))
+
+
+def iter_export_csv(db_path: Path, filters: ResultFilter) -> Iterator[str]:
+    """CSV các dòng đang hiện trên bảng, mỗi @id một lần."""
+    yield _csv_line(EXPORT_HEADER)
+    for row in export_rows(db_path, filters):
+        yield _csv_line(_csv_export_row(row))
 
 
 IMPORT_MAX_BYTES = 20 * 1024 * 1024
@@ -182,6 +255,8 @@ def _rows_from_grid(grid: list[list[str]]) -> list[dict[str, str]]:
         for index, key in enumerate(header):
             if key and index < len(cells):
                 item[key] = str(cells[index]).strip()
+                if key == "phone":
+                    item[key] = _plain_phone(item[key])
         rows.append(item)
         if len(rows) > IMPORT_ROW_LIMIT:
             raise ValueError("File vượt 100000 dòng.")
