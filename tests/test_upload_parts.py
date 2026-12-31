@@ -175,6 +175,17 @@ class UploadPartTests(unittest.TestCase):
         self.assertIsNone(detail)
         self.assertFalse(old.exists())
 
+    def test_prepare_upload_room_accepts_when_percent_is_high_but_space_remains(self) -> None:
+        from control_plane.video_api import prepare_upload_room
+
+        gb = 1024 * 1024 * 1024
+
+        def measure() -> object:
+            return type("Usage", (), {"used": 95 * gb, "free": 5 * gb, "total": 100 * gb})()
+
+        detail = prepare_upload_room(8 * 1024 * 1024, root=self.root, measure=measure)
+        self.assertIsNone(detail)
+
     def test_prepare_upload_room_refuses_in_vietnamese_when_space_stays_gone(self) -> None:
         from control_plane.video_api import prepare_upload_room
 
@@ -182,7 +193,7 @@ class UploadPartTests(unittest.TestCase):
         self._partial("11" * 16, b"stale", TIGHT_PARTIAL_SECONDS + 5)
 
         def measure() -> object:
-            return type("Usage", (), {"used": 95 * gb, "free": 5 * gb, "total": 100 * gb})()
+            return type("Usage", (), {"used": 99 * gb, "free": 100 * 1024 * 1024, "total": 100 * gb})()
 
         detail = prepare_upload_room(1024, root=self.root, measure=measure)
         self.assertIsNotNone(detail)

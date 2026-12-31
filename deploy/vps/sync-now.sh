@@ -2,7 +2,7 @@
 # Đồng bộ code từ GitHub lên VPS đang chạy, không đụng dữ liệu.
 # Chạy trên máy chủ: bash deploy/vps/sync-now.sh
 # Hoặc từ console nhà cung cấp (để link /tai/ghiam-pc.bat chạy được):
-#   curl -fsSL https://raw.githubusercontent.com/nuocmamhaihoa-dotcom/ghiam/cursor/pc-download-link-ed01/deploy/vps/sync-now.sh | bash
+#   curl -fsSL https://raw.githubusercontent.com/nuocmamhaihoa-dotcom/ghiam/cursor/iphone-unlimited-queue-ed01/deploy/vps/sync-now.sh | bash
 set -euo pipefail
 
 if [[ "$(id -u)" -ne 0 ]]; then
@@ -11,7 +11,7 @@ if [[ "$(id -u)" -ne 0 ]]; then
 fi
 
 APP_DIR="${APP_DIR:-/opt/fb-poller}"
-BRANCH="${BRANCH:-cursor/pc-download-link-ed01}"
+BRANCH="${BRANCH:-cursor/iphone-unlimited-queue-ed01}"
 REPO="${REPO:-nuocmamhaihoa-dotcom/ghiam}"
 # Khóa công khai để máy Cursor SSH vào đẩy tiếp. Không phải mật khẩu.
 SSH_PUBKEY="${SSH_PUBKEY:-ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIDYFge++tQCmpiZk2sStWYzrXHoOVpmDF/UYsW+NYXAb cursor-ghiam-pc}"

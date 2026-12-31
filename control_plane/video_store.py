@@ -525,26 +525,24 @@ def queued_bytes(db_path: Path) -> int:
     return int(row["n"])
 
 
-def can_accept(used_bytes: int, new_bytes: int, limit_bytes: int, free_bytes: int) -> bool:
-    if new_bytes > limit_bytes or used_bytes + new_bytes > limit_bytes:
-        return False
-    return free_bytes > new_bytes + (2 * 1024 * 1024 * 1024)
-
-
 _FREE_FLOOR = 2 * 1024 * 1024 * 1024
+# Chừa chỗ hệ thống. Không dùng phần trăm ổ đĩa làm trần số video trong hàng chờ.
+_UPLOAD_RESERVE = 512 * 1024 * 1024
 
 
-def upload_room(used: int, free: int, total: int, percent: int) -> bool:
-    """Còn nhận video mới sau khi đã xóa file đã đọc xong.
+def can_accept(used_bytes: int, new_bytes: int, limit_bytes: int, free_bytes: int) -> bool:
+    """Còn chỗ trống cho video mới vào hàng chờ. Không lấy mức phần trăm làm trần số video."""
+    del used_bytes, limit_bytes
+    return int(free_bytes) > int(new_bytes) + _UPLOAD_RESERVE
 
-    File đã xong bị xóa khi đĩa vượt mức phần trăm cấu hình, mặc định 80.
-    Từ chối khi phần trống còn không quá 2 GB, hoặc phần đã dùng vượt trần
-    min(90, phần trăm + 10).
+
+def upload_room(used: int, free: int, total: int, percent: int, incoming: int = 0) -> bool:
+    """Nhận thêm video vào hàng chờ khi còn đủ chỗ trống cho file này.
+
+    Không giới hạn số video chờ. Mức phần trăm chỉ dùng khi xóa file đã đọc xong.
     """
-    if free <= _FREE_FLOOR:
-        return False
-    ceiling = disk_limit_bytes(total, min(90, percent + 10))
-    return used <= ceiling
+    del used, total, percent
+    return int(free) > max(int(incoming), 0) + _UPLOAD_RESERVE
 
 
 def disk_limit_bytes(total_bytes: int, percent: int) -> int:

@@ -1113,9 +1113,11 @@ class VideoStoreTests(unittest.TestCase):
 
     def test_disk_limit(self) -> None:
         gb = 1024 * 1024 * 1024
+        mb = 1024 * 1024
         self.assertTrue(can_accept(0, 100, 80 * gb, 10 * gb))
-        self.assertFalse(can_accept(79 * gb, 2 * gb, 80 * gb, 10 * gb))
-        self.assertFalse(can_accept(0, 100, 80 * gb, 1 * gb))
+        self.assertTrue(can_accept(79 * gb, 2 * gb, 80 * gb, 10 * gb))
+        self.assertTrue(can_accept(0, 100, 80 * gb, 1 * gb))
+        self.assertFalse(can_accept(0, 100, 80 * gb, 400 * mb))
         self.assertEqual(queued_bytes(self.db), 0)
         self.assertEqual(disk_limit_bytes(1000, 80), 800)
         self.assertEqual(disk_limit_bytes(1000, 99), 900)
@@ -1123,9 +1125,12 @@ class VideoStoreTests(unittest.TestCase):
         total = 100 * gb
         self.assertTrue(upload_room(80 * gb, 20 * gb, total, 80))
         self.assertTrue(upload_room(90 * gb, 10 * gb, total, 80))
-        self.assertFalse(upload_room(91 * gb, 9 * gb, total, 80))
-        self.assertFalse(upload_room(50 * gb, 2 * gb, total, 80))
-        self.assertTrue(upload_room(50 * gb, 2 * gb + 1, total, 80))
+        self.assertTrue(upload_room(91 * gb, 9 * gb, total, 80))
+        self.assertTrue(upload_room(95 * gb, 5 * gb, total, 80))
+        self.assertTrue(upload_room(50 * gb, 2 * gb, total, 80))
+        self.assertFalse(upload_room(99 * gb, 100 * mb, total, 80))
+        self.assertFalse(upload_room(50 * gb, 400 * mb, total, 80, incoming=8 * mb))
+        self.assertTrue(upload_room(50 * gb, 2 * gb, total, 80, incoming=8 * mb))
 
     def _finish_kept(self, name: str, sha: str, created_at: str, payload: bytes, phone: str) -> tuple[int, Path]:
         video_id = self._add(name, sha, size=len(payload))

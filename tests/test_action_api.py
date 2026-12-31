@@ -148,6 +148,26 @@ class ActionApiTests(unittest.TestCase):
         self.assertEqual(opened.status_code, 200, opened.text)
         self.assertEqual(opened.json()["count"], len(opened.json()["items"]))
 
+    def test_many_phone_uploads_all_sit_in_the_queue(self) -> None:
+        ids = []
+        for index in range(40):
+            uploaded = self.client.post(
+                "/v1/videos",
+                headers=self.headers,
+                files={"file": (f"clip-{index}.mp4", f"payload-{index}".encode(), "video/mp4")},
+            )
+            self.assertEqual(uploaded.status_code, 200, uploaded.text)
+            body = uploaded.json()
+            self.assertEqual(body["status"], "queued")
+            self.assertFalse(body["duplicate"])
+            ids.append(body["id"])
+        listed = self.client.get("/v1/videos", headers=self.headers, params={"limit": 500})
+        self.assertEqual(listed.status_code, 200, listed.text)
+        found = {item["id"] for item in listed.json()["items"]}
+        self.assertTrue(set(ids) <= found)
+        counts = self.client.get("/v1/videos/stats", headers=self.headers)
+        self.assertGreaterEqual(counts.json()["queued"], 40)
+
     def test_upload_lists_and_backup_ticket(self) -> None:
         denied = self.client.post("/v1/videos", files={"file": ("a.mp4", b"fake-video", "video/mp4")})
         self.assertEqual(denied.status_code, 401)
@@ -263,6 +283,9 @@ class ActionApiTests(unittest.TestCase):
         self.assertIn('data-span="today"', response.text)
         self.assertIn("Mỗi @id chỉ hiện một lần, là lần quét đầu trong toàn bộ thời gian.", response.text)
         self.assertIn("Không giới hạn số video", response.text)
+        self.assertIn("Tải bao nhiêu cũng được", response.text)
+        self.assertIn("attempt < 360", response.text)
+        self.assertIn("scheduleDiskRetry", response.text)
         self.assertIn('id="ket-qua-da-luu"', response.text)
         self.assertIn("data-results", response.text)
         self.assertIn(">Xem kết quả</button>", response.text)
