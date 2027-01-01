@@ -37,6 +37,11 @@ class MetaGraphSettings(BaseSettings):
     ui_port: int = 8091
     ui_token: str = ""
 
+    auto_sync: bool = True
+    auto_demo: bool = True
+    sync_interval_sec: int = 900
+    ui_refresh_sec: int = 20
+
     @property
     def resolved_token(self) -> str:
         token = (self.access_token or "").strip()

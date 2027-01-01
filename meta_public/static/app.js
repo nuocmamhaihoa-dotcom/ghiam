@@ -59,19 +59,40 @@ function showView(name) {
   });
   if (name === "pages") loadPages().catch(showError);
   if (name === "library") loadJobs().catch(showError);
-  if (name === "settings") loadRuns().catch(showError);
+  if (name === "settings") {
+    loadStatus().catch(showError);
+    loadRuns().catch(showError);
+  }
 }
 
 function showError(err) {
   toast(err.message || String(err), true);
 }
 
+function renderAutomation(auto) {
+  if (!auto) return;
+  const box = document.getElementById("autoOut");
+  const enabled = document.getElementById("autoSyncInput");
+  const interval = document.getElementById("intervalInput");
+  if (enabled) enabled.checked = Boolean(auto.enabled);
+  if (interval && !interval.matches(":focus")) interval.value = Math.max(1, Math.round((auto.interval_sec || 900) / 60));
+  if (!box) return;
+  const last = auto.last_finished_at ? fmt(auto.last_finished_at) : "chưa chạy";
+  const mode = auto.token_configured
+    ? (auto.enabled ? "Đang tự đồng bộ" : "Tự đồng bộ đang tắt")
+    : "Chưa có token nên chưa đồng bộ Facebook";
+  box.textContent = `${mode}. Lần gần nhất: ${last}${auto.last_error ? " · " + auto.last_error : ""}`;
+}
+
 async function loadStatus() {
   const s = await api("/api/status");
+  const auto = s.automation || {};
   document.getElementById("navStatus").innerHTML = [
     `${s.pages} Page · ${s.posts} bài · ${s.comments} comment`,
     s.token_configured ? "Đã có token Graph" : "Chưa có token Graph",
+    auto.enabled && s.token_configured ? "Tự đồng bộ đang bật" : "Giao diện tự làm mới",
   ].join("<br>");
+  renderAutomation(auto);
   return s;
 }
 
@@ -369,8 +390,9 @@ document.getElementById("saveTokenBtn").addEventListener("click", async () => {
     });
     document.getElementById("tokenInput").value = "";
     document.getElementById("appSecretInput").value = "";
-    toast(result.token_configured ? "Đã lưu token" : "Đã lưu nhưng chưa đủ để gọi Graph");
-    await loadStatus();
+    const synced = result.synced && result.synced.pages ? result.synced.pages.length : 0;
+    toast(result.token_configured ? `Đã lưu token${synced ? ", đã tự đồng bộ " + synced + " Page" : ""}` : "Đã lưu nhưng chưa đủ để gọi Graph");
+    await refreshReader();
   } catch (err) { showError(err); }
 });
 document.getElementById("doctorBtn").addEventListener("click", async () => {
@@ -388,4 +410,33 @@ document.getElementById("demoBtn").addEventListener("click", async () => {
   } catch (err) { showError(err); }
 });
 
+document.getElementById("saveAutoBtn").addEventListener("click", async () => {
+  try {
+    const minutes = Number(document.getElementById("intervalInput").value || 15);
+    const result = await api("/api/automation", {
+      method: "POST",
+      body: JSON.stringify({
+        enabled: document.getElementById("autoSyncInput").checked,
+        interval_sec: Math.max(60, Math.round(minutes * 60)),
+      }),
+    });
+    renderAutomation(result);
+    toast("Đã lưu chế độ tự động");
+  } catch (err) { showError(err); }
+});
+document.getElementById("syncNowBtn").addEventListener("click", async () => {
+  try {
+    const result = await api("/api/automation/sync", { method: "POST" });
+    if (result.skipped === "missing_token") toast("Chưa có token Graph", true);
+    else toast(`Đã đồng bộ ${result.pages.length} Page`);
+    await refreshReader();
+    await loadRuns();
+  } catch (err) { showError(err); }
+});
+
 refreshReader().catch(showError);
+setInterval(() => {
+  if (document.hidden) return;
+  refreshReader().catch(() => {});
+  if (state.postId) openPost(state.postId).catch(() => {});
+}, 20000);

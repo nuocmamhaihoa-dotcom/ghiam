@@ -24,6 +24,7 @@ from meta_public.graph.doctor import diagnose
 from meta_public.graph.sync import find_page, sync_error, sync_page_posts, sync_post_comments
 from meta_public.page_store import add_pages, delete_page
 from meta_public.queries import iso, list_posts, page_keys
+from meta_public.runtime import automation_state, set_automation_enabled, start_automation, stop_automation, sync_cycle
 from meta_public.settings import get_graph_settings
 from meta_public.storage.models import (
     ContentLibraryJob,
@@ -42,8 +43,11 @@ ASSET_TYPES = {
 
 @asynccontextmanager
 async def lifespan(_app: FastAPI):
-    await init_db(get_settings())
-    yield
+    await start_automation()
+    try:
+        yield
+    finally:
+        await stop_automation()
 
 
 app = FastAPI(
@@ -82,6 +86,11 @@ class EligibilityIn(BaseModel):
 class RecordIn(BaseModel):
     matched: int = Field(ge=0)
     notes: str = ""
+
+
+class AutomationIn(BaseModel):
+    enabled: bool | None = None
+    interval_sec: int | None = Field(default=None, ge=60, le=86400)
 
 
 class MockIn(BaseModel):
@@ -144,6 +153,7 @@ async def status(x_meta_token: str | None = Header(default=None)) -> dict[str, A
         "posts": posts or 0,
         "comments": comments or 0,
         "cl_jobs": jobs or 0,
+        "automation": automation_state(),
         "last_sync": None
         if last_run is None
         else {
@@ -329,25 +339,10 @@ async def sync_all(x_meta_token: str | None = Header(default=None)) -> dict[str,
     graph = get_graph_settings()
     if not graph.resolved_token:
         raise HTTPException(status_code=400, detail="Chưa cấu hình token Graph API")
-    results = []
-    async with session_scope() as session:
-        page_ids = [row[0] for row in (await session.execute(select(MetaPage.page_id))).all()]
-    if not page_ids:
-        raise HTTPException(status_code=400, detail="Chưa có Page để đồng bộ")
-    for page_id in page_ids:
-        async with session_scope() as session:
-            run = await sync_page_posts(session, graph, page_id)
-            err = sync_error(run)
-            results.append(
-                {
-                    "page_id": page_id,
-                    "status": run.status,
-                    "posts_fetched": run.posts_fetched,
-                    "comments_fetched": run.comments_fetched,
-                    "error": str(err) if err else None,
-                }
-            )
-    return {"data": results}
+    result = await sync_cycle(reason="manual")
+    if not result["pages"]:
+        raise HTTPException(status_code=400, detail="Chưa có Page thật để đồng bộ")
+    return {"data": result["pages"]}
 
 
 @app.post("/api/demo")
@@ -431,10 +426,42 @@ async def save_token(body: TokenIn, x_meta_token: str | None = Header(default=No
         raise HTTPException(status_code=400, detail="Nhập token hoặc App ID/App Secret")
     upsert_env(updates)
     graph = get_graph_settings()
+    synced = None
+    if graph.resolved_token:
+        synced = await sync_cycle(reason="token_saved")
     return {
         "token_configured": bool(graph.resolved_token),
         "app_id_configured": bool(graph.app_id.strip()),
+        "synced": synced,
     }
+
+
+@app.get("/api/automation")
+async def get_automation(x_meta_token: str | None = Header(default=None)) -> dict[str, Any]:
+    _check_token(x_meta_token)
+    return automation_state()
+
+
+@app.post("/api/automation")
+async def set_automation(body: AutomationIn, x_meta_token: str | None = Header(default=None)) -> dict[str, Any]:
+    _check_token(x_meta_token)
+    updates: dict[str, str] = {}
+    if body.enabled is not None:
+        set_automation_enabled(body.enabled)
+        updates["META_GRAPH_AUTO_SYNC"] = "true" if body.enabled else "false"
+    if body.interval_sec is not None:
+        updates["META_GRAPH_SYNC_INTERVAL_SEC"] = str(body.interval_sec)
+    if updates:
+        upsert_env(updates)
+    if body.enabled:
+        await sync_cycle(reason="enabled")
+    return automation_state()
+
+
+@app.post("/api/automation/sync")
+async def automation_sync_now(x_meta_token: str | None = Header(default=None)) -> dict[str, Any]:
+    _check_token(x_meta_token)
+    return await sync_cycle(reason="manual")
 
 
 @app.get("/api/doctor")

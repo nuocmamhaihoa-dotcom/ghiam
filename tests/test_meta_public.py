@@ -29,10 +29,16 @@ class MetaPublicTests(unittest.IsolatedAsyncioTestCase):
         os.environ["DATA_DIR"] = self._tmp.name
         os.environ["META_GRAPH_ACCESS_TOKEN"] = "test-token"
         os.environ["META_GRAPH_API_VERSION"] = "v27.0"
+        os.environ["META_GRAPH_AUTO_SYNC"] = "0"
+        os.environ["META_GRAPH_AUTO_DEMO"] = "0"
+        os.environ["META_GRAPH_PAGES_FILE"] = str(Path(self._tmp.name) / "missing-pages.txt")
 
     def tearDown(self) -> None:
         self._tmp.cleanup()
         os.environ.pop("META_GRAPH_ACCESS_TOKEN", None)
+        os.environ.pop("META_GRAPH_AUTO_SYNC", None)
+        os.environ.pop("META_GRAPH_AUTO_DEMO", None)
+        os.environ.pop("META_GRAPH_PAGES_FILE", None)
 
     def test_settings_read_prefixed_env(self) -> None:
         settings = get_graph_settings()
@@ -193,6 +199,19 @@ class MetaPublicTests(unittest.IsolatedAsyncioTestCase):
         self.assertIn("facebook/posts/preview", notebook)
         self.assertIn("Không tải raw post", notebook)
         self.assertNotIn("rows.json", notebook)
+
+    def test_startup_seeds_demo_when_empty(self) -> None:
+        from meta_public.web import app
+
+        os.environ.pop("META_GRAPH_ACCESS_TOKEN", None)
+        os.environ["META_GRAPH_AUTO_DEMO"] = "1"
+        os.environ["META_GRAPH_AUTO_SYNC"] = "0"
+        with TestClient(app) as client:
+            status = client.get("/api/status").json()
+            self.assertGreaterEqual(status["posts"], 3)
+            self.assertTrue(status["automation"]["bootstrap"]["seeded_demo"])
+            skipped = client.post("/api/automation/sync").json()
+            self.assertEqual(skipped["skipped"], "missing_token")
 
     def test_eligibility_blocks_commercial_use(self) -> None:
         result = evaluate(

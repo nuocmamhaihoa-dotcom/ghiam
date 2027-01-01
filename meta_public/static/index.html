@@ -27,7 +27,7 @@
         <header class="view-head">
           <div>
             <h1>Bài viết Page công khai</h1>
-            <p>Đọc nội dung đã lưu, tìm trong bài và comment, mở từng bài để xem thảo luận.</p>
+            <p>Danh sách tự làm mới. Khi đã có token, phần mềm tự đồng bộ Page theo chu kỳ.</p>
           </div>
           <div class="head-actions">
             <button class="ghost" id="exportBtn" type="button">Xuất CSV</button>
@@ -135,9 +135,17 @@
             <div id="doctorOut" class="result"></div>
           </div>
           <div class="card">
+            <h2>Tự động</h2>
+            <label class="check"><input id="autoSyncInput" type="checkbox" /> Tự đồng bộ khi đã có token</label>
+            <label class="field"><span>Chu kỳ đồng bộ (phút)</span><input id="intervalInput" type="number" min="1" max="1440" /></label>
+            <div class="head-actions">
+              <button id="saveAutoBtn" type="button">Lưu tự động</button>
+              <button class="ghost" id="syncNowBtn" type="button">Đồng bộ ngay</button>
+            </div>
+            <div id="autoOut" class="result muted"></div>
             <h2>Dữ liệu mẫu và nhật ký</h2>
-            <p class="muted">Khi chưa có token, nạp dữ liệu mẫu để xem cách phần mềm đọc bài và comment.</p>
-            <button id="demoBtn" type="button">Nạp dữ liệu mẫu</button>
+            <p class="muted">Nếu chưa có token và chưa có bài, phần mềm tự nạp dữ liệu mẫu khi khởi động.</p>
+            <button id="demoBtn" type="button">Nạp lại dữ liệu mẫu</button>
             <div id="runs" class="result"></div>
           </div>
         </div>

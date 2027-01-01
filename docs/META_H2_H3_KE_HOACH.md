@@ -12,10 +12,10 @@ Hồ sơ cá nhân, nhóm kín và feed bạn bè không nằm trong hai hướn
 ## Chạy ngay khi chưa có token
 
 ```bash
-pip install -e .
-fb-poller meta demo
-fb-poller meta serve
+./scripts/start-reader.sh
 ```
+
+Lệnh này tự tạo môi trường nếu chưa có, tự nạp dữ liệu mẫu khi chưa có token, mở giao diện, và tự đồng bộ định kỳ sau khi đã lưu token.
 
 Mở http://127.0.0.1:8091. Giao diện có 4 phần: Đọc bài, Page, Content Library, Cài đặt.
 

@@ -290,6 +290,15 @@ def demo_cmd() -> None:
     _run(_inner())
 
 
+@app.command("start")
+def start_cmd(
+    host: str | None = typer.Option(None, help="Mặc định META_GRAPH_UI_HOST hoặc 127.0.0.1"),
+    port: int | None = typer.Option(None, help="Mặc định META_GRAPH_UI_PORT hoặc 8091"),
+) -> None:
+    """Tự chuẩn bị dữ liệu, bật giao diện và đồng bộ định kỳ nếu đã có token."""
+    serve_cmd(host=host, port=port)
+
+
 @app.command("serve")
 def serve_cmd(
     host: str | None = typer.Option(None, help="Mặc định META_GRAPH_UI_HOST hoặc 127.0.0.1"),
