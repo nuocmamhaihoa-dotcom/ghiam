@@ -103,10 +103,21 @@ fb-poller kpi
 
 Chỉ hạ `HOT_INTERVAL_SEC=30` khi `fb-poller kpi` báo `ready_for_30s=true`.
 
+## Dọn rác khi máy đầy hoặc đơ
+
+Trình duyệt của poller, file tạm và `logs/fb-poller.out` phình lên sẽ làm hết chỗ trống. Khi ổ gần đầy, Chromium và SQLite dễ đứng.
+
+```bash
+./scripts/fb-poller-ctl.sh clean
+fb-poller clean --apply --yes
+```
+
+Lệnh chỉ xoá rác đã biết: file tạm cũ hơn 24 giờ, cache trình duyệt, thùng rác, và log đã xoay cũ hơn 7 ngày. `fb-poller.out` (và log agent/service) không bị xoá vì poller đang ghi; nếu file lớn hơn 128 MB thì chỉ cắt, giữ 8 MB cuối. Cookie, mật khẩu, database, `.env`, URL, proxy, mã nguồn và bộ cài Playwright được giữ.
+
 ## Luồng sử dụng hàng ngày
 
 ```text
-import URL/proxy  →  doctor  →  start  →  status/logs  →  kpi
+import URL/proxy  →  doctor  →  clean (khi ổ đầy)  →  start  →  status/logs  →  kpi
 ```
 
 Log mặc định: `logs/fb-poller.out`  

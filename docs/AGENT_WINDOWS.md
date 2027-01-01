@@ -114,6 +114,17 @@ Chi tiết đầy đủ: [`SERVER_PC.md`](SERVER_PC.md).
 ./scripts/install-server.sh
 ```
 
+## Dọn rác cho PC chạy ổn định
+
+File tạm, cache Chrome/Edge và log poller đầy ổ sẽ làm máy đơ hoặc poller không ghi được DB. Lệnh dưới đây chỉ dọn các chỗ đó. Cookie, mật khẩu, `data\`, `.env` và bộ cài Playwright không bị xoá.
+
+```powershell
+.\pc_agent\windows\Clean-Pc.ps1
+.\pc_agent\windows\Clean-Pc.ps1 -Apply -Yes
+```
+
+Mặc định giữ file tạm mới hơn 24 giờ và log đã xoay mới hơn 7 ngày. `fb-poller.out` không bị xoá. Nếu file đó lớn hơn 128 MB thì chỉ cắt, giữ 8 MB cuối, để poller không bị ngắt.
+
 ## Gỡ agent
 
 ```powershell
@@ -133,6 +144,8 @@ Dữ liệu `data/` được giữ.
 | Log server | `logs\server.out` |
 | PC đã lên server | `GET http://server:8088/v1/agents` |
 | Stats truyền tải | `GET http://server:8088/v1/server/stats` |
+| Dọn rác (xem trước) | `.\pc_agent\windows\Clean-Pc.ps1` |
+| Dọn rác thật | `.\pc_agent\windows\Clean-Pc.ps1 -Apply -Yes` |
 
 ## Nhiều PC
 

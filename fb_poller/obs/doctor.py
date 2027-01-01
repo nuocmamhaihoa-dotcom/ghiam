@@ -9,6 +9,7 @@ from pathlib import Path
 from rich.console import Console
 from rich.table import Table
 
+from fb_poller.cleaner import disk_status, format_bytes, stability_advice
 from fb_poller.config import ROOT, get_settings
 
 console = Console()
@@ -68,9 +69,31 @@ def run_doctor() -> None:
     table.add_row("proxies_static", str(static), f"≥ WORKERS ({settings.workers})")
     table.add_row("proxies_4g", str(g4), "tuỳ chọn")
     table.add_row("DB", settings.database_url, "SQLite 1 máy / Postgres khi 2 PC")
+    disk_warn: str | None = None
+    try:
+        disk = disk_status(ROOT)
+        if disk.level == "ok":
+            hint = "đủ chỗ cho poller và trình duyệt"
+        elif disk.level == "low":
+            hint = "nên chạy fb-poller clean"
+            disk_warn = stability_advice(disk, 0)
+        elif disk.level == "critical":
+            hint = "sắp đầy — fb-poller clean --apply --yes"
+            disk_warn = stability_advice(disk, 0)
+        else:
+            hint = "xem fb-poller clean"
+        table.add_row(
+            "Ổ đĩa trống",
+            f"{format_bytes(disk.free)} ({disk.free_ratio * 100:.0f}%)",
+            hint,
+        )
+    except OSError:
+        table.add_row("Ổ đĩa trống", "không đọc được", "kiểm tra quyền đọc ổ đĩa")
     console.print(table)
 
     warns: list[str] = []
+    if disk_warn:
+        warns.append(disk_warn)
     if settings.workers > suggested + 2:
         warns.append(f"WORKERS={settings.workers} cao hơn gợi ý {suggested} — dễ timeout/CPU full.")
     if posts == 0:
