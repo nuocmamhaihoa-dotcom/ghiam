@@ -28,7 +28,35 @@ from starlette.formparsers import MultiPartException
 from starlette.middleware.base import BaseHTTPMiddleware
 
 from control_plane import db
-from control_plane.delivery import DANHBA_NAME, PACKAGE_NAME, ensure_danhba_package, ensure_package
+from control_plane.delivery import (
+    DANHBA_NAME,
+    GITHUB_PC_ARCHIVE,
+    GITHUB_PC_EXE,
+    GITHUB_PC_EXE_RAW,
+    GITHUB_PC_EXE_VERSIONED,
+    GITHUB_PC_HTML,
+    GITHUB_PC_RAW,
+    GITHUB_PC_ZIP,
+    GITHUB_PC_ZIP_VERSIONED,
+    HUB_PC_EXE,
+    HUB_PC_PAGE,
+    HUB_PC_ZIP,
+    HUB_PC_ZIP_VI,
+    PACKAGE_NAME,
+    PC_EXE_NAME,
+    PC_EXE_PATH,
+    PC_EXE_PATH_VI,
+    PC_NAME,
+    PC_PAGE,
+    PC_PATH,
+    PC_PATH_VI,
+    ensure_danhba_package,
+    ensure_package,
+    ensure_pc_installer,
+    ensure_pc_package,
+    pc_download_filename,
+    pc_setup_filename,
+)
 from control_plane.people import apply_novel, complete_rows
 from control_plane.version import DANHBA_BUILD, IPHONE_BUILD
 from control_plane.recordings import (
@@ -43,8 +71,12 @@ from control_plane.recordings import (
     script_lines,
     steps_to_events,
 )
-from control_plane.settings import ROOT, settings
+from control_plane.call_api import router as call_router
+from control_plane.desk_api import router as desk_router
+from control_plane.call_store import init_db as init_call_db
 from control_plane.customer_api import router as customer_router
+from control_plane.pc_software import read_version, software_jobs
+from control_plane.settings import ROOT, settings
 from control_plane.video_api import router as video_router
 from control_plane.video_store import init_db as init_video_db
 from control_plane.video_store import merge_close_results
@@ -60,6 +92,8 @@ app = FastAPI(
 )
 app.include_router(video_router)
 app.include_router(customer_router)
+app.include_router(call_router)
+app.include_router(desk_router)
 app.add_middleware(GZipMiddleware, minimum_size=500)
 app.add_middleware(
     CORSMiddleware,
@@ -127,6 +161,7 @@ async def _startup() -> None:
     settings.cleanup_import_temps()
     db.init_db(settings.db_path)
     init_video_db(settings.video_db_path)
+    init_call_db(settings.call_db_path)
     merge_close_results(settings.video_db_path)
     # Import proxy list into DB immediately; live/die loop runs in background
     from control_plane.proxy_check import load_proxy_lines, start_background_checker
@@ -202,8 +237,14 @@ def health() -> dict[str, Any]:
         "danhba": "/danhba/",
         "delivery": "/tai",
         "customers": "/",
-        "customersAlias": "/khach",
+        "customersLegacy": "/khach",
         "videos": "/video",
+        "callsLegacy": "/goi",
+        "softwareVersion": read_version(),
+        "pcSoftware": "/v1/pc/software",
+        "pcDownload": PC_PATH,
+        "pcDownloadExe": PC_EXE_PATH,
+        "pcDownloadPage": PC_PAGE,
     }
 
 
@@ -226,10 +267,65 @@ def _html(name: str) -> HTMLResponse:
     return HTMLResponse(text, headers=headers)
 
 
+@app.get("/v1/pc/software")
+def pc_software_info() -> dict[str, Any]:
+    """Mô tả phần mềm PC một cửa: mở là tự chạy, nút cập nhật bản mới."""
+    version = read_version()
+    body: dict[str, Any] = {
+        "ok": True,
+        "name": "Phần mềm PC ghi âm — chốt đơn",
+        "launcher": "MO-PHAN-MEM-PC.bat",
+        "script": "pc_agent/windows/Start-CallDesk.ps1",
+        "url": "http://127.0.0.1:8103/",
+        "version": version,
+        "jobs": software_jobs(),
+        "oneClick": True,
+        "autoOnOpen": True,
+        "autoDownload": True,
+        "labUrl": "http://127.0.0.1:8103/#lab",
+        "downloadPath": PC_PATH,
+        "downloadPathVi": PC_PATH_VI,
+        "downloadPage": PC_PAGE,
+        "downloadName": pc_download_filename(version),
+        "downloadExe": PC_EXE_PATH,
+        "downloadExeVi": PC_EXE_PATH_VI,
+        "downloadExeName": pc_setup_filename(version),
+        "githubZip": GITHUB_PC_ZIP,
+        "githubZipVersioned": GITHUB_PC_ZIP_VERSIONED,
+        "githubRaw": GITHUB_PC_RAW,
+        "githubArchive": GITHUB_PC_ARCHIVE,
+        "githubHtml": GITHUB_PC_HTML,
+        "githubExe": GITHUB_PC_EXE,
+        "githubExeVersioned": GITHUB_PC_EXE_VERSIONED,
+        "githubExeRaw": GITHUB_PC_EXE_RAW,
+        "hubZip": HUB_PC_ZIP,
+        "hubExe": HUB_PC_EXE,
+        "hubZipVi": HUB_PC_ZIP_VI,
+        "hubPage": HUB_PC_PAGE,
+    }
+    pkg = ensure_pc_package(ROOT, settings.data_dir)
+    if pkg.is_file():
+        body["package"] = {
+            "name": pc_download_filename(version),
+            "bytes": pkg.stat().st_size,
+            "sha256": _sha256(pkg),
+            "path": PC_PATH,
+        }
+    setup = ensure_pc_installer(ROOT, settings.data_dir)
+    if setup is not None and setup.is_file():
+        body["installer"] = {
+            "name": pc_setup_filename(version),
+            "bytes": setup.stat().st_size,
+            "sha256": _sha256(setup),
+            "path": PC_EXE_PATH,
+        }
+    return body
+
+
 @app.get("/", response_class=HTMLResponse)
 def dashboard() -> HTMLResponse:
-    """Trang chính: nạp khách bằng Excel, tra cứu theo số điện thoại."""
-    return _html("khach.html")
+    """Bàn gọi chốt đơn: dán bảng khách và thử gọi AI."""
+    return _html("ban.html")
 
 
 @app.get("/video", response_class=HTMLResponse)
@@ -250,10 +346,15 @@ def iphone_app() -> HTMLResponse:
     return _html("iphone.html")
 
 
-@app.get("/khach", response_class=HTMLResponse)
-def customer_book() -> HTMLResponse:
-    """Kho khách: nạp Excel, hỏi cột, gộp khách trùng."""
-    return _html("khach.html")
+@app.get("/khach", response_class=RedirectResponse)
+def customer_book() -> RedirectResponse:
+    """Chuyển về bàn gọi đơn giản."""
+    return RedirectResponse("/", status_code=302)
+
+
+@app.get("/goi", response_class=RedirectResponse)
+def call_desk() -> RedirectResponse:
+    return RedirectResponse("/", status_code=302)
 
 
 @app.get("/tai", response_class=HTMLResponse)
@@ -286,6 +387,23 @@ def delivery_info() -> dict[str, Any]:
             "sha256": _sha256(danhba),
             "path": "/tai/danhba.zip",
         }
+    pc_pkg = ensure_pc_package(ROOT, settings.data_dir)
+    if pc_pkg.is_file():
+        version = read_version()
+        body["pcSoftware"] = {
+            "name": pc_download_filename(version),
+            "bytes": pc_pkg.stat().st_size,
+            "sha256": _sha256(pc_pkg),
+            "path": PC_PATH,
+            "page": PC_PAGE,
+            "launcher": "MO-PHAN-MEM-PC.bat",
+            "githubZip": GITHUB_PC_ZIP,
+            "githubZipVersioned": GITHUB_PC_ZIP_VERSIONED,
+            "githubExe": GITHUB_PC_EXE,
+            "hubZip": HUB_PC_ZIP,
+            "hubExe": HUB_PC_EXE,
+            "exePath": PC_EXE_PATH,
+        }
     return body
 
 
@@ -311,6 +429,40 @@ def danhba_package() -> FileResponse:
         pkg,
         media_type="application/zip",
         filename=pkg.name,
+        headers={"Cache-Control": "no-cache"},
+    )
+
+
+@app.get("/tai-pc", response_class=HTMLResponse)
+def pc_download_page() -> HTMLResponse:
+    """Trang tải bộ cài Windows (.exe) và zip phần mềm PC."""
+    return _html("tai-pc.html")
+
+
+@app.get("/tai/pc.zip")
+@app.get("/tai/phan-mem-pc.zip")
+def pc_software_package() -> FileResponse:
+    pkg = ensure_pc_package(ROOT, settings.data_dir)
+    if not pkg.is_file() or pkg.name != PC_NAME:
+        raise HTTPException(status_code=404, detail="package missing")
+    return FileResponse(
+        pkg,
+        media_type="application/zip",
+        filename=pc_download_filename(read_version()),
+        headers={"Cache-Control": "no-cache"},
+    )
+
+
+@app.get("/tai/pc.exe")
+@app.get("/tai/cai-dat-pc.exe")
+def pc_software_installer() -> FileResponse:
+    pkg = ensure_pc_installer(ROOT, settings.data_dir)
+    if pkg is None or not pkg.is_file() or pkg.name != PC_EXE_NAME:
+        raise HTTPException(status_code=404, detail="installer missing")
+    return FileResponse(
+        pkg,
+        media_type="application/vnd.microsoft.portable-executable",
+        filename=pc_setup_filename(read_version()),
         headers={"Cache-Control": "no-cache"},
     )
 
