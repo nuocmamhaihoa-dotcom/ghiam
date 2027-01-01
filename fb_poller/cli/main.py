@@ -21,8 +21,10 @@ from fb_poller.workers.job_hot import poll_post
 from fb_poller.workers.browser_pool import BrowserPool
 from fb_poller.workers.proxy_manager import ProxyManager, import_proxy_files
 from fb_poller.workers.types import PostJob
+from meta_public.cli import app as meta_app
 
 app = typer.Typer(add_completion=False, no_args_is_help=True)
+app.add_typer(meta_app, name="meta")
 console = Console()
 
 

@@ -8,6 +8,9 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_asyn
 from fb_poller.config import Settings, get_settings
 from fb_poller.storage.models import Base
 
+# Đăng ký bảng Meta (Hướng 2/3) trước create_all
+import meta_public.storage.models as _meta_models  # noqa: F401
+
 _engine = None
 _session_factory: async_sessionmaker[AsyncSession] | None = None
 
