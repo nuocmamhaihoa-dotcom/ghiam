@@ -1,0 +1,17 @@
+[Unit]
+Description=coderd
+After=local-fs.target
+Wants=coderd-worker.service
+
+[Service]
+Type=simple
+User=%CODERD_USER%
+WorkingDirectory=%CODERD_PREFIX%
+EnvironmentFile=%CODERD_PREFIX%/coderd.env
+Environment=PYTHONPATH=%CODERD_PREFIX%
+ExecStart=%CODERD_PREFIX%/.venv/bin/python -m app
+Restart=always
+RestartSec=3
+
+[Install]
+WantedBy=multi-user.target

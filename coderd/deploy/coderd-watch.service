@@ -1,0 +1,9 @@
+[Unit]
+Description=coderd keep independent stack alive
+After=local-fs.target
+
+[Service]
+Type=oneshot
+User=root
+EnvironmentFile=-/opt/coderd/coderd.env
+ExecStart=/bin/sh /opt/coderd/deploy/watch-stack.sh

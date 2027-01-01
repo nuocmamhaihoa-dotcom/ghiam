@@ -1,0 +1,10 @@
+[Unit]
+Description=coderd check for a new version every two minutes
+
+[Timer]
+OnBootSec=40
+OnUnitActiveSec=2min
+AccuracySec=15
+
+[Install]
+WantedBy=timers.target
