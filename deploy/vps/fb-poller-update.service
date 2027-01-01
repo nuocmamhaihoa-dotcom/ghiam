@@ -1,0 +1,12 @@
+[Unit]
+Description=Cập nhật mã fb-poller từ manifest
+After=network-online.target
+
+[Service]
+Type=oneshot
+User=fb-poller
+Group=fb-poller
+WorkingDirectory=/opt/fb-poller
+Environment=HOME=/var/lib/fb-poller
+EnvironmentFile=-/opt/fb-poller/.env
+ExecStart=/opt/fb-poller/.venv/bin/fb-poller self-update --apply

@@ -6,7 +6,8 @@ param(
   [int]$Limit = 10,
   [int]$Workers = 2,
   [switch]$Apply,
-  [switch]$Yes
+  [switch]$Yes,
+  [switch]$WhenLow
 )
 
 $Root = Split-Path -Parent (Split-Path -Parent $MyInvocation.MyCommand.Path)
@@ -74,13 +75,14 @@ switch ($Command) {
     $cleanArgs = @("clean")
     if ($Apply) { $cleanArgs += "--apply" }
     if ($Yes) { $cleanArgs += "--yes" }
+    if ($WhenLow) { $cleanArgs += "--when-low" }
     & $Fb @cleanArgs
   }
   default {
     Write-Host @"
 fb-poller-ctl.ps1 start|stop|restart|status|import|probe|clean
   clean         xem rác, chưa xoá
-  clean -Apply -Yes   dọn thật
+  clean -Apply -Yes -WhenLow   dọn khi ổ đầy
 "@
   }
 }

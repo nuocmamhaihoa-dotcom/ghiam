@@ -1,0 +1,297 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Dọn rác máy</title>
+  <style>
+    :root {
+      --bg: #10141b;
+      --card: #171d27;
+      --line: #2c3848;
+      --text: #e7edf5;
+      --muted: #8b9bb0;
+      --accent: #4aa3f0;
+      --ink: #041018;
+      --ok: #3dcc8e;
+      --warn: #e6b84d;
+      --bad: #f07178;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      min-height: 100vh;
+      display: grid;
+      place-items: center;
+      font: 18px/1.45 "Segoe UI", system-ui, sans-serif;
+      color: var(--text);
+      background: var(--bg);
+    }
+    main { width: min(420px, calc(100% - 2rem)); }
+    h1 { margin: 0 0 0.4rem; font-size: 1.7rem; text-align: center; }
+    p { margin: 0.35rem 0; text-align: center; }
+    .muted { color: var(--muted); }
+    .card {
+      background: var(--card);
+      border: 1px solid var(--line);
+      border-radius: 18px;
+      padding: 1.2rem;
+      margin-top: 1rem;
+    }
+    label { display: block; margin-bottom: 0.4rem; }
+    input[type="password"] {
+      width: 100%;
+      font: inherit;
+      color: var(--text);
+      background: #1e2633;
+      border: 1px solid var(--line);
+      border-radius: 12px;
+      min-height: 48px;
+      padding: 0.4rem 0.8rem;
+    }
+    button {
+      width: 100%;
+      margin-top: 0.8rem;
+      font: inherit;
+      font-weight: 700;
+      min-height: 52px;
+      border: 0;
+      border-radius: 12px;
+      background: var(--accent);
+      color: var(--ink);
+      cursor: pointer;
+    }
+    .switch {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 1rem;
+    }
+    .switch input { position: absolute; opacity: 0; width: 1px; height: 1px; }
+    .knob {
+      width: 84px;
+      height: 48px;
+      border-radius: 999px;
+      background: #2c3848;
+      position: relative;
+      flex: none;
+    }
+    .knob::after {
+      content: "";
+      position: absolute;
+      top: 4px;
+      left: 4px;
+      width: 40px;
+      height: 40px;
+      border-radius: 50%;
+      background: white;
+      transition: transform 0.15s ease;
+    }
+    .switch input:checked + .knob { background: var(--ok); }
+    .switch input:checked + .knob::after { transform: translateX(36px); }
+    .switch input:focus-visible + .knob { outline: 2px solid var(--accent); }
+    .name { font-size: 1.25rem; font-weight: 700; }
+    .warn { color: var(--warn); }
+    [hidden] { display: none !important; }
+  </style>
+</head>
+<body>
+  <main>
+    <section id="app">
+      <h1>Dọn rác máy</h1>
+      <p id="disk" class="muted">…</p>
+      <div class="card">
+        <label class="switch">
+          <span>
+            <span class="name" id="state-name">Đang tắt</span>
+            <span class="muted" id="state-help">Bật để dọn và giữ máy chạy đều.</span>
+          </span>
+          <input id="power" type="checkbox" />
+          <span class="knob"></span>
+        </label>
+      </div>
+      <p id="result"></p>
+      <p id="extra" class="muted"></p>
+    </section>
+
+    <section>
+      <h2>Bài viết</h2>
+      <div class="card">
+        <label for="post-url">Liên kết Facebook</label>
+        <input id="post-url" type="url" placeholder="https://www.facebook.com/..." />
+        <button id="add-post" type="button">Thêm</button>
+        <p id="posts"></p>
+      </div>
+    </section>
+
+    <section>
+      <h2>Kho hoàn tác</h2>
+      <div class="card">
+        <p id="quarantine" class="muted">Chưa tải.</p>
+      </div>
+    </section>
+
+    <section>
+      <h2>Poller</h2>
+      <div class="card">
+        <button id="poller-start" type="button">Bật quét</button>
+        <button id="poller-stop" type="button">Tắt quét</button>
+        <p id="fleet" class="muted"></p>
+      </div>
+    </section>
+  </main>
+  <script>
+    const power = document.querySelector("#power");
+
+    function bytes(size) {
+      let value = Math.max(0, Number(size) || 0);
+      for (const unit of ["B", "KB", "MB", "GB"]) {
+        if (value < 1024 || unit === "GB") {
+          return unit === "B" ? `${Math.round(value)} B` : `${value.toFixed(1)} ${unit}`;
+        }
+        value /= 1024;
+      }
+      return `${size} B`;
+    }
+
+    async function api(path, body) {
+      const response = await fetch(path, {
+        method: body ? "POST" : "GET",
+        headers: body ? { "Content-Type": "application/json" } : {},
+        body: body ? JSON.stringify(body) : undefined,
+      });
+      const data = await response.json().catch(() => ({}));
+      if (!response.ok) throw new Error(data.error || "Không làm được");
+      return data;
+    }
+
+    function show(data) {
+      power.checked = !!data.on;
+      document.querySelector("#state-name").textContent = data.on ? "Đang bật" : "Đang tắt";
+      document.querySelector("#state-help").textContent = data.on
+        ? "Mỗi giờ dọn và giữ tốc độ máy."
+        : "Bật để dọn và giữ máy chạy đều.";
+      const free = data.free == null ? "Không đọc được ổ" : `${bytes(data.free)} trống · ${data.level_label || ""}`;
+      document.querySelector("#disk").textContent = free;
+      const machine = data.machine || {};
+      const chrome = machine.chrome_bytes == null ? "" : ` · Chrome ${bytes(machine.chrome_bytes)} (${machine.chrome_processes || 0} process)`;
+      const interval = data.hot_interval ? ` · Hot ${data.hot_interval}s` : "";
+      const alert = data.alert ? ` ${data.alert}` : "";
+      document.querySelector("#extra").textContent = `Poller: ${data.poller || "unknown"}${interval}${chrome}.${alert}`;
+      const last = data.last;
+      const result = document.querySelector("#result");
+      if (!last) {
+        result.textContent = data.on ? "Đang dọn mọi nhóm, database, cache gói và journal." : "";
+        return;
+      }
+      const speed = last.speed_note ? ` ${last.speed_note}` : "";
+      result.textContent = data.on
+        ? `Đã dọn: xoá ${last.deleted_files || 0}, cách ly ${last.quarantined_files || 0}, cắt log ${last.trimmed_files || 0}, thu ${last.vacuumed || 0} database, giải phóng ${bytes((last.bytes_freed || 0) + (last.system_freed || 0))}.${speed}`
+        : `Đã tắt.${speed}`;
+    }
+
+    async function load() {
+      show(await api("api/state"));
+    }
+
+    power.addEventListener("change", async () => {
+      const want = power.checked;
+      if (want && !window.confirm("Bật sẽ dọn máy ngay và lặp mỗi giờ. Tiếp tục?")) {
+        power.checked = false;
+        return;
+      }
+      power.disabled = true;
+      try {
+        show(await api("api/state", { on: want, confirm: true }));
+      } catch (error) {
+        power.checked = !want;
+        document.querySelector("#result").textContent = error.message;
+      } finally {
+        power.disabled = false;
+      }
+    });
+
+    async function refreshPosts() {
+      const data = await api("api/posts");
+      const box = document.querySelector("#posts");
+      box.replaceChildren();
+      for (const post of data.posts || []) {
+        const line = document.createElement("p");
+        line.textContent = `#${post.id} ${post.tier} ${post.status} ${post.url}`;
+        const pause = document.createElement("button");
+        pause.type = "button";
+        pause.textContent = post.status === "paused" ? "Quét lại" : "Tạm dừng";
+        pause.addEventListener("click", async () => {
+          await api("api/posts/pause", { id: post.id, paused: post.status !== "paused" });
+          await refreshPosts();
+        });
+        const remove = document.createElement("button");
+        remove.type = "button";
+        remove.textContent = "Gỡ";
+        remove.addEventListener("click", async () => {
+          await api("api/posts/remove", { id: post.id });
+          await refreshPosts();
+        });
+        const show = document.createElement("button");
+        show.type = "button";
+        show.textContent = "Comment";
+        show.addEventListener("click", async () => {
+          const comments = await api(`api/comments?post=${post.id}`);
+          line.textContent += ` (${(comments.comments || []).length} comment)`;
+        });
+        line.append(pause, remove, show);
+        box.append(line);
+      }
+    }
+
+    async function refreshQuarantine() {
+      const data = await api("api/quarantine");
+      const box = document.querySelector("#quarantine");
+      box.replaceChildren();
+      const items = data.items || [];
+      if (!items.length) {
+        box.textContent = "Kho trống.";
+        return;
+      }
+      for (const item of items) {
+        const line = document.createElement("p");
+        line.textContent = `${item.name} · ${bytes(item.size)}`;
+        const button = document.createElement("button");
+        button.type = "button";
+        button.textContent = "Trả lại";
+        button.addEventListener("click", async () => {
+          await api("api/quarantine/restore", { id: item.id });
+          await refreshQuarantine();
+        });
+        line.append(button);
+        box.append(line);
+      }
+    }
+
+    document.querySelector("#add-post").addEventListener("click", async () => {
+      try {
+        await api("api/posts", { url: document.querySelector("#post-url").value });
+        document.querySelector("#post-url").value = "";
+        await refreshPosts();
+      } catch (error) {
+        document.querySelector("#posts").textContent = error.message;
+      }
+    });
+
+    document.querySelector("#poller-start").addEventListener("click", async () => {
+      if (!window.confirm("Bật trình quét comment?")) return;
+      document.querySelector("#fleet").textContent = (await api("api/poller", { action: "start" })).state;
+    });
+    document.querySelector("#poller-stop").addEventListener("click", async () => {
+      document.querySelector("#fleet").textContent = (await api("api/poller", { action: "stop" })).state;
+    });
+
+    load().then(async () => {
+      await refreshPosts();
+      await refreshQuarantine();
+    }).catch((error) => {
+      document.querySelector("#result").textContent = error.message;
+    });
+  </script>
+</body>
+</html>

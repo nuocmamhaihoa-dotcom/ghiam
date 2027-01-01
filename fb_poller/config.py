@@ -35,6 +35,8 @@ class Settings(BaseSettings):
     hot_job_timeout_ms: int = Field(default=7000, alias="HOT_JOB_TIMEOUT_MS")
     hot_max_comments_page: int = Field(default=20, alias="HOT_MAX_COMMENTS_PAGE")
     browser_restart_every_jobs: int = Field(default=80, alias="BROWSER_RESTART_EVERY_JOBS")
+    browser_max_age_sec: int = Field(default=900, alias="BROWSER_MAX_AGE_SEC")
+    browser_rss_limit_mb: int = Field(default=0, alias="BROWSER_RSS_LIMIT_MB")
     headless: bool = Field(default=True, alias="HEADLESS")
     navigation_timeout_ms: int = Field(default=15000, alias="NAVIGATION_TIMEOUT_MS")
 

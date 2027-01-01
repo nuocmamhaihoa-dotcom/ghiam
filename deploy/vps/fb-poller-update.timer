@@ -1,0 +1,10 @@
+[Unit]
+Description=Kiểm tra bản fb-poller mỗi ngày
+
+[Timer]
+OnCalendar=daily
+Persistent=true
+Unit=fb-poller-update.service
+
+[Install]
+WantedBy=timers.target

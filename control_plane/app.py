@@ -169,6 +169,12 @@ class HeartbeatBody(BaseModel):
     comments_local: int | None = None
     ts: str | None = None
     link_speed_mbps: float | None = None
+    workers: int | None = None
+    ceiling: int | None = None
+    hot_interval_sec: int | None = None
+    chrome_processes: int | None = None
+    chrome_bytes: int | None = None
+    proxies_resting: int | None = None
 
 
 class CommentItem(BaseModel):

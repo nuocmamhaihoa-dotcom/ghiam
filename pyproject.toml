@@ -41,3 +41,4 @@ include = ["fb_poller*", "control_plane*", "meta_public*"]
 
 [tool.setuptools.package-data]
 control_plane = ["static/*"]
+fb_poller = ["clean_page.html"]

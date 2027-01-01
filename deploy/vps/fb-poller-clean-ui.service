@@ -1,0 +1,15 @@
+[Unit]
+Description=Giao diện dọn rác fb-poller
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=root
+WorkingDirectory=/opt/fb-poller
+ExecStart=/opt/fb-poller/.venv/bin/python -m fb_poller.clean_ui --host 127.0.0.1 --port 8091
+Restart=always
+RestartSec=3
+
+[Install]
+WantedBy=multi-user.target
