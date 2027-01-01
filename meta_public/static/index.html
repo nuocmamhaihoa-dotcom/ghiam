@@ -1,0 +1,253 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Đọc bài Page công khai</title>
+  <style>
+    :root {
+      --bg: #10141b;
+      --card: #171d27;
+      --line: #2c3848;
+      --text: #e7edf5;
+      --muted: #8b9bb0;
+      --accent: #4aa3f0;
+      --ok: #3dcc8e;
+      --bad: #f07178;
+      --font: "Segoe UI", system-ui, sans-serif;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      font-family: var(--font);
+      background: var(--bg);
+      color: var(--text);
+      font-size: 15px;
+      line-height: 1.45;
+    }
+    header, main { max-width: 1100px; margin: 0 auto; padding: 1rem; }
+    header { display: flex; flex-wrap: wrap; gap: 0.75rem; justify-content: space-between; align-items: end; }
+    h1 { margin: 0; font-size: 1.25rem; }
+    .sub, .muted { color: var(--muted); }
+    .stats { display: flex; gap: 0.75rem; flex-wrap: wrap; }
+    .pill {
+      background: var(--card);
+      border: 1px solid var(--line);
+      border-radius: 999px;
+      padding: 0.25rem 0.7rem;
+    }
+    .layout { display: grid; grid-template-columns: 240px 1fr; gap: 1rem; }
+    @media (max-width: 800px) { .layout { grid-template-columns: 1fr; } }
+    .card {
+      background: var(--card);
+      border: 1px solid var(--line);
+      border-radius: 12px;
+      padding: 0.8rem;
+    }
+    button, input {
+      font: inherit;
+      color: var(--text);
+      background: #1e2633;
+      border: 1px solid var(--line);
+      border-radius: 8px;
+      padding: 0.45rem 0.65rem;
+    }
+    button { background: var(--accent); color: #041018; font-weight: 650; cursor: pointer; border: 0; }
+    button.ghost { background: transparent; color: var(--text); border: 1px solid var(--line); }
+    .page-btn, .post {
+      display: block;
+      width: 100%;
+      text-align: left;
+      background: transparent;
+      color: var(--text);
+      border: 0;
+      border-bottom: 1px solid var(--line);
+      border-radius: 0;
+      padding: 0.65rem 0.2rem;
+      cursor: pointer;
+      font-weight: 500;
+    }
+    .page-btn.active { color: var(--accent); }
+    .toolbar { display: flex; gap: 0.5rem; margin-bottom: 0.75rem; }
+    .toolbar input { flex: 1; }
+    .post h2 { margin: 0 0 0.25rem; font-size: 0.95rem; font-weight: 650; }
+    .post p { margin: 0.2rem 0; white-space: pre-wrap; }
+    .detail { margin-top: 1rem; }
+    .comment { border-top: 1px solid var(--line); padding: 0.55rem 0; }
+    .comment.reply { margin-left: 1rem; }
+    .error { color: var(--bad); }
+    .ok { color: var(--ok); }
+    a { color: var(--accent); }
+  </style>
+</head>
+<body>
+  <header>
+    <div>
+      <h1>Bài viết Page công khai</h1>
+      <p class="sub">Graph API lưu bài và comment. Content Library chỉ hiện kế hoạch truy vấn.</p>
+    </div>
+    <div class="stats" id="stats"></div>
+  </header>
+  <main class="layout">
+    <aside class="card">
+      <div class="toolbar">
+        <button id="syncBtn" type="button">Đồng bộ</button>
+      </div>
+      <div id="pages"></div>
+    </aside>
+    <section>
+      <div class="card">
+        <div class="toolbar">
+          <input id="q" placeholder="Tìm trong nội dung bài đã lưu" />
+          <button class="ghost" id="searchBtn" type="button">Tìm</button>
+        </div>
+        <div id="posts"></div>
+      </div>
+      <div class="card detail" id="detail" hidden></div>
+      <div class="card detail">
+        <strong>Content Library</strong>
+        <p class="muted">Các truy vấn đã lập để chạy trong Meta SRE. Không tải nội dung raw về máy này.</p>
+        <div id="jobs"></div>
+      </div>
+    </section>
+  </main>
+  <script>
+    const state = { pageId: null };
+    const token = localStorage.getItem("metaUiToken") || "";
+
+    async function api(path, options = {}) {
+      const headers = Object.assign({}, options.headers || {});
+      if (token) headers["X-Meta-Token"] = token;
+      const res = await fetch(path, Object.assign({}, options, { headers }));
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(data.detail || res.statusText);
+      return data;
+    }
+
+    function fmt(value) {
+      if (!value) return "";
+      const d = new Date(value);
+      return Number.isNaN(d.getTime()) ? value : d.toLocaleString("vi-VN");
+    }
+
+    async function loadStatus() {
+      const s = await api("/api/status");
+      document.getElementById("stats").innerHTML = [
+        `<span class="pill">${s.pages} Page</span>`,
+        `<span class="pill">${s.posts} bài</span>`,
+        `<span class="pill">${s.comments} comment</span>`,
+        `<span class="pill ${s.token_configured ? "ok" : "muted"}">${s.token_configured ? "Đã có token" : "Chế độ dữ liệu đã lưu"}</span>`
+      ].join("");
+    }
+
+    async function loadPages() {
+      const payload = await api("/api/pages");
+      const box = document.getElementById("pages");
+      const all = `<button class="page-btn ${state.pageId ? "" : "active"}" data-id="">Tất cả Page</button>`;
+      box.innerHTML = all + payload.data.map(p => `
+        <button class="page-btn ${state.pageId === (p.graph_id || p.page_id) || state.pageId === p.page_id ? "active" : ""}" data-id="${p.graph_id || p.page_id}">
+          ${p.name}<div class="muted">${p.post_count} bài${p.last_error ? " · lỗi sync" : ""}</div>
+        </button>
+      `).join("");
+      box.querySelectorAll(".page-btn").forEach(btn => {
+        btn.addEventListener("click", () => {
+          state.pageId = btn.dataset.id || null;
+          loadPages();
+          loadPosts();
+        });
+      });
+    }
+
+    async function loadPosts() {
+      const params = new URLSearchParams();
+      if (state.pageId) params.set("page_id", state.pageId);
+      const q = document.getElementById("q").value.trim();
+      if (q) params.set("q", q);
+      const payload = await api("/api/posts?" + params.toString());
+      const box = document.getElementById("posts");
+      if (!payload.data.length) {
+        box.innerHTML = `<p class="muted">Chưa có bài. Chạy demo hoặc đồng bộ Graph API.</p>`;
+        return;
+      }
+      box.innerHTML = payload.data.map(post => `
+        <button class="post" data-id="${post.id}">
+          <h2>${fmt(post.created_time)}</h2>
+          <p>${escapeHtml(post.message || "(không có chữ)")}</p>
+          <div class="muted">${post.reaction_count ?? 0} cảm xúc · ${post.comment_count ?? 0} comment · ${post.share_count ?? 0} chia sẻ</div>
+        </button>
+      `).join("");
+      box.querySelectorAll(".post").forEach(btn => {
+        btn.addEventListener("click", () => openPost(btn.dataset.id));
+      });
+    }
+
+    async function openPost(id) {
+      const post = await api("/api/posts/" + encodeURIComponent(id));
+      const detail = document.getElementById("detail");
+      detail.hidden = false;
+      detail.innerHTML = `
+        <div class="muted">${fmt(post.created_time)} · ${post.page_id}</div>
+        <p>${escapeHtml(post.message || "")}</p>
+        ${post.permalink_url ? `<p><a href="${post.permalink_url}" target="_blank" rel="noreferrer">Mở permalink</a></p>` : ""}
+        <h3>Comment công khai</h3>
+        ${post.comments.length ? post.comments.map(c => `
+          <div class="comment ${c.parent_id ? "reply" : ""}">
+            <div>${escapeHtml(c.message)}</div>
+            <div class="muted">${fmt(c.created_time)} · ${c.like_count ?? 0} thích</div>
+          </div>
+        `).join("") : `<p class="muted">Chưa có comment được lưu.</p>`}
+      `;
+    }
+
+    async function loadJobs() {
+      const payload = await api("/api/cl/jobs");
+      const box = document.getElementById("jobs");
+      if (!payload.data.length) {
+        box.innerHTML = `<p class="muted">Chưa có truy vấn. Dùng lệnh fb-poller meta cl-plan.</p>`;
+        return;
+      }
+      box.innerHTML = payload.data.map(job => `
+        <div class="comment">
+          <div>${escapeHtml(job.query)}</div>
+          <div class="muted">${job.status}${job.result_count != null ? " · " + job.result_count + " kết quả tổng hợp" : ""}</div>
+        </div>
+      `).join("");
+    }
+
+    function escapeHtml(text) {
+      return String(text)
+        .replaceAll("&", "&amp;")
+        .replaceAll("<", "&lt;")
+        .replaceAll(">", "&gt;");
+    }
+
+    document.getElementById("searchBtn").addEventListener("click", () => loadPosts().catch(showError));
+    document.getElementById("q").addEventListener("keydown", (ev) => {
+      if (ev.key === "Enter") loadPosts().catch(showError);
+    });
+    document.getElementById("syncBtn").addEventListener("click", async () => {
+      try {
+        await api("/api/sync", { method: "POST" });
+        await refresh();
+      } catch (err) {
+        showError(err);
+      }
+    });
+
+    function showError(err) {
+      const detail = document.getElementById("detail");
+      detail.hidden = false;
+      detail.innerHTML = `<p class="error">${escapeHtml(err.message || err)}</p>`;
+    }
+
+    async function refresh() {
+      await loadStatus();
+      await loadPages();
+      await loadPosts();
+      await loadJobs();
+    }
+
+    refresh().catch(showError);
+  </script>
+</body>
+</html>

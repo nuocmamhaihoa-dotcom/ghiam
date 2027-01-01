@@ -2,14 +2,13 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from pydantic import Field
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 from fb_poller.config import ROOT
 
 
 class MetaGraphSettings(BaseSettings):
-    """Hướng 2 — Page Public Content Access qua Graph API."""
+    """Hướng 2 — Graph API cho Page công khai (PPCA hoặc Page bạn quản lý)."""
 
     model_config = SettingsConfigDict(
         env_file=str(ROOT / ".env"),
@@ -18,23 +17,48 @@ class MetaGraphSettings(BaseSettings):
         extra="ignore",
     )
 
-    api_version: str = Field(default="v21.0", alias="API_VERSION")
-    access_token: str = Field(default="", alias="ACCESS_TOKEN")
-    app_id: str = Field(default="", alias="APP_ID")
-    app_secret: str = Field(default="", alias="APP_SECRET")
+    api_version: str = "v27.0"
+    access_token: str = ""
+    app_id: str = ""
+    app_secret: str = ""
 
-    # Rate limit / retry
-    max_retries: int = Field(default=5, alias="MAX_RETRIES")
-    backoff_base_sec: float = Field(default=2.0, alias="BACKOFF_BASE_SEC")
-    request_timeout_sec: float = Field(default=60.0, alias="REQUEST_TIMEOUT_SEC")
+    max_retries: int = 5
+    backoff_base_sec: float = 2.0
+    request_timeout_sec: float = 60.0
 
-    pages_file: Path = Field(default=ROOT / "data" / "meta_pages.txt", alias="PAGES_FILE")
-    default_post_limit: int = Field(default=100, alias="DEFAULT_POST_LIMIT")
-    max_posts_per_page_per_run: int = Field(default=500, alias="MAX_POSTS_PER_PAGE_PER_RUN")
+    pages_file: Path = ROOT / "data" / "meta_pages.txt"
+    default_post_limit: int = 100
+    max_posts_per_page_per_run: int = 500
+    incremental_post_limit: int = 100
+    max_comments_per_post: int = 200
+    comment_posts_per_sync: int = 25
+
+    ui_host: str = "127.0.0.1"
+    ui_port: int = 8091
+    ui_token: str = ""
+
+    @property
+    def resolved_token(self) -> str:
+        token = (self.access_token or "").strip()
+        if token:
+            return token
+        app_id = (self.app_id or "").strip()
+        secret = (self.app_secret or "").strip()
+        if app_id and secret:
+            return f"{app_id}|{secret}"
+        return ""
+
+    @property
+    def app_token(self) -> str:
+        app_id = (self.app_id or "").strip()
+        secret = (self.app_secret or "").strip()
+        if app_id and secret:
+            return f"{app_id}|{secret}"
+        return ""
 
 
 class ContentLibrarySettings(BaseSettings):
-    """Hướng 3 — chỉ chạy trong Meta Secure Research Environment (SRE)."""
+    """Hướng 3 — lập kế hoạch local; truy vấn thật chỉ chạy trong Meta SRE."""
 
     model_config = SettingsConfigDict(
         env_file=str(ROOT / ".env"),
@@ -43,11 +67,10 @@ class ContentLibrarySettings(BaseSettings):
         extra="ignore",
     )
 
-    # Trong SRE, client do Meta cấp — biến tên gợi ý theo tài liệu nội bộ SRE
-    environment: str = Field(default="sre", alias="ENVIRONMENT")
-    api_base: str = Field(default="", alias="API_BASE")
-    export_dir: Path = Field(default=ROOT / "data" / "content_library_exports", alias="EXPORT_DIR")
-    max_results_per_query: int = Field(default=100_000, alias="MAX_RESULTS_PER_QUERY")
+    environment: str = "sre"
+    export_dir: Path = ROOT / "data" / "content_library_exports"
+    max_results_per_query: int = 100_000
+    search_path: str = "facebook/posts/preview"
 
 
 def get_graph_settings() -> MetaGraphSettings:

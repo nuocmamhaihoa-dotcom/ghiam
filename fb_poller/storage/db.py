@@ -32,6 +32,9 @@ async def init_db(settings: Settings | None = None) -> None:
     _session_factory = async_sessionmaker(_engine, expire_on_commit=False)
     async with _engine.begin() as conn:
         await conn.run_sync(Base.metadata.create_all)
+        from meta_public.storage.schema import ensure_meta_schema
+
+        await ensure_meta_schema(conn)
 
 
 def get_session_factory() -> async_sessionmaker[AsyncSession]:

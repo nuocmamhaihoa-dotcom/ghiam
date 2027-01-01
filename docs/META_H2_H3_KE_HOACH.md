@@ -1,212 +1,148 @@
-# Kế hoạch triển khai Meta Hướng 2 & 3 (khả thi)
+# Đọc bài Page công khai: Hướng 2 và Hướng 3
 
-Tài liệu này bổ sung **PA1 browser** (comment trên URL bài viết) bằng hai kênh **chính thức** của Meta.
+Phần mềm đọc **bài viết và comment công khai của Facebook Page** bằng API chính thức của Meta.
 
-| Hướng | Công nghệ | Chạy ở đâu | Output trong repo |
-|-------|-----------|------------|-------------------|
-| **H2** | Graph API + **Page Public Content Access (PPCA)** | Server/VPS của bạn | `meta_pages`, `meta_page_posts`, CLI `fb-poller meta` |
-| **H3** | **Content Library API** | **Meta Secure Research Environment (SRE)** only | Query plan + template notebook, **không** export raw |
+| Hướng | Việc phần mềm làm | Điều kiện Meta |
+|---|---|---|
+| **H2 — Graph API** | Đồng bộ bài, nội dung, comment của danh sách Page; xem trên giao diện local | Page bạn quản lý: token Page + `pages_read_engagement`, `pages_read_user_content`. Page bên thứ ba: **Page Public Content Access** + xác minh doanh nghiệp |
+| **H3 — Content Library** | Lập truy vấn, sinh notebook, ghi số liệu tổng hợp | Tổ chức học thuật/phi lợi nhuận, duyệt CASD, phân tích trong **SRE**. Cấm tải raw data ra ngoài |
 
----
+Hồ sơ cá nhân, nhóm kín và feed bạn bè không nằm trong hai hướng này.
 
-## Phase 0 — Chuẩn bị chung (Tuần 1)
-
-### 0.1 Tổ chức & pháp lý
-
-- [ ] Xác nhận use case với Meta ToS (monitor Page công khai / nghiên cứu phi lợi nhuận).
-- [ ] Tạo **Meta Business Portfolio** + verify doanh nghiệp (bắt buộc cho PPCA).
-- [ ] Phân vai: Owner app, System User, người nộp App Review.
-
-### 0.2 Hạ tầng phần mềm (đã scaffold trong repo)
+## Chạy ngay khi chưa có token
 
 ```bash
-cd /path/to/ghiam
 pip install -e .
-cp .env.example .env   # nếu có — hoặc thêm biến dưới đây
-fb-poller init-db
-fb-poller meta init-db
+fb-poller meta demo
+fb-poller meta serve
 ```
 
-Biến môi trường **Hướng 2**:
+Mở http://127.0.0.1:8091 để xem bài và comment mẫu. Dữ liệu này là fixture local, không phải bài Facebook thật.
+
+## Hướng 2 — vận hành với Graph API
+
+### 1. Tạo app và token
+
+1. Tạo Business app tại https://developers.facebook.com/
+2. Với Page bạn quản lý: lấy Page access token, cấp `pages_read_engagement` và `pages_read_user_content`
+3. Với Page bên thứ ba: xác minh doanh nghiệp, nộp App Review cho **Page Public Content Access**
+4. Tạo System User token để giảm rate limit
+5. Trước khi nộp review, gọi thử API ít nhất một lần trên Page mà admin Page cũng có vai trò trên app
+
+Ghi vào `.env`:
 
 ```env
-META_GRAPH_ACCESS_TOKEN=        # System User token (khuyến nghị)
-META_GRAPH_API_VERSION=v21.0
-META_GRAPH_PAGES_FILE=data/meta_pages.txt
+META_GRAPH_ACCESS_TOKEN=
+META_GRAPH_APP_ID=
+META_GRAPH_APP_SECRET=
+META_GRAPH_API_VERSION=v27.0
 ```
 
----
+Nếu chưa có user/system token, phần mềm dùng app token `APP_ID|APP_SECRET`. App token chỉ đủ cho một phần dữ liệu Page công khai không bị hạn chế, và chỉ sau khi PPCA được duyệt.
 
-## Phase 1 — Hướng 2: PPCA + Graph API (Tuần 2–6)
-
-### 1.1 Đăng ký app Meta
-
-1. [developers.facebook.com](https://developers.facebook.com/) → **Create App** → loại **Business**.
-2. Thêm sản phẩm **Facebook Login for Business** (nếu cần OAuth admin) và **Webhooks** (tuỳ chọn).
-3. **App Review** → xin feature **Page Public Content Access (PPCA)**.
-   - Mô tả: đọc `published_posts` của danh sách Page công khai; không lưu PII người dùng.
-   - Screencast: dashboard nội bộ + `fb-poller meta list-posts`.
-4. **Business verification** hoàn tất trước khi PPCA được duyệt.
-
-### 1.2 Token vận hành (khuyến nghị Meta)
-
-| Bước | Việc cần làm |
-|------|----------------|
-| 1 | Business Settings → **System Users** → tạo system user |
-| 2 | Gán asset App + quyền đọc Page public content |
-| 3 | Generate token → lưu vào secret manager (không commit) |
-| 4 | Rotate token theo lịch; monitor `x-app-usage` |
-
-### 1.3 Luồng đồng bộ (đã code)
-
-```
-data/meta_pages.txt  →  fb-poller meta import-pages
-                      →  fb-poller meta sync-all  (cron mỗi 15–60 phút)
-                      →  SQLite/Postgres meta_page_posts
-```
-
-Lệnh:
+### 2. Đồng bộ và đọc
 
 ```bash
-echo "MetaVietnam" >> data/meta_pages.txt    # username hoặc numeric page id
+fb-poller meta doctor --page YOUR_PAGE
 fb-poller meta import-pages data/meta_pages.txt
-fb-poller meta sync-page MetaVietnam
-fb-poller meta list-posts --limit 10
+fb-poller meta sync-all
+fb-poller meta list-posts --limit 20
+fb-poller meta show-post PAGEID_POSTID
+fb-poller meta serve
+fb-poller meta watch --interval-sec 900
 ```
 
-**Giới hạn API (thiết kế sẵn):**
+`data/meta_pages.txt` nhận Page ID, username hoặc URL Page, mỗi dòng một Page.
 
-- `limit` ≤ 100/request; ~600 ranked posts/năm/Page.
-- Backoff khi code `613`, `4`, `17` (đã implement trong `meta_public/graph/rate_limit.py`).
-- Post share từ nguồn không visible → có thể thiếu `message`.
+Lệnh khác:
 
-### 1.4 Tích hợp với PA1 (comment poller)
+- `fb-poller meta search-pages "tu khoa"` — cần PPCA hoặc PPMA
+- `fb-poller meta sync-comments POST_ID`
+- `fb-poller meta export-pa1-urls --out data/posts_from_graph.txt` — chỉ khi vẫn muốn đưa URL sang poller comment PA1
 
-1. Export permalink từ Graph → đưa vào `data/posts.txt`:
+### 3. Giới hạn cần giữ trong vận hành
 
-```sql
--- ví dụ: permalink_url từ meta_page_posts
-SELECT permalink_url FROM meta_page_posts WHERE page_id = '...' ORDER BY created_time DESC LIMIT 50;
-```
+- Mỗi request tối đa 100 bài; Graph thường chỉ trả khoảng 600 bài xếp hạng mỗi năm cho mỗi Page
+- Lần sync sau chỉ lấy 100 bài mới nhất, trừ khi dùng `--full`
+- Comment lấy qua `/{post-id}/comments`. Với PPCA, Meta có thể không trả comment `id`; phần mềm tự tạo khóa ổn định từ nội dung và thời gian
+- Không lưu tên người bình luận
+- Khi gần rate limit, client tự chậm lại và retry các lỗi tạm thời
 
-2. `fb-poller import-urls data/posts.txt` → tier hot/warm như hiện tại.
+### 4. Việc Meta phải duyệt, phần mềm không tự làm được
 
-**Kiến trúc mục tiêu:**
+- Business Verification
+- App Review PPCA, kèm mô tả use case: phân tích và hiển thị bài/comment công khai của Page
+- Ít nhất một lời gọi API thành công trong 30 ngày trước khi nộp
+- Quay video màn hình: `fb-poller meta serve` → chọn Page → mở bài → xem comment
 
-```
-[PPCA Sync] ──► meta_page_posts ──► (filter mới) ──► posts PA1 ──► comment poller
-```
+## Hướng 3 — Content Library
 
-### 1.5 Cron & quan sát
+Content Library tìm bài công khai theo từ khóa trên Page, nhóm công khai, sự kiện và một phần profile đủ điều kiện. Kết quả chỉ được phân tích trong cleanroom.
 
-| Job | Tần suất | Ghi chú |
-|-----|----------|---------|
-| `meta sync-all` | 15–60 phút | Giảm khi gần rate limit |
-| `meta list-posts` | ad-hoc | Debug |
-| Push metrics | optional | Mở rộng `fb_poller/obs/metrics.py` |
-
-Checkpoint: **≥ 5 Page công khai**, sync ổn định 7 ngày, export URL sang PA1.
-
----
-
-## Phase 2 — Hướng 3: Content Library API (Tuần 3–12)
-
-### 2.1 Điều kiện đủ (ngoài code)
-
-- Affiliation **học thuật / phi lợi nhuận** (theo [Transparency Center](https://transparency.meta.com/researchtools/meta-content-library/)).
-- Đơn qua **Research Tools Manager** → review **CASD**.
-- Chấp nhận: **phân tích trong SRE/cleanroom**, **cấm tải raw data** ra ngoài.
-
-### 2.2 Hai luồng song song với H2
-
-| Nhu cầu | Dùng H2 | Dùng H3 |
-|---------|---------|---------|
-| Theo dõi **danh sách Page cố định** | ✅ PPCA | Không cần |
-| Tìm post theo **từ khóa / OR / NOT** toàn archive | Hạn chế | ✅ `search/facebook_posts` |
-| Nghiên cứu thống kê (100k kết quả/query) | Không | ✅ |
-| Vận hành SaaS trên VPS tự host | ✅ | ❌ |
-
-### 2.3 Quy trình làm việc trong SRE
-
-1. Trên máy dev (repo này), soạn truy vấn:
+### 1. Kiểm tra điều kiện
 
 ```bash
-fb-poller meta cl-plan \
-  --q '"điện thoại" & (Samsung | Apple)' \
-  --since 1704067200 \
-  --until 1735689600
+fb-poller meta cl-eligibility \
+  --academic/--no-academic \
+  --public-interest/--no-public-interest \
+  --sre/--no-sre \
+  --no-export/--export \
+  --sanctioned/--no-sanctioned
 ```
 
-→ File `data/content_library_exports/last_query_plan.json` + bản ghi `meta_cl_jobs`.
+Nếu không đủ điều kiện, dùng Hướng 2 cho danh sách Page đã biết.
 
-2. Trong SRE: mở notebook Python, dùng client Meta, copy logic từ:
+Nộp đơn: https://transparency.meta.com/researchtools/meta-content-library/
 
-   `meta_public/content_library/sre_runner_template.py`
+### 2. Soạn truy vấn trên máy local
 
-3. **Chỉ lưu aggregate** (count, histogram, model coefficients) — không ghi từng `text` post ra USB/cloud.
+Content Library chỉ nhận **từ đơn**. Không dùng cụm trong ngoặc kép. Toán tử: `&` hoặc khoảng trắng = AND, `|` = OR, `-` = NOT.
 
-4. Ghi chú kết quả vào `meta_cl_jobs.notes` (số lượng, ngày chạy) để audit nội bộ.
+```bash
+fb-poller meta cl-plan --q "giao & thong & ha & noi" --since 1767225600 --until 1798761600
+fb-poller meta cl-mock --q "ha noi"
+fb-poller meta cl-jobs
+```
 
-### 2.4 Async search (scale)
+`cl-plan` ghi:
 
-Khi query lớn, dùng **asynchronous search** của Content Library (theo changelog Meta v5+):
+- `data/content_library_exports/last_query_plan.json`
+- notebook Python để copy vào SRE
+- job `planned` trong DB
 
-- Submit job → poll status → lấy trang kết quả trong SRE.
-- Repo local chỉ lưu `job_id` + metadata (nếu Meta cho phép ghi trong SRE).
+`cl-mock` chỉ chạy trên dữ liệu giả để kiểm tra bước tổng hợp.
 
-### Checkpoint H3
+### 3. Chạy trong SRE
 
-- [ ] Đơn CASD **approved**
-- [ ] Chạy thử 1 query trong SRE, có summary `matched` / `with_text`
-- [ ] Quy trình nội bộ vetted (compliance không export raw)
+1. Mở notebook Python trong Meta Secure Research Environment
+2. Dán nội dung file `cl_query_*.py`
+3. Notebook gọi `facebook/posts/preview`, phân trang, rồi **chỉ in summary**
+4. Không ghi `text` từng bài ra file mang ra ngoài
+5. Ghi số liệu tổng hợp về máy local:
 
----
+```bash
+fb-poller meta cl-record JOB_ID --matched 120 --notes "120 bai, tap trung 2026-12"
+```
 
-## Phase 3 — Hợp nhất vận hành (Tuần 6–8)
+Truy vấn đồng bộ tối đa khoảng 1.000 kết quả. Muốn nhiều hơn thì dùng async search trong SRE, trần khoảng 100.000 kết quả mỗi truy vấn.
 
-### 3.1 PostgreSQL (tuỳ chọn production)
+## Kiến trúc
 
-Đổi `DATABASE_URL=postgresql+asyncpg://...` — schema Meta dùng chung `Base` với PA1.
+```
+data/meta_pages.txt
+        │
+        ▼
+Graph API  ──► meta_pages / meta_page_posts / meta_page_comments
+        │
+        ├── fb-poller meta serve     giao diện đọc
+        └── fb-poller meta watch     đồng bộ định kỳ
 
-### 3.2 Ma trận rủi ro
+cl-plan ──► notebook SRE ──► summary ──► cl-record
+```
 
-| Rủi ro | Giảm thiểu |
-|--------|------------|
-| PPCA bị từ chối | Bắt đầu với Page bạn quản lý (`pages_read_*`) để pilot |
-| Rate limit | System user token, sync spacing, `max_posts_per_page_per_run` |
-| CL không đủ điều kiện tổ chức | Chỉ H2; đối tác học thuật host SRE |
-| PA1 + Graph trùng URL | Dedup theo `permalink_url` / normalize URL |
+Code chính:
 
-### 3.3 KPI đề xuất
-
-- H2: % Page sync thành công; độ trễ bài mới (Graph `created_time` → có trong DB).
-- H3: số query hoàn thành / tháng; zero violation export.
-- PA1: giữ KPI hiện tại (hot interval, p95).
-
----
-
-## Checklist nhanh
-
-**Hướng 2 — tuần này**
-
-1. Business verify + tạo app
-2. Nộp PPCA
-3. `META_GRAPH_ACCESS_TOKEN` + `meta import-pages` + `meta sync-all`
-
-**Hướng 3 — song song**
-
-1. Nộp đơn Research Tools Manager
-2. `meta cl-plan` cho từng nghiên cứu
-3. Chạy template trong SRE khi được duyệt
-
----
-
-## Tham chiếu code
-
-| Thành phần | Path |
-|------------|------|
-| Graph client + sync | `meta_public/graph/` |
-| CL query builder | `meta_public/content_library/query_builder.py` |
-| SRE template | `meta_public/content_library/sre_runner_template.py` |
-| CLI | `fb-poller meta …` hoặc `meta-public …` |
-| Models DB | `meta_public/storage/models.py` |
+- `meta_public/graph/` — client, sync, doctor
+- `meta_public/web.py` + `meta_public/static/index.html` — giao diện
+- `meta_public/content_library/` — truy vấn, notebook, tổng hợp
+- CLI: `fb-poller meta …`

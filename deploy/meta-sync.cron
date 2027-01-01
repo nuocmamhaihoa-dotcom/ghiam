@@ -1,0 +1,3 @@
+# Đồng bộ Page công khai mỗi 15 phút. Chạy trên máy đã cấu hình META_GRAPH_ACCESS_TOKEN.
+# crontab -e
+*/15 * * * * cd /opt/fb-poller && .venv/bin/fb-poller meta sync-all >> /var/log/fb-poller-meta.log 2>&1

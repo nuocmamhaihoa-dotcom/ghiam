@@ -9,12 +9,16 @@ PAGE_POST_FIELDS = ",".join(
         "permalink_url",
         "full_picture",
         "status_type",
-        "is_published",
         "shares",
-        "attachments{title,description,url,media_type,target{id}}",
+        "attachments{title,description,url,media_type}",
         "comments.limit(0).summary(true)",
         "reactions.limit(0).summary(true)",
     ]
 )
 
 PAGE_METADATA_FIELDS = "id,name,username,link,fan_count,followers_count"
+
+# PPCA không trả comment id. Không xin field `from` để tránh PII người bình luận.
+PAGE_COMMENT_FIELDS = "id,message,created_time,like_count,comment_count,parent{id}"
+
+PAGE_SEARCH_FIELDS = "id,name,link,verification_status,location"

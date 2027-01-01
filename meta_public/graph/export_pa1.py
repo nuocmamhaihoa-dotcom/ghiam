@@ -4,10 +4,10 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from sqlalchemy import select
+from sqlalchemy import or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from meta_public.storage.models import MetaPagePost
+from meta_public.storage.models import MetaPage, MetaPagePost
 
 
 async def export_permalinks(
@@ -24,7 +24,15 @@ async def export_permalinks(
         .limit(limit)
     )
     if page_id:
-        stmt = stmt.where(MetaPagePost.page_id == page_id)
+        page = await session.scalar(
+            select(MetaPage).where(or_(MetaPage.page_id == page_id, MetaPage.graph_id == page_id))
+        )
+        keys = {page_id}
+        if page:
+            keys.add(page.page_id)
+            if page.graph_id:
+                keys.add(page.graph_id)
+        stmt = stmt.where(MetaPagePost.page_id.in_(keys))
 
     rows = (await session.execute(stmt)).scalars().all()
     urls = [u for u in rows if u]

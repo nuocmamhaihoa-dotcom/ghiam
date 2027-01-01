@@ -17,6 +17,8 @@ dependencies = [
   "greenlet>=3.1.0",
   "pillow>=10.0.0",
   "numpy>=1.26.0",
+  "fastapi>=0.115.0",
+  "uvicorn[standard]>=0.32.0",
 ]
 
 [project.optional-dependencies]
@@ -41,3 +43,4 @@ include = ["fb_poller*", "control_plane*", "meta_public*"]
 
 [tool.setuptools.package-data]
 control_plane = ["static/*"]
+meta_public = ["static/*", "fixtures/*"]

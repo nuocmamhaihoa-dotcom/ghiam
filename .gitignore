@@ -7,6 +7,8 @@ __pycache__/
 data/*.db
 data/*.db-*
 data/posts.txt
+data/content_library_exports/
+data/meta_pages.txt
 data/metrics/
 logs/
 deploy/env.pc12

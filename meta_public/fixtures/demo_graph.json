@@ -1,0 +1,110 @@
+{
+  "note": "Du lieu mau de chay giao dien khi chua co token Meta. Khong phai bai viet Facebook that.",
+  "pages": [
+    {
+      "page_id": "demo-thanh-pho",
+      "graph_id": "10001",
+      "username": "demo.thanhpho",
+      "name": "Trang mau Thanh pho",
+      "link": "https://www.facebook.com/demo.thanhpho",
+      "fan_count": 12800
+    },
+    {
+      "page_id": "demo-giao-thong",
+      "graph_id": "10002",
+      "username": "demo.giaothong",
+      "name": "Trang mau Giao thong",
+      "link": "https://www.facebook.com/demo.giaothong",
+      "fan_count": 5400
+    }
+  ],
+  "posts": [
+    {
+      "graph_post_id": "10001_9001",
+      "page_id": "10001",
+      "message": "Sang nay truc duong Nguyen Trai thong thoang. Cac ban di lai chu y den tin hieu giao thong.",
+      "story": null,
+      "permalink_url": "https://www.facebook.com/10001_9001",
+      "full_picture": null,
+      "status_type": "mobile_status_update",
+      "comment_count": 2,
+      "reaction_count": 36,
+      "share_count": 4,
+      "created_time": "2026-12-28T01:15:00+00:00"
+    },
+    {
+      "graph_post_id": "10001_9002",
+      "page_id": "10001",
+      "message": "Thong bao lich bao tri he thong den tin hieu tu 22h den 4h tai nut giao Lang Ha.",
+      "story": null,
+      "permalink_url": "https://www.facebook.com/10001_9002",
+      "full_picture": null,
+      "status_type": "mobile_status_update",
+      "comment_count": 1,
+      "reaction_count": 18,
+      "share_count": 7,
+      "created_time": "2026-12-29T11:40:00+00:00"
+    },
+    {
+      "graph_post_id": "10002_8001",
+      "page_id": "10002",
+      "message": "Xe buyt tuyen 32 dieu chinh lo trinh trong 3 ngay cuoi tuan do thi cong mat duong.",
+      "story": null,
+      "permalink_url": "https://www.facebook.com/10002_8001",
+      "full_picture": null,
+      "status_type": "shared_story",
+      "comment_count": 2,
+      "reaction_count": 22,
+      "share_count": 11,
+      "created_time": "2026-12-30T03:05:00+00:00"
+    }
+  ],
+  "comments": [
+    {
+      "comment_key": "c-9001-1",
+      "graph_post_id": "10001_9001",
+      "page_id": "10001",
+      "message": "Cam on da cap nhat, doan nay luc 7h van dong.",
+      "like_count": 3,
+      "comment_count": 0,
+      "created_time": "2026-12-28T01:22:00+00:00"
+    },
+    {
+      "comment_key": "c-9001-2",
+      "graph_post_id": "10001_9001",
+      "page_id": "10001",
+      "message": "Nho bao them tinh trang ham chui.",
+      "like_count": 1,
+      "comment_count": 0,
+      "created_time": "2026-12-28T01:31:00+00:00"
+    },
+    {
+      "comment_key": "c-9002-1",
+      "graph_post_id": "10001_9002",
+      "page_id": "10001",
+      "message": "Ban dem it xe, bao tri luc nay hop ly.",
+      "like_count": 2,
+      "comment_count": 0,
+      "created_time": "2026-12-29T12:02:00+00:00"
+    },
+    {
+      "comment_key": "c-8001-1",
+      "graph_post_id": "10002_8001",
+      "page_id": "10002",
+      "message": "Tuyen 32 co dung o Cho Mo khong?",
+      "like_count": 0,
+      "comment_count": 1,
+      "created_time": "2026-12-30T03:18:00+00:00"
+    },
+    {
+      "comment_key": "c-8001-2",
+      "graph_post_id": "10002_8001",
+      "page_id": "10002",
+      "parent_key": "c-8001-1",
+      "message": "Van dung, chi doi 1 tram o dau tuyen.",
+      "like_count": 1,
+      "comment_count": 0,
+      "created_time": "2026-12-30T03:25:00+00:00"
+    }
+  ]
+}

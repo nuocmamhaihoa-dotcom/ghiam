@@ -6,14 +6,21 @@ Thu thập **comment công khai** từ **bài viết công khai** bằng browser
 
 Chi tiết vận hành 2 PC: [`deploy/PA1_RUNBOOK.md`](deploy/PA1_RUNBOOK.md).
 
-**Bổ sung Meta chính thức (không thay PA1 comment):**
+**Đọc bài Page công khai bằng API Meta:**
 
 | Module | Mục đích |
 |--------|----------|
-| **Hướng 2** — `fb-poller meta …` | Đồng bộ bài **Page công khai** qua Graph API (PPCA) → export URL sang `import-urls` |
-| **Hướng 3** — `fb-poller meta cl-plan` | Soạn truy vấn Content Library; chạy thật trong **Meta SRE** |
+| **Hướng 2** — `fb-poller meta sync-all` / `serve` | Đồng bộ và đọc bài + comment Page công khai qua Graph API |
+| **Hướng 3** — `fb-poller meta cl-plan` | Soạn truy vấn Content Library; chạy thật trong **Meta SRE**, chỉ lưu số liệu tổng hợp |
 
-Kế hoạch chi tiết: [`docs/META_H2_H3_KE_HOACH.md`](docs/META_H2_H3_KE_HOACH.md).
+Chưa có token vẫn xem được giao diện bằng dữ liệu mẫu:
+
+```bash
+fb-poller meta demo
+fb-poller meta serve
+```
+
+Hướng dẫn vận hành: [`docs/META_H2_H3_KE_HOACH.md`](docs/META_H2_H3_KE_HOACH.md).
 
 ## Mục tiêu vận hành đã chốt
 
