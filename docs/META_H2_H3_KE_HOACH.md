@@ -17,7 +17,14 @@ fb-poller meta demo
 fb-poller meta serve
 ```
 
-Mở http://127.0.0.1:8091 để xem bài và comment mẫu. Dữ liệu này là fixture local, không phải bài Facebook thật.
+Mở http://127.0.0.1:8091. Giao diện có 4 phần: Đọc bài, Page, Content Library, Cài đặt.
+
+- Đọc bài: lọc theo Page, ngày, từ khóa trong bài hoặc comment; mở bài để xem nội dung; xuất CSV
+- Page: thêm bằng URL/username/ID, đồng bộ từng Page, xóa Page
+- Content Library: kiểm tra điều kiện, tạo truy vấn, tải notebook, ghi số liệu tổng hợp
+- Cài đặt: lưu token Graph, kiểm tra kết nối, nạp dữ liệu mẫu, xem nhật ký đồng bộ
+
+Dữ liệu mẫu là fixture local, không phải bài Facebook thật.
 
 ## Hướng 2 — vận hành với Graph API
 

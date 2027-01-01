@@ -1,0 +1,129 @@
+:root {
+  --bg: #0f141b;
+  --panel: #171e28;
+  --panel-2: #1e2733;
+  --line: #2c3948;
+  --text: #e8eef6;
+  --muted: #93a4b8;
+  --accent: #5aa7f2;
+  --accent-ink: #061018;
+  --ok: #3dcc8e;
+  --warn: #e0b15a;
+  --bad: #f07178;
+  --font: "Segoe UI", system-ui, sans-serif;
+}
+* { box-sizing: border-box; }
+[hidden] { display: none !important; }
+html, body { margin: 0; min-height: 100%; }
+body {
+  font-family: var(--font);
+  background: var(--bg);
+  color: var(--text);
+  font-size: 15px;
+  line-height: 1.45;
+}
+button, input, select, textarea {
+  font: inherit;
+  color: var(--text);
+  background: var(--panel-2);
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  padding: 0.5rem 0.7rem;
+}
+button {
+  background: var(--accent);
+  color: var(--accent-ink);
+  border-color: transparent;
+  font-weight: 650;
+  cursor: pointer;
+}
+button.ghost { background: transparent; color: var(--text); border-color: var(--line); }
+button:disabled { opacity: 0.55; cursor: wait; }
+.app { display: grid; grid-template-columns: 248px 1fr; min-height: 100vh; }
+.nav {
+  border-right: 1px solid var(--line);
+  background: #121820;
+  padding: 1rem 0.8rem;
+  display: flex;
+  flex-direction: column;
+  gap: 1rem;
+}
+.brand { display: flex; flex-direction: column; gap: 0.15rem; padding: 0 0.4rem; }
+.brand span, .muted, .nav-foot, .view-head p { color: var(--muted); }
+.nav nav { display: flex; flex-direction: column; gap: 0.35rem; }
+.nav-btn {
+  text-align: left;
+  background: transparent;
+  color: var(--text);
+  border-color: transparent;
+  font-weight: 600;
+}
+.nav-btn.active { background: var(--panel-2); border-color: var(--line); color: var(--accent); }
+.nav-foot { margin-top: auto; font-size: 0.82rem; padding: 0 0.4rem; }
+main { padding: 1.1rem 1.2rem 2rem; }
+.view-head, .head-actions, .filters, .pager { display: flex; gap: 0.55rem; flex-wrap: wrap; align-items: center; }
+.view-head { justify-content: space-between; margin-bottom: 0.9rem; }
+h1 { margin: 0; font-size: 1.35rem; }
+h2 { margin: 0 0 0.7rem; font-size: 1rem; }
+.view-head p { margin: 0.25rem 0 0; }
+.filters { margin-bottom: 0.8rem; }
+.filters input, .filters select { min-width: 140px; }
+.filters #q { flex: 1; min-width: 220px; }
+.date-field { display: flex; align-items: center; gap: 0.35rem; color: var(--muted); font-size: 0.85rem; }
+.date-field input { min-width: 150px; }
+.reader { display: grid; grid-template-columns: minmax(280px, 0.95fr) minmax(320px, 1.05fr); gap: 0.8rem; }
+.card {
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  padding: 0.85rem;
+}
+.list-card { min-height: 70vh; display: flex; flex-direction: column; }
+#posts { flex: 1; }
+.post, .page-row, .job {
+  width: 100%;
+  text-align: left;
+  background: transparent;
+  color: var(--text);
+  border: 0;
+  border-bottom: 1px solid var(--line);
+  border-radius: 0;
+  padding: 0.75rem 0.15rem;
+  font-weight: 500;
+}
+.post.active { color: var(--accent); }
+.post h2 { margin: 0 0 0.2rem; font-size: 0.92rem; }
+.post p, .detail p { margin: 0.2rem 0; white-space: pre-wrap; }
+.detail { min-height: 70vh; }
+.comment { border-top: 1px solid var(--line); padding: 0.6rem 0; }
+.comment.reply { margin-left: 1rem; }
+.grid-2 { display: grid; grid-template-columns: 1fr 1fr; gap: 0.8rem; margin-bottom: 0.8rem; }
+.field { display: flex; flex-direction: column; gap: 0.3rem; margin-bottom: 0.7rem; }
+.field span { color: var(--muted); font-size: 0.85rem; }
+.check { display: flex; gap: 0.5rem; align-items: center; margin: 0.35rem 0; }
+.page-row, .job { display: grid; grid-template-columns: 1fr auto; gap: 0.6rem; align-items: center; }
+.row-actions { display: flex; gap: 0.35rem; }
+.result { margin-top: 0.7rem; white-space: pre-wrap; }
+.error { color: var(--bad); }
+.ok { color: var(--ok); }
+.warn { color: var(--warn); }
+a { color: var(--accent); }
+.toast {
+  position: fixed;
+  right: 1rem;
+  bottom: 1rem;
+  background: var(--panel-2);
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  padding: 0.7rem 0.9rem;
+  max-width: 360px;
+}
+img.shot { max-width: 100%; border-radius: 10px; margin: 0.6rem 0; }
+@media (max-width: 900px) {
+  .app, .reader, .grid-2 { grid-template-columns: 1fr; }
+  .nav { border-right: 0; border-bottom: 1px solid var(--line); }
+  .nav nav { flex-direction: row; flex-wrap: wrap; }
+  .list-card, .detail { min-height: auto; }
+  .date-field { width: 100%; }
+  .date-field input { flex: 1; }
+}

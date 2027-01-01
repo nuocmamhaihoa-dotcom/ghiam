@@ -132,13 +132,58 @@ class MetaPublicTests(unittest.IsolatedAsyncioTestCase):
             home = client.get("/")
             self.assertEqual(home.status_code, 200)
             self.assertIn("Bài viết Page công khai", home.text)
+            self.assertEqual(client.get("/assets/app.js").status_code, 200)
             status = client.get("/api/status").json()
             self.assertGreaterEqual(status["posts"], 3)
             posts = client.get("/api/posts", params={"q": "buyt"}).json()["data"]
             self.assertEqual(len(posts), 1)
+            by_comment = client.get("/api/posts", params={"q": "Cho Mo"}).json()["data"]
+            self.assertEqual(len(by_comment), 1)
             detail = client.get("/api/posts/10002_8001").json()
             self.assertIn("buyt", detail["message"])
             self.assertGreaterEqual(len(detail["comments"]), 2)
+            exported = client.get("/api/export.csv")
+            self.assertEqual(exported.status_code, 200)
+            self.assertIn("10002_8001", exported.text)
+
+    def test_ui_can_manage_pages_and_plan_library_queries(self) -> None:
+        from fb_poller.config import get_settings
+        from fb_poller.storage.db import init_db
+        from meta_public.web import app
+        import asyncio
+
+        asyncio.run(init_db(get_settings()))
+        with TestClient(app) as client:
+            added = client.post("/api/pages", json={"text": "https://www.facebook.com/demo.page.moi"})
+            self.assertEqual(added.status_code, 200)
+            self.assertIn("demo.page.moi", added.json()["inserted"])
+            pages = client.get("/api/pages").json()["data"]
+            self.assertTrue(any(row["page_id"] == "demo.page.moi" for row in pages))
+            deleted = client.delete("/api/pages/demo.page.moi")
+            self.assertEqual(deleted.status_code, 200)
+
+            plan = client.post("/api/cl/plan", json={"q": "giao & thong", "since": 1, "until": 2})
+            self.assertEqual(plan.status_code, 200)
+            job_id = plan.json()["id"]
+            notebook = client.get(f"/api/cl/jobs/{job_id}/notebook")
+            self.assertEqual(notebook.status_code, 200)
+            self.assertIn("facebook/posts/preview", notebook.text)
+            recorded = client.post(f"/api/cl/jobs/{job_id}/record", json={"matched": 4, "notes": "4 bai"})
+            self.assertEqual(recorded.json()["result_count"], 4)
+
+            eligibility = client.post(
+                "/api/cl/eligibility",
+                json={
+                    "academic_or_nonprofit": False,
+                    "public_interest_research": True,
+                    "can_use_sre": True,
+                    "will_not_export_raw": True,
+                    "sanctioned_jurisdiction": False,
+                },
+            )
+            self.assertFalse(eligibility.json()["eligible_to_apply"])
+            mock = client.post("/api/cl/mock", json={"q": "ha noi"})
+            self.assertGreaterEqual(mock.json()["matched"], 1)
 
     def test_content_library_mock_and_notebook(self) -> None:
         summary = summarize_posts(search_mock_posts("ha noi"))

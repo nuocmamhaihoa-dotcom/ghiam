@@ -13,12 +13,14 @@ Chi tiết vận hành 2 PC: [`deploy/PA1_RUNBOOK.md`](deploy/PA1_RUNBOOK.md).
 | **Hướng 2** — `fb-poller meta sync-all` / `serve` | Đồng bộ và đọc bài + comment Page công khai qua Graph API |
 | **Hướng 3** — `fb-poller meta cl-plan` | Soạn truy vấn Content Library; chạy thật trong **Meta SRE**, chỉ lưu số liệu tổng hợp |
 
-Chưa có token vẫn xem được giao diện bằng dữ liệu mẫu:
+Chưa có token vẫn dùng được giao diện bằng dữ liệu mẫu:
 
 ```bash
 fb-poller meta demo
 fb-poller meta serve
 ```
+
+Mở http://127.0.0.1:8091 để đọc bài, quản lý Page, lập truy vấn Content Library và lưu token.
 
 Hướng dẫn vận hành: [`docs/META_H2_H3_KE_HOACH.md`](docs/META_H2_H3_KE_HOACH.md).
 
